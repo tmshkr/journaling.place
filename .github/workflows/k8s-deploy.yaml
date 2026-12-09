@@ -19,7 +19,6 @@ on:
         default: "chartreuse"
         options:
           - "chartreuse"
-          - "cerulean"
 
 jobs:
   build:
@@ -92,12 +91,7 @@ jobs:
         # operator, which authenticates this runner by its tag, so the
         # kubeconfig holds no credentials and is generated here.
         run: |
-          case "$CLUSTER" in
-            chartreuse) operator=oci-k3s-chartreuse-operator ;;
-            # cerulean predates the cluster names and keeps its old prefix.
-            cerulean) operator=oci-k3s-blue-operator ;;
-            *) echo "::error::Unknown cluster: $CLUSTER"; exit 1 ;;
-          esac
+          operator="oci-k3s-$CLUSTER-operator"
           tailscale configure kubeconfig "$operator"
           kubectl version
           # Each cluster publishes its name; make sure this is the one asked for.

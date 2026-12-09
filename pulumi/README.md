@@ -40,7 +40,7 @@ string.
 
 `.github/workflows/k8s-deploy.yaml` takes two inputs: the **environment**
 (`staging` or `production`, which is also the stack) and the oci-k3s
-**cluster** (`chartreuse` or `cerulean`). It builds the image, then runs:
+**cluster** (only `chartreuse` for now). It builds the image, then runs:
 
 ```bash
 pulumi stack select <environment> --create
@@ -51,12 +51,13 @@ pulumi up --yes --stack <environment>
 It needs one secret the Helm setup did not: **`PULUMI_ACCESS_TOKEN`**.
 
 The job joins the tailnet as `tag:ci` and writes its kubeconfig with
-`tailscale configure kubeconfig <operator>`, for the chosen cluster's Tailscale
-operator (`oci-k3s-chartreuse-operator`, or `oci-k3s-blue-operator` for
-cerulean, which keeps its old name). That kubeconfig holds no credentials, and
+`tailscale configure kubeconfig oci-k3s-<cluster>-operator`, for the chosen
+cluster's Tailscale operator. That kubeconfig holds no credentials, and
 the stack's `kubeconfig` key is left unset, so it is what Pulumi uses. The job
 then checks that the cluster's `kube-public/oci-k3s-cluster` ConfigMap names the
 cluster asked for. The `KUBECONFIG` environment secrets are no longer read.
+To offer another oci-k3s cluster, add its name to the workflow's `cluster`
+options.
 
 `MONGO_URI` is an in-cluster address, so it must name a database on the chosen
 cluster. Today both environments' databases are on chartreuse
