@@ -38,8 +38,9 @@ string.
 
 ## Deploying from GitHub
 
-`.github/workflows/k8s-deploy.yaml` builds the image, then runs, for the chosen
-environment:
+`.github/workflows/k8s-deploy.yaml` takes two inputs: the **environment**
+(`staging` or `production`, which is also the stack) and the oci-k3s
+**cluster** (only `chartreuse` for now). It builds the image, then runs:
 
 ```bash
 pulumi stack select <environment> --create
@@ -47,10 +48,38 @@ node set-config.mjs --from-env --stack <environment>
 pulumi up --yes --stack <environment>
 ```
 
-It needs one secret the Helm setup did not: **`PULUMI_ACCESS_TOKEN`**. The
-cluster comes from the existing `KUBECONFIG` secret, which the workflow writes
-to `~/.kube/config`; the stack's `kubeconfig` key is left unset so that is what
-Pulumi uses.
+It needs one secret the Helm setup did not: **`PULUMI_ACCESS_TOKEN`**.
+
+The job joins the tailnet as `tag:ci` and writes its kubeconfig with
+`tailscale configure kubeconfig oci-k3s-<cluster>-operator`, for the chosen
+cluster's Tailscale operator. That kubeconfig holds no credentials, and
+the stack's `kubeconfig` key is left unset, so it is what Pulumi uses. The job
+then checks that the cluster's `kube-public/oci-k3s-cluster` ConfigMap names the
+cluster asked for. The `KUBECONFIG` environment secrets are no longer read.
+To offer another oci-k3s cluster, add its name to the workflow's `cluster`
+options.
+
+`MONGO_URI` is an in-cluster address, so it must name a database on the chosen
+cluster. Today both environments' databases are on chartreuse
+(`mongodb-chartreuse-green`).
+
+### Moving an environment to another cluster
+
+The stack doesn't record which cluster it is on, so `pulumi up` can't move it:
+it would try to update objects that don't exist on the new cluster. The workflow
+refuses instead, when the stack is deployed and its Deployment isn't on the
+chosen cluster. To move it:
+
+1. Point the environment's `MONGO_URI` (and `TEST_MONGO_URI`) at a database the
+   new cluster can reach.
+2. Remove it from the old cluster, which takes the site down until step 3 ends:
+
+   ```bash
+   KUBECONFIG=<old cluster's kubeconfig> pulumi destroy --stack <environment>
+   ```
+
+3. Run the workflow with the new cluster. The new cluster's Cloudflare Tunnel
+   controller points the domain at its own tunnel.
 
 ## Deploying by hand
 
