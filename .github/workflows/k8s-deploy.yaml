@@ -1,4 +1,5 @@
 name: Kubernetes Deployment
+run-name: Deploy ${{ inputs.environment }} to ${{ inputs.cluster }}
 permissions:
   id-token: write
   contents: read
@@ -12,6 +13,13 @@ on:
         options:
           - "staging"
           - "production"
+      cluster:
+        type: choice
+        description: The oci-k3s cluster to deploy to
+        default: "chartreuse"
+        options:
+          - "chartreuse"
+          - "cerulean"
 
 jobs:
   build:
@@ -80,10 +88,27 @@ jobs:
           oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
           tags: tag:ci
       - name: Set up kubectl
+        # Each cluster serves its API on the tailnet through its Tailscale
+        # operator, which authenticates this runner by its tag, so the
+        # kubeconfig holds no credentials and is generated here.
         run: |
-          mkdir -p $HOME/.kube  
-          echo "${{ secrets.KUBECONFIG }}" > $HOME/.kube/config
+          case "$CLUSTER" in
+            chartreuse) operator=oci-k3s-chartreuse-operator ;;
+            # cerulean predates the cluster names and keeps its old prefix.
+            cerulean) operator=oci-k3s-blue-operator ;;
+            *) echo "::error::Unknown cluster: $CLUSTER"; exit 1 ;;
+          esac
+          tailscale configure kubeconfig "$operator"
           kubectl version
+          # Each cluster publishes its name; make sure this is the one asked for.
+          actual=$(kubectl get configmap oci-k3s-cluster -n kube-public -o jsonpath='{.data.cluster}')
+          if [ "$actual" != "$CLUSTER" ]; then
+            echo "::error::$operator serves the '$actual' cluster, not '$CLUSTER'"
+            exit 1
+          fi
+          echo "Deploying **${{ inputs.environment }}** to the **$CLUSTER** cluster" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          CLUSTER: ${{ inputs.cluster }}
       - uses: actions/setup-node@v4
         with:
           cache: "npm"
@@ -98,13 +123,27 @@ jobs:
         working-directory: pulumi
         # One stack per environment. The config is rewritten from this job's
         # environment on every run, so nothing but the stack's state persists.
+        #
+        # The stack doesn't record its cluster: the kubeconfig is ambient. If
+        # it is deployed and its Deployment isn't on the chosen cluster, it
+        # lives on another one, and `pulumi up` would fail there rather than
+        # move it. Stop with directions instead.
         run: |
           pulumi stack select "$PULUMI_STACK" --create
+          name=$(pulumi stack output deploymentName --stack "$PULUMI_STACK" 2>/dev/null || true)
+          if [ -n "$name" ]; then
+            namespace=$(pulumi stack output namespace --stack "$PULUMI_STACK")
+            if ! kubectl get deployment "$name" -n "$namespace" >/dev/null 2>&1; then
+              echo "::error::The $PULUMI_STACK stack is deployed, but not on the $CLUSTER cluster. To move it, run 'pulumi destroy --stack $PULUMI_STACK' against its current cluster first (see pulumi/README.md), then rerun this workflow."
+              exit 1
+            fi
+          fi
           node set-config.mjs --from-env --stack "$PULUMI_STACK"
           pulumi up --yes --stack "$PULUMI_STACK"
         env:
           PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
           PULUMI_STACK: ${{ inputs.environment }}
+          CLUSTER: ${{ inputs.cluster }}
           EMAIL_FROM: ${{ vars.EMAIL_FROM }}
           EMAIL_SECRET: ${{ secrets.EMAIL_SECRET }}
           EMAIL_SERVER: ${{ secrets.EMAIL_SERVER }}
