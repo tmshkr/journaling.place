@@ -1,0 +1,51 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Overview
+
+Journaling Place is an end-to-end encrypted journaling app (https://journaling.place). It's an npm-workspaces + Turborepo monorepo (Node >= 20) backed by MongoDB via Prisma. Required env vars are listed in `.env.example`; the root `.env` is loaded by the apps in development.
+
+## Commands
+
+Run from the repo root unless noted.
+
+- `npm run dev` — `prisma db push` + seed prompts, then `turbo run dev` for all apps (web on :3000, tRPC WebSocket server on :3333, agenda worker)
+- `npm run dev:web` — only `web` and `trpc-server`
+- `npm run docker:dev` — full dev stack in Docker (app + Mongo replica set + Caddy); needs a `docker.env`
+- `npm run build` — builds `apps/*` (Next.js standalone output; `trpc-server` and `agenda-worker` are bundled with `ncc`)
+- `npm run lint` — `next lint` in `apps/web`
+- `npm run jest` — Jest unit tests (only `trpc-server` has tests)
+- Single test: `cd apps/trpc-server && npx jest src/journal/updateJournalStatus.test.ts` (or `-t "<name>"`)
+- `npm run e2e:test` — Playwright tests in `packages/e2e` against a running deployment, using `test.env` (needs `BASE_URL`/`NEXTAUTH_URL`, `MONGO_URI`, `TEST_USER_EMAIL`, `VERSION_LABEL`). `packages/e2e` → `npm run test:dev` uses `.env` instead
+- `npx prisma generate` / `npx prisma db push` — schema is `prisma/schema.prisma` (MongoDB, so no migrations; `db push` only)
+- `npm run update-dockerfiles` — regenerates the `COPY <workspace>/package.json` block in `Dockerfile`/`Dockerfile.dev`; run after adding or removing a workspace
+
+## Architecture
+
+### Apps and packages
+- `apps/web` — Next.js 14 (pages router) UI plus a few API routes (`/api/auth` via NextAuth, `/api/prompt`, `/api/info`, `/api/email/unsubscribe`). Redux store in `src/store`, react-query, Tailwind, Quill editor. Imports use the `src/...` path alias.
+- `apps/trpc-server` — standalone tRPC server served **over WebSockets** on port 3333 (`src/server.ts`). Routers: `journal` and `user`. The web app imports the `AppRouter` type directly from `trpc-server/src/router`.
+- `apps/agenda-worker` — Agenda (Mongo-backed) job runner; sends the daily "prompt of the day" email.
+- `packages/common` — shared Prisma and Mongo clients, plus Jest mocks (`common/prisma/mock.ts` replaces the Prisma client with an in-memory fake via `jest-mock-extended`; it's wired in as `setupFilesAfterEnv`, so extend its mock implementations when a new test needs another Prisma call).
+- `packages/mailer` — Nodemailer + `email-templates` (Pug) for welcome and POTD emails.
+- `scripts/seed.mjs` — upserts journaling prompts from `data/prompts.json`.
+
+### Request routing
+In the browser, the tRPC client (`apps/web/src/services/trpc.ts`) connects by WebSocket to the page origin, swapping `:3000` for `:3333` locally. In deployments, Caddy routes `/trpc` to `localhost:3333` and everything else to Next.js on 3000 (`pulumi/Caddyfile`). Both processes run in the same container.
+
+### Auth
+NextAuth with the email (magic link) provider and **JWT sessions**. The `jwt` callback reloads the user from the DB and embeds it (including `salt`) in the token. The tRPC context decodes the same NextAuth cookie (`getToken`), and `authorizedProcedure` (`apps/trpc-server/src/index.ts`) — like `withUser` for Next API routes — rejects tokens whose embedded salt differs from the DB salt. This is how a password change invalidates other sessions; after changing salt, the client must call `authSession.update()` and reconnect tRPC (`resetTRPC`).
+
+### End-to-end encryption (`apps/web/src/services/crypto.ts`)
+- The server never sees plaintext or the password. Journals are stored as `ciphertext` + `iv` bytes.
+- Key = PBKDF2(SHA-256, 100k iterations, per-user 16-byte `salt` stored on `User`) → AES-GCM 256, non-extractable. The `CryptoKey` and salt are persisted in IndexedDB (localForage `cryptoStore`).
+- Password is verified by trying to decrypt any one of the user's non-deleted journals (`journal.getTestJournal`).
+- Changing the password decrypts and re-encrypts every journal client-side and sends them in one `user.updatePassword` call with the new salt.
+- Plaintext is a Quill Delta serialized as JSON before encryption.
+
+### Client sync and search (`apps/web/src/services/journal.ts`)
+Journals are cached in IndexedDB (`journalStore`) along with a `ts` watermark. `sync()` loads the cache, then pulls only journals with `updatedAt > ts` from `journal.getJournals` (cursor-paginated, 100 per page). Decrypted text is indexed in-memory with FlexSearch for search. Journals are soft-deleted via `status` (`ACTIVE` → `TRASHED` → `DELETED`) so deletions propagate through the same incremental sync.
+
+### Deployment
+The production Docker image (`Dockerfile`) runs `npm run jest` and `npm run build` during the build, so failing unit tests break image builds. All deploy workflows in `.github/workflows` are `workflow_dispatch` only. The current target is Kubernetes via Pulumi (`k8s-deploy.yaml` + `pulumi/`, see `pulumi/README.md`); `terraform/`, `.ebextensions`/`.platform` (Elastic Beanstalk), and the GCP workflow are older deployment paths.
