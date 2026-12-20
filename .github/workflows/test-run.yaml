@@ -1,71 +1,65 @@
 name: Test Run
+run-name: Test Run on ${{ github.ref_name }}
+# Builds the production image from the selected branch, starts it with
+# docker-compose.test.yml (local Mongo replica set behind Caddy on
+# http://localhost) and runs the e2e tests against it, all inside the runner.
+# Nothing is deployed.
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build_and_serve:
-    timeout-minutes: 60
-    runs-on: ubuntu-latest
+  e2e:
+    timeout-minutes: 30
+    # arm64, like k8s-deploy.yaml, so the two share the GitHub Actions build cache.
+    runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - name: Setup ngrok-ssh
-        id: ngrok-ssh
-        uses: tmshkr/ngrok-ssh@latest
-        with:
-          BASH_PROFILE: ".bash_profile"
-          NGROK_AUTHTOKEN: ${{ secrets.NGROK_AUTHTOKEN }}
-          NGROK_CONFIG_FILE: "ngrok.yml"
-          SSH_CLIENT_PUBLIC_KEY: ${{ vars.SSH_PUBLIC_KEY }}
-      - name: Setup turbo cache
-        uses: actions/cache@v3
-        with:
-          path: .turbo
-          key: ${{ runner.os }}-turbo-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-turbo-
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          install: true
-          platforms: linux/amd64
       - name: Build
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v6
         with:
           context: .
           load: true
-          push: false
           tags: app
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Export turbo cache
-        run: ./scripts/turbo-cache.sh export
-      - name: Run Playwright workflow
-        id: run-playwright
-        run: ./scripts/run-playwright-workflow.sh
+      - name: Start the test stack
+        # The compose file sets every other variable; it reads these secrets
+        # from the environment.
+        run: docker compose -f docker-compose.test.yml up --detach --wait
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-          MONGO_USER: ${{ vars.MONGO_USER }}
-          MONGO_PASSWORD: ${{ secrets.MONGO_PASSWORD }}
-          NGROK_TUNNELS: ${{ steps.ngrok-ssh.outputs.NGROK_TUNNELS }}
-          SSH_HOSTNAME: ${{ steps.ngrok-ssh.outputs.SSH_HOSTNAME }}
-          SSH_PORT: ${{ steps.ngrok-ssh.outputs.SSH_PORT }}
-          SSH_HOST_PUBLIC_KEY: ${{ steps.ngrok-ssh.outputs.SSH_HOST_PUBLIC_KEY }}
-          SSH_USER: ${{ steps.ngrok-ssh.outputs.SSH_USER }}
-
-      - uses: tmshkr/handle-env@v1.2
+          EMAIL_SECRET: ${{ secrets.EMAIL_SECRET }}
+          EMAIL_SERVER: ${{ secrets.EMAIL_SERVER }}
+          NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
+      - uses: actions/setup-node@v4
         with:
-          env: |
-            EMAIL_FROM=${{ vars.EMAIL_FROM }}
-            EMAIL_SECRET=${{ secrets.EMAIL_SECRET }}
-            EMAIL_SERVER=${{ secrets.EMAIL_SERVER }}
-            MONGO_USER=${{ vars.MONGO_USER }}
-            MONGO_PASSWORD=${{ secrets.MONGO_PASSWORD }}
-            NEXTAUTH_SECRET=${{ secrets.NEXTAUTH_SECRET }}
-            NEXTAUTH_URL=${{ steps.run-playwright.outputs.BASE_URL }}
-            TEST_USER_EMAIL=${{ vars.TEST_USER_EMAIL }}
-            VERSION_LABEL=test-${{ github.sha }}
-      - name: Start docker compose
-        run: docker compose -f docker-compose.test.yml up
+          cache: "npm"
+          node-version: 22
+      - name: Install e2e deps
+        run: npm run install:ci --workspace=e2e && npm run install:playwright --workspace=e2e
+      - name: Run e2e tests
+        run: npm run test --workspace=e2e
+        env:
+          BASE_URL: http://localhost
+          # The stack's Mongo, published on 27018.
+          MONGO_URI: mongodb://root:root@localhost:27018/jp-test?authSource=admin&directConnection=true
+          TEST_USER_EMAIL: test@journaling.place
+          # Matches docker-compose.test.yml; global setup waits until the app reports it.
+          VERSION_LABEL: test
+      - name: Show app logs
+        if: failure()
+        run: docker compose -f docker-compose.test.yml logs app caddy
+        env:
+          EMAIL_SECRET: unused
+          EMAIL_SERVER: unused
+          NEXTAUTH_SECRET: unused
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-report-test-run
+          path: packages/e2e/playwright-report/
+          retention-days: 30
