@@ -1,16 +1,4 @@
-// The apps pm2-runtime runs in the dev image (Dockerfile.dev), started by
-// scripts/start-dev.sh: each workspace's `dev` script, as `turbo run dev` ran
-// them. `next dev` and nodemon watch for changes themselves, so PM2 doesn't
-// (pm2-dev would also restart `next dev` on every edit, losing hot reload).
-// https://pm2.keymetrics.io/docs/usage/application-declaration/
-const devScript = (name) => ({
-  name,
-  cwd: `apps/${name}`,
-  script: "npm",
-  args: "run dev",
-  interpreter: "none",
-});
-
-module.exports = {
-  apps: [devScript("web"), devScript("trpc-server"), devScript("agenda-worker")],
-};
+// What pm2 loads: the dev ecosystem, written in TypeScript in ./ecosystem.dev.config.ts. Node
+// strips its types as it requires it, so there is no build step. pm2 itself only reads .js, .cjs,
+// .mjs and .json configs.
+module.exports = require('./ecosystem.dev.config.ts').default;

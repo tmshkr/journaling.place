@@ -1,24 +1,4 @@
-// The apps pm2-runtime runs in the production image (Dockerfile), started by
-// scripts/start.sh. Each runs from its own workspace with the command its
-// `start` script used, so paths resolve as they did under `turbo run start`.
-// https://pm2.keymetrics.io/docs/usage/application-declaration/
-module.exports = {
-  apps: [
-    {
-      name: "web",
-      cwd: "apps/web",
-      script: ".next/standalone/apps/web/server.js",
-      env: { PORT: "3000", HOSTNAME: "0.0.0.0" },
-    },
-    {
-      name: "trpc-server",
-      cwd: "apps/trpc-server",
-      script: "dist/index.js",
-    },
-    {
-      name: "agenda-worker",
-      cwd: "apps/agenda-worker",
-      script: "dist/index.js",
-    },
-  ],
-};
+// What pm2 loads: the production ecosystem, written in TypeScript in ./ecosystem.config.ts. Node
+// strips its types as it requires it, so there is no build step. pm2 itself only reads .js, .cjs,
+// .mjs and .json configs.
+module.exports = require('./ecosystem.config.ts').default;
