@@ -7,6 +7,7 @@
       "Bash(npm run jest)",
       "Bash(npm run jest:*)",
       "Bash(npm run build)",
+      "Bash(npm run dev)",
       "Bash(npx prisma generate)",
       "Bash(npx prisma validate)",
       "Bash(npx prisma format)",
