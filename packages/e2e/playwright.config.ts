@@ -35,9 +35,13 @@ const config: PlaywrightTestConfig = {
       process.env.NGROK_URL || process.env.BASE_URL || process.env.NEXTAUTH_URL,
     storageState: "storageState.json",
     ignoreHTTPSErrors: true,
+    /* Use a preinstalled Chromium instead of Playwright's own download, if set. */
+    launchOptions: {
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    },
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: "on-first-retry",
-    video: "on",
+    video: (process.env.PLAYWRIGHT_VIDEO as "on" | "off") || "on",
   },
 
   /* Configure projects for major browsers */
