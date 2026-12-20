@@ -20,11 +20,8 @@ concurrency:
 
 jobs:
   e2e:
-    # Skip drafts, and pull requests from forks, which get no secrets.
-    if: >-
-      github.event_name != 'pull_request' ||
-      (!github.event.pull_request.draft &&
-       github.event.pull_request.head.repo.full_name == github.repository)
+    # Skip drafts.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     timeout-minutes: 30
     # arm64, like k8s-deploy.yaml, so the two share the GitHub Actions build cache.
     runs-on: ubuntu-24.04-arm
@@ -41,13 +38,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Start the test stack
-        # The compose file sets every other variable; it reads these secrets
-        # from the environment.
+        # Needs no secrets: the compose file sets every variable the app reads.
         run: docker compose -f docker-compose.test.yml up --detach --wait
-        env:
-          EMAIL_SECRET: ${{ secrets.EMAIL_SECRET }}
-          EMAIL_SERVER: ${{ secrets.EMAIL_SERVER }}
-          NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
       - uses: actions/setup-node@v4
         with:
           cache: "npm"
@@ -66,10 +58,6 @@ jobs:
       - name: Show app logs
         if: failure()
         run: docker compose -f docker-compose.test.yml logs app caddy
-        env:
-          EMAIL_SECRET: unused
-          EMAIL_SERVER: unused
-          NEXTAUTH_SECRET: unused
       - uses: actions/upload-artifact@v4
         if: always()
         with:
