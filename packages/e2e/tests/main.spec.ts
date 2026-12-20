@@ -4,8 +4,7 @@ import { typeInEditor } from "../utils/typeInEditor";
 const { CF_SKIP_TOKEN } = process.env;
 
 test.describe.configure({ mode: "serial" });
-test.beforeEach(async ({ page }, testInfo) => {
-  console.log(`Running ${testInfo.title}`);
+test.beforeEach(async ({ page }) => {
   await page.route("**", (route) => {
     route.continue({
       headers: {
