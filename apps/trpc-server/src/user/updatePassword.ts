@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { authorizedProcedure } from "..";
@@ -27,40 +28,32 @@ export const updatePassword = authorizedProcedure
   .mutation(async ({ ctx, input }) => {
     const { user, mongoClient } = ctx;
     const { salt, journals } = input;
+    const userId = new ObjectId(user.id);
 
+    // The new salt and the re-encrypted journals must be saved together.
+    // If only the salt were saved, the journals would stay encrypted with
+    // the old key, and the new password could no longer decrypt them.
+    // Every write passes `session`, so it is part of the transaction.
     const session = mongoClient.startSession();
     try {
-      session.startTransaction();
-      await mongoClient
-        .db()
-        .collection("User")
-        .updateOne(
-          {
-            _id: new ObjectId(user.id),
-          },
-          {
-            $set: {
-              salt: Buffer.from(salt.data),
-              updatedAt: new Date(),
-            },
-          }
-        )
-        .then((result) => {
-          console.log(`User ${user.id} salt updated`, result);
-        });
-
-      if (journals.length) {
+      await session.withTransaction(async () => {
         await mongoClient
           .db()
-          .collection("Journal")
-          .bulkWrite(
-            journals.map((journal) => {
-              return {
+          .collection("User")
+          .updateOne(
+            { _id: userId },
+            { $set: { salt: Buffer.from(salt.data), updatedAt: new Date() } },
+            { session }
+          );
+
+        if (journals.length) {
+          await mongoClient
+            .db()
+            .collection("Journal")
+            .bulkWrite(
+              journals.map((journal) => ({
                 updateOne: {
-                  filter: {
-                    _id: new ObjectId(journal.id),
-                    authorId: new ObjectId(user.id),
-                  },
+                  filter: { _id: new ObjectId(journal.id), authorId: userId },
                   update: {
                     $set: {
                       ciphertext: Buffer.from(journal.ciphertext.data),
@@ -68,19 +61,20 @@ export const updatePassword = authorizedProcedure
                     },
                   },
                 },
-              };
-            })
-          )
-          .then((result) => {
-            console.log(`User ${user.id} journals updated`, result);
-          });
-      }
-
-      await session.commitTransaction();
+              })),
+              { session }
+            );
+        }
+      });
       console.log("Updated password for user", user.id);
     } catch (error) {
-      console.log("An error occurred during the transaction:" + error);
-      await session.abortTransaction();
+      console.error(`Password update failed for user ${user.id}:`, error);
+      // Tell the client, so it keeps using the old key and salt.
+      throw new TRPCError({
+        code: "INTERNAL_SERVER_ERROR",
+        message: "Password update failed",
+        cause: error,
+      });
     } finally {
       await session.endSession();
     }
