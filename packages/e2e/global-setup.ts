@@ -49,9 +49,30 @@ async function getMongoClient() {
   return mongoClient;
 }
 
+// Start every run from a clean slate: drop the test user's journals and
+// salt so the tests create the journal password from scratch. Otherwise a
+// salt or journal left by an earlier run (e.g. an interrupted password
+// change) makes "testpassword" fail to decrypt, and setup hangs on the
+// password modal.
+async function resetTestUser(mongoClient: MongoClient) {
+  const db = mongoClient.db();
+  const user = await db
+    .collection("User")
+    .findOne({ email: TEST_USER_EMAIL });
+  if (!user) return;
+  const { deletedCount } = await db
+    .collection("Journal")
+    .deleteMany({ authorId: user._id });
+  await db
+    .collection("User")
+    .updateOne({ _id: user._id }, { $unset: { salt: "" } });
+  console.log(`Reset test user: removed salt and ${deletedCount} journals`);
+}
+
 async function globalSetup(config: FullConfig) {
   await checkVersion(baseURL);
   const mongoClient = await getMongoClient();
+  await resetTestUser(mongoClient);
 
   const browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
