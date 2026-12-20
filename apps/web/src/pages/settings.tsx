@@ -48,7 +48,15 @@ export default function SettingsPage() {
           });
           setStatus(SettingsStatus.READY);
           setFocus("current_password");
-        } else throw err;
+        } else {
+          // The server saves nothing unless it can save everything, so the
+          // old password still works and the user can simply try again.
+          console.error(err);
+          setError("new_password", {
+            message: "Password could not be updated. Please try again.",
+          });
+          setStatus(SettingsStatus.READY);
+        }
       });
   };
 
