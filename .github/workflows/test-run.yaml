@@ -8,6 +8,12 @@ run-name: Test Run on ${{ github.head_ref || github.ref_name }}
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+    # Changes that can't affect the app or its tests don't start a run.
+    paths-ignore:
+      - "**.md"
+      - "k8s/**"
+      - "pulumi/**"
+      - "terraform/**"
   workflow_dispatch:
 
 permissions:
@@ -29,6 +35,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          # The runner is thrown away; tearing the builder down takes 10-30s.
+          cleanup: false
       - name: Build
         uses: docker/build-push-action@v6
         with:
@@ -36,16 +45,39 @@ jobs:
           load: true
           tags: app
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # min caches only the final image's layers (the base image and its
+          # apt packages). max also cached node_modules and the build, but
+          # uploading them took over 2 minutes, longer than rebuilding them.
+          cache-to: type=gha,mode=min
       - name: Start the test stack
-        # Needs no secrets: the compose file sets every variable the app reads.
-        run: docker compose -f docker-compose.test.yml up --detach --wait
+        # In the background, so it starts while the e2e deps install. Needs no
+        # secrets: the compose file sets every variable the app reads.
+        run: |
+          nohup docker compose -f docker-compose.test.yml up --detach > compose-up.log 2>&1 &
       - uses: actions/setup-node@v4
         with:
           cache: "npm"
           node-version: 22
+      - name: Get Playwright version
+        id: playwright
+        run: echo "version=$(node -p 'require("./package-lock.json").packages["node_modules/playwright"].version')" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ runner.arch }}-playwright-${{ steps.playwright.outputs.version }}
       - name: Install e2e deps
+        # Skips the Chromium download when it was cached; the system packages
+        # it needs are installed every time.
         run: npm run install:ci --workspace=e2e && npm run install:playwright --workspace=e2e
+      - name: Wait for the test stack
+        run: |
+          for attempt in $(seq 1 60); do
+            curl -fs http://localhost/api/info && exit 0
+            sleep 2
+          done
+          echo "The app didn't come up within 2 minutes"
+          exit 1
       - name: Run e2e tests
         run: npm run test --workspace=e2e
         env:
@@ -57,7 +89,10 @@ jobs:
           VERSION_LABEL: test
       - name: Show app logs
         if: failure()
-        run: docker compose -f docker-compose.test.yml logs app caddy
+        run: |
+          cat compose-up.log
+          docker compose -f docker-compose.test.yml ps --all
+          docker compose -f docker-compose.test.yml logs app caddy
       - uses: actions/upload-artifact@v4
         if: always()
         with:
