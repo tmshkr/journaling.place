@@ -17,7 +17,7 @@ Run from the repo root unless noted.
 - `npm run lint` — `next lint` in `apps/web`
 - `npm run jest` — Jest unit tests (only `trpc-server` has tests)
 - Single test: `cd apps/trpc-server && npx jest src/journal/updateJournalStatus.test.ts` (or `-t "<name>"`)
-- `npm run e2e:test` — Playwright tests in `packages/e2e` against a running deployment, using `test.env` (needs `BASE_URL`/`NEXTAUTH_URL`, `MONGO_URI`, `TEST_USER_EMAIL`; with `VERSION_LABEL` set, global setup waits until `/api/info` reports that version, otherwise it tests whatever is deployed). The `Test` workflow runs them against a deployed `staging` or `production` over Tailscale, like the e2e step of `k8s-deploy.yaml`. `packages/e2e` → `npm run test:dev` uses `.env` instead
+- `npm run e2e:test` — Playwright tests in `packages/e2e` against a running deployment, using `test.env` (needs `BASE_URL`/`NEXTAUTH_URL`, `MONGO_URI`, `TEST_USER_EMAIL`; with `VERSION_LABEL` set, global setup waits until `/api/info` reports that version, otherwise it tests whatever is deployed). The `Test` workflow runs them against a deployed `staging` or `production` over Tailscale, like the e2e step of `k8s-deploy.yaml`. `packages/e2e` → `npm run test:dev` uses `.env` instead. A test that needs its own login should use `utils/signIn.ts` in a fresh context, as `tests/undecryptable.spec.ts` does: "user can change password" gives the user a new salt, so the session saved in `storageState.json` is rejected afterwards ("Bad salt")
 - Local e2e (as done in a cloud session): run MongoDB as a single-node replica set (Prisma needs one), e.g. `docker run -d --network host mongo:8 --replSet rs0` then `rs.initiate()`; export `.env` (incl. `ROOT_DIR`, `VERSION_LABEL`, `TEST_USER_EMAIL`), `npm run dev:web`, then in `packages/e2e`: `npx playwright test`. Sign-in works without SMTP because `sendVerificationRequest` writes the magic link for `TEST_USER_EMAIL` to the `testing` collection. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to use a preinstalled Chromium and `PLAYWRIGHT_VIDEO=off` if Playwright's ffmpeg isn't installed
 - `npx prisma generate` / `npx prisma db push` — schema is `prisma/schema.prisma` (MongoDB, so no migrations; `db push` only)
 - `npm run update-dockerfiles` — regenerates the `COPY <workspace>/package.json` block in `Dockerfile`/`Dockerfile.dev`; run after adding or removing a workspace
@@ -41,12 +41,14 @@ NextAuth with the email (magic link) provider and **JWT sessions**. The `jwt` ca
 ### End-to-end encryption (`apps/web/src/services/crypto.ts`)
 - The server never sees plaintext or the password. Journals are stored as `ciphertext` + `iv` bytes.
 - Key = PBKDF2(SHA-256, 100k iterations, per-user 16-byte `salt` stored on `User`) → AES-GCM 256, non-extractable. The `CryptoKey` and salt are persisted in IndexedDB (localForage `cryptoStore`).
-- Password is verified by trying to decrypt any one of the user's non-deleted journals (`journal.getTestJournal`).
+- Password is verified by trying to decrypt the user's 5 most recently updated non-deleted journals (`journal.getTestJournals`); it's accepted if any one decrypts, so a single corrupt or stale journal can't lock the user out.
 - Changing the password decrypts and re-encrypts every journal client-side and sends them in one `user.updatePassword` call with the new salt.
 - Plaintext is a Quill Delta serialized as JSON before encryption.
 
 ### Client sync and search (`apps/web/src/services/journal.ts`)
 Journals are cached in IndexedDB (`journalStore`) along with a `ts` watermark. `sync()` loads the cache, then pulls only journals with `updatedAt > ts` from `journal.getJournals` (cursor-paginated, 100 per page). Decrypted text is indexed in-memory with FlexSearch for search. Journals are soft-deleted via `status` (`ACTIVE` → `TRASHED` → `DELETED`) so deletions propagate through the same incremental sync.
+
+A journal that fails to decrypt doesn't block the app: `processJournal` flags it `decryptionFailed`, and after each sync `reportDecryptionFailures` opens the non-blocking `UndecryptableJournals` modal once for new failures. The list shows these entries as "Unable to decrypt this entry", and the editor opens them read-only so autosave can't overwrite their ciphertext. Only when *every* journal fails (a wrong key) does the blocking `DecryptionError` modal appear.
 
 ### Deployment
 The production Docker image (`Dockerfile`) runs `npm run jest` and `npm run build` during the build, so failing unit tests break image builds. All deploy workflows in `.github/workflows` are `workflow_dispatch` only. The current target is Kubernetes via Pulumi (`k8s-deploy.yaml` + `pulumi/`, see `pulumi/README.md`); `terraform/`, `.ebextensions`/`.platform` (Elastic Beanstalk), and the GCP workflow are older deployment paths.

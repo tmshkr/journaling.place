@@ -1,6 +1,7 @@
 import { chromium, FullConfig } from "@playwright/test";
 import { MongoClient } from "mongodb";
 import { enterJournalPassword } from "./utils/enterJournalPassword";
+import { signIn } from "./utils/signIn";
 
 const { TEST_USER_EMAIL } = process.env;
 const baseURL = new URL(process.env.BASE_URL || process.env.NEXTAUTH_URL);
@@ -77,20 +78,8 @@ async function globalSetup(config: FullConfig) {
   const browser = await chromium.launch({
     executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   });
-  const page = await browser.newPage();
-  await page.goto(`${baseURL}/api/auth/signin`);
-
-  await page
-    .locator("[id=input-email-for-email-provider]")
-    .fill(TEST_USER_EMAIL);
-  await page.locator("[type=submit]").click();
-  const doc = await mongoClient
-    .db()
-    .collection("testing")
-    .findOneAndDelete({ _id: TEST_USER_EMAIL as any });
-
-  await page.goto(doc.url);
-
+  const page = await browser.newPage({ baseURL: baseURL.toString() });
+  await signIn(page, mongoClient);
   await enterJournalPassword(page);
 
   await browser.close();

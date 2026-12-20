@@ -28,6 +28,7 @@ export default function QuillEditor(props) {
   const queryClient = useQueryClient();
   const { user, prompt, router, loading, dispatch, modal } = props;
   const [journal, setJournal] = useState(props.journal);
+  const [undecryptable, setUndecryptable] = useState(false);
 
   const quillRef: any = useRef(null);
 
@@ -63,9 +64,12 @@ export default function QuillEditor(props) {
   }, [user, router, journal, prompt, modal]);
 
   useEffect(() => {
+    quillRef.current.__undecryptable = false;
+    quillRef.current.enable();
+    setUndecryptable(false);
     quillRef.current.setText("");
     setJournal(props.journal);
-    loadSavedData(quillRef, props.journal);
+    loadSavedData(quillRef, props.journal, setUndecryptable);
   }, [router]);
 
   useEffect(() => {
@@ -75,6 +79,16 @@ export default function QuillEditor(props) {
   return (
     <>
       <Tooltip id="tooltip" />
+      {undecryptable && (
+        <p
+          data-test="editor-decryption-error"
+          className="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700"
+        >
+          This entry couldn&apos;t be decrypted with your current password, so
+          it can&apos;t be shown or edited. It may have been encrypted with an
+          earlier password.
+        </p>
+      )}
       <div
         id="editor"
         data-test="editor"
@@ -151,6 +165,9 @@ export default function QuillEditor(props) {
 
 async function autosave(quillRef, journal, prompt, setJournal, dispatch) {
   clearTimeout(quillRef.current.__timeout);
+  // Never overwrite a journal we couldn't decrypt: its ciphertext is the
+  // only copy of the entry.
+  if (quillRef.current.__undecryptable) return;
   quillRef.current.__timeout = setTimeout(async function () {
     const { ciphertext, iv } = await encrypt(
       JSON.stringify(quillRef.current.getContents())
@@ -191,14 +208,19 @@ async function autosave(quillRef, journal, prompt, setJournal, dispatch) {
   }, 1000);
 }
 
-async function loadSavedData(quillRef, journal) {
+async function loadSavedData(quillRef, journal, setUndecryptable) {
   if (journal?.id) {
-    const decrypted = await decrypt(journal.ciphertext, journal.iv).catch(
-      (err) => {
-        console.error(err);
-        return "";
-      }
-    );
+    let decrypted: string;
+    try {
+      decrypted = await decrypt(journal.ciphertext, journal.iv);
+    } catch (err) {
+      console.error(`Unable to decrypt journal ${journal.id}`, err);
+      quillRef.current.__undecryptable = true;
+      quillRef.current.disable();
+      clearTimeout(quillRef.current.__timeout);
+      setUndecryptable(true);
+      return;
+    }
     try {
       quillRef.current.setContents(JSON.parse(decrypted));
     } catch (err) {

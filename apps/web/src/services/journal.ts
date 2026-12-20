@@ -23,6 +23,9 @@ export type CachedJournal = {
   ciphertext?: ArrayBuffer | null;
   iv?: Uint8Array | null;
   plaintext?: string;
+  // Set when the ciphertext can't be decrypted with the current key
+  // (e.g. it was encrypted with a key from before a password change).
+  decryptionFailed?: boolean;
   status: JournalStatus;
   createdAt: Date | string;
   updatedAt: Date | string;
@@ -63,27 +66,31 @@ async function loadCache() {
 async function processJournal(j: CachedJournal) {
   cache.journalsById[j.id] = j;
 
+  j.decryptionFailed = false;
   if (j.ciphertext && j.iv) {
-    const decrypted = await decrypt(
-      j.ciphertext as ArrayBuffer,
-      j.iv as Uint8Array
-    ).catch((err) => {
-      store.dispatch(
-        setModal({ name: "DecryptionError", isVisible: true, keepOpen: true })
-      );
-      return "";
-    });
-
+    let decrypted: string | null = null;
     try {
-      quill.setContents(JSON.parse(decrypted));
-      j.plaintext = quill.getText();
+      decrypted = await decrypt(j.ciphertext as ArrayBuffer, j.iv as Uint8Array);
     } catch (err) {
-      j.plaintext = decrypted;
+      // Don't let one bad journal block the app: flag it and report it once
+      // the sync is done (see reportDecryptionFailures).
+      console.error(`Unable to decrypt journal ${j.id}`, err);
+      j.decryptionFailed = true;
+      j.plaintext = "";
+    }
+
+    if (decrypted !== null) {
+      try {
+        quill.setContents(JSON.parse(decrypted));
+        j.plaintext = quill.getText();
+      } catch (err) {
+        j.plaintext = decrypted;
+      }
     }
   }
 
   if (j.status === JournalStatus.ACTIVE) {
-    journalIndex.add(j.id, j.plaintext);
+    journalIndex.add(j.id, j.plaintext || "");
     if (j.prompt) {
       journalIndex.append(j.id, j.prompt.text);
       if (cache.journalsByPromptId[j.prompt.id]) {
@@ -154,5 +161,46 @@ async function getJournals(cursor?: string) {
   cache.ts = ts;
   store.dispatch(setNetworkStatus(NetworkStatus.succeeded));
   await journalStore.setItem("ts", ts);
+  reportDecryptionFailures();
   return cache;
+}
+
+// IDs of undecryptable journals the user has already been told about,
+// so a later sync doesn't open the same notice again.
+const reportedFailures = new Set<string>();
+
+function reportDecryptionFailures() {
+  const encrypted = Object.values(cache.journalsById).filter(
+    (j) => j.ciphertext && j.iv && j.status !== JournalStatus.DELETED
+  );
+  const failed = encrypted.filter((j) => j.decryptionFailed);
+  if (failed.length === 0) return;
+
+  if (failed.length === encrypted.length) {
+    // Nothing decrypts, so the key itself is wrong: the local data
+    // must be cleared and the password entered again.
+    store.dispatch(
+      setModal({ name: "DecryptionError", isVisible: true, keepOpen: true })
+    );
+    return;
+  }
+
+  // Only some journals fail: the key is right, so report them and let
+  // the user carry on with the rest.
+  const unreported = failed.filter((j) => !reportedFailures.has(j.id));
+  if (unreported.length === 0) return;
+  failed.forEach((j) => reportedFailures.add(j.id));
+  store.dispatch(
+    setModal({
+      name: "UndecryptableJournals",
+      isVisible: true,
+      keepOpen: false,
+    })
+  );
+}
+
+export function getUndecryptableJournals() {
+  return Object.values(cache.journalsById).filter(
+    (j) => j.decryptionFailed && j.status !== JournalStatus.DELETED
+  );
 }

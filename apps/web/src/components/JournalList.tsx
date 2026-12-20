@@ -23,9 +23,15 @@ export function JournalList({ journals }) {
                         <h3 className="truncate font-medium text-indigo-600">
                           {journal.prompt?.text}
                         </h3>
-                        <p className="truncate font-medium text-gray-600">
-                          {journal.plaintext || journal.decrypted}
-                        </p>
+                        {journal.decryptionFailed ? (
+                          <p className="truncate font-medium italic text-red-500">
+                            Unable to decrypt this entry
+                          </p>
+                        ) : (
+                          <p className="truncate font-medium text-gray-600">
+                            {journal.plaintext || journal.decrypted}
+                          </p>
+                        )}
                       </div>
                       <div className="mt-2 flex">
                         <div className="flex items-center text-sm text-gray-500">
