@@ -1,4 +1,6 @@
 name: Test
+# Runs the e2e tests against what is already deployed in the chosen
+# environment. Mirrors the e2e step of k8s-deploy.yaml.
 on:
   workflow_dispatch:
     inputs:
@@ -7,31 +9,36 @@ on:
         options:
           - "staging"
           - "production"
-          - "test"
   # schedule:
   #   - cron: "0 0 * * *"
 
 jobs:
   test:
     runs-on: ubuntu-latest
-    container:
-      image: mcr.microsoft.com/playwright:v1.46.0-jammy
+    environment: ${{ inputs.environment }}
     steps:
       - uses: actions/checkout@v4
+      - name: Tailscale
+        # TEST_MONGO_URI points at the database over the tailnet.
+        uses: tailscale/github-action@v4
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
       - uses: actions/setup-node@v4
         with:
           cache: "npm"
           node-version: 22
       - name: Install e2e deps
-        run: npm run install:ci --workspace=e2e
+        run: npm run install:ci --workspace=e2e && npm run install:playwright --workspace=e2e
       - name: Run e2e tests
         run: npm run test --workspace=e2e
         env:
-          BASE_URL: ${{ vars.NEXTAUTH_URL }}
+          BASE_URL: https://${{ vars.TARGET_DOMAIN }}
           CF_SKIP_TOKEN: ${{ secrets.CF_SKIP_TOKEN }}
-          MONGO_URI: ${{ secrets.MONGO_URI }}
+          MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
           TEST_USER_EMAIL: ${{ vars.TEST_USER_EMAIL }}
-          VERSION_LABEL: ${{ github.ref_name }}.${{ github.sha }}
+          # No VERSION_LABEL: test whichever version is deployed.
       - uses: actions/upload-artifact@v4
         if: always()
         with:
