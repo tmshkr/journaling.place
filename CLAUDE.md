@@ -34,7 +34,7 @@ Run from the repo root unless noted.
 - `scripts/seed.mjs` — upserts journaling prompts from `data/prompts.json`.
 
 ### Request routing
-In the browser, the tRPC client (`apps/web/src/services/trpc.ts`) connects by WebSocket to the page origin, swapping `:3000` for `:3333` locally. In deployments, Caddy routes `/trpc` to `localhost:3333` and everything else to Next.js on 3000 (`pulumi/Caddyfile`). Both processes run in the same container.
+In the browser, the tRPC client (`apps/web/src/services/trpc.ts`) connects by WebSocket to the page origin, swapping `:3000` for `:3333` locally. In deployments, Caddy routes `/trpc` to `localhost:3333` and everything else to Next.js on 3000 (`pulumi/Caddyfile`). Both processes run in the same container, with the agenda worker, under `pm2-runtime` (`ecosystem.config.js`, started by `scripts/start.sh`, the image's `CMD`). `Dockerfile.dev` does the same with each app's `dev` script (`ecosystem.dev.config.js`, `scripts/start-dev.sh`); it doesn't use `pm2-dev`, which would restart `next dev` on every change.
 
 ### Auth
 NextAuth with the email (magic link) provider and **JWT sessions**. The `jwt` callback reloads the user from the DB and embeds it (including `salt`) in the token. The tRPC context decodes the same NextAuth cookie (`getToken`), and `authorizedProcedure` (`apps/trpc-server/src/index.ts`) — like `withUser` for Next API routes — rejects tokens whose embedded salt differs from the DB salt. This is how a password change invalidates other sessions; after changing salt, the client must call `authSession.update()` and reconnect tRPC (`resetTRPC`).

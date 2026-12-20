@@ -6,7 +6,6 @@ services:
     build:
       context: .
     pull_policy: never
-    command: npm run start
     container_name: app
     depends_on:
       db:

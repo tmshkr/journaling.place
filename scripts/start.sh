@@ -1,0 +1,14 @@
+#!/bin/sh
+# Starts the production image (Dockerfile): syncs the database schema, seeds
+# the journaling prompts, then hands over to pm2-runtime, which runs the apps
+# in ecosystem.config.js. `exec` makes pm2-runtime PID 1, so it receives the
+# container's SIGTERM and stops the apps cleanly.
+# https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
+set -e
+cd "$(dirname "$0")/.."
+PATH="$PWD/node_modules/.bin:$PATH"
+
+prisma db push
+prisma db seed
+# --formatted prefixes each log line with its app, as turbo did.
+exec pm2-runtime start ecosystem.config.js --formatted

@@ -21,8 +21,12 @@ COPY packages/tsconfig/package.json packages/tsconfig/package.json
 RUN PUPPETEER_SKIP_DOWNLOAD=true npm ci omit=optional
 
 FROM base AS dev
+# pm2-runtime runs the apps' dev scripts (ecosystem.dev.config.js) as PID 1.
+# https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
+RUN npm install -g pm2@7
 COPY --from=deps --chown=docker:docker /app/ ./
-COPY ./ ./
+COPY --chown=docker:docker ./ ./
 RUN npx prisma generate
 USER docker
 ENV ROOT_DIR=/app
+CMD ["./scripts/start-dev.sh"]
