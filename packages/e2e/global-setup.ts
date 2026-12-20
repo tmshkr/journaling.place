@@ -13,6 +13,11 @@ async function checkVersion(baseURL: URL) {
     try {
       attempts++;
       const { version } = await fetch(url).then((res) => res.json());
+      // Without VERSION_LABEL, test whatever version is deployed.
+      if (!process.env.VERSION_LABEL) {
+        console.log(`Testing deployed version ${version}`);
+        return version;
+      }
       if (version !== process.env.VERSION_LABEL) {
         throw new Error(
           `Version mismatch: ${version} (server) !== ${process.env.VERSION_LABEL} (client)`
