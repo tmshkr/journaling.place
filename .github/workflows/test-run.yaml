@@ -1,17 +1,30 @@
 name: Test Run
-run-name: Test Run on ${{ github.ref_name }}
+run-name: Test Run on ${{ github.head_ref || github.ref_name }}
 # Builds the production image from the selected branch, starts it with
 # docker-compose.test.yml (local Mongo replica set behind Caddy on
 # http://localhost) and runs the e2e tests against it, all inside the runner.
-# Nothing is deployed.
+# Nothing is deployed. Runs on every push to a pull request that isn't a draft,
+# including when a draft is marked ready for review, or on demand.
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its run still in progress.
+concurrency:
+  group: test-run-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   e2e:
+    # Skip drafts, and pull requests from forks, which get no secrets.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (!github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     timeout-minutes: 30
     # arm64, like k8s-deploy.yaml, so the two share the GitHub Actions build cache.
     runs-on: ubuntu-24.04-arm
