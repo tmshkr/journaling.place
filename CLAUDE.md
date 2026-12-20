@@ -13,6 +13,7 @@ Run from the repo root unless noted.
 - `npm run dev` — `prisma db push` + seed prompts, then `turbo run dev` for all apps (web on :3000, tRPC WebSocket server on :3333, agenda worker)
 - `npm run dev:web` — only `web` and `trpc-server`
 - `npm run docker:dev` — full dev stack in Docker (app + Mongo replica set + Caddy); needs a `docker.env`
+- `npm run docker:test` — the production image (`Dockerfile`) with a local Mongo replica set behind Caddy on http://localhost. Every app variable is set in `docker-compose.test.yml`; only the secrets (`EMAIL_SECRET`, `EMAIL_SERVER`, `NEXTAUTH_SECRET`) come from `test.env`, via `--env-file`. Both Docker stacks build Mongo from `mongo/` and share `caddy/Caddyfile`, which routes like `pulumi/Caddyfile`
 - `npm run build` — builds `apps/*` (Next.js standalone output; `trpc-server` and `agenda-worker` are bundled with `ncc`)
 - `npm run lint` — `next lint` in `apps/web`
 - `npm run jest` — Jest unit tests (only `trpc-server` has tests)

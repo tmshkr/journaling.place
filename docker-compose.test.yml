@@ -1,3 +1,5 @@
+# The production image (Dockerfile) with a local Mongo replica set behind Caddy,
+# for e2e tests on http://localhost. Run with `npm run docker:test`; needs a test.env with the secrets below.
 services:
   app:
     image: app
@@ -7,13 +9,28 @@ services:
     command: npm run start
     container_name: app
     depends_on:
-      - db
-    env_file: test.env
+      db:
+        condition: service_healthy
+    # Every variable the app reads is set here. The secrets come from test.env,
+    # which `npm run docker:test` passes with --env-file; nothing else in it is used.
     environment:
+      # Secrets
+      EMAIL_SECRET: ${EMAIL_SECRET:?set EMAIL_SECRET in test.env}
+      EMAIL_SERVER: ${EMAIL_SERVER:?set EMAIL_SERVER in test.env}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set NEXTAUTH_SECRET in test.env}
+      # The local Mongo below; its root user is for local use only.
       MONGO_URI: mongodb://root:root@db/jp-test?authSource=admin&tls=false
+      # The URL the browser uses: Caddy on port 80, not Next.js on 3000.
+      NEXTAUTH_URL: http://localhost
+      # Where the image keeps the app; the mailer finds its templates here.
+      ROOT_DIR: /app
+      # Reported by /api/info; e2e global setup waits for it when VERSION_LABEL is set.
+      VERSION_LABEL: test
+      # The e2e tests sign in as this user; the app writes its magic link to
+      # the `testing` collection instead of emailing it.
+      TEST_USER_EMAIL: test@journaling.place
+      EMAIL_FROM: test@journaling.place
     restart: always
-    volumes:
-      - /app/node_modules
   db:
     attach: false
     build:
@@ -32,16 +49,17 @@ services:
         test $$(mongosh --quiet -u root -p root --eval "try { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'db' }] }).ok } catch (_) { rs.status().ok }") -eq 1
       interval: 10s
       start_period: 30s
-  nginx:
-    image: nginx:alpine
-    container_name: nginx
+      start_interval: 2s
+  caddy:
+    image: caddy:2
+    container_name: caddy
     restart: unless-stopped
     depends_on:
       - app
     ports:
       - "80:80"
     volumes:
-      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
 
 volumes:
   mongodb_data:
