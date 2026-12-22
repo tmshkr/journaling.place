@@ -1,8 +1,7 @@
-# Local proxy for docker-compose.dev.yml and docker-compose.test.yml, routed like
-# pulumi/Caddyfile: /trpc (WebSocket) to the tRPC server, the rest to Next.js.
-# Serves plain HTTP on :80 unless SERVER_NAME names a domain, which Caddy then
-# serves over HTTPS.
-{$SERVER_NAME::80} {
+# Proxy for the docker-compose*.yml stacks, routed like pulumi/Caddyfile: /trpc
+# (WebSocket) to the tRPC server, the rest to Next.js. Serves plain HTTP on
+# :8080, so HTTPS for a public domain has to end at a proxy in front of it.
+:8080 {
 	encode zstd gzip
 
 	@trpc path /trpc

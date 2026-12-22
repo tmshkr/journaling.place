@@ -14,7 +14,7 @@ services:
       timeout: 10s
       retries: 5
     environment:
-      NEXTAUTH_URL: http://localhost
+      NEXTAUTH_URL: http://localhost:8080
       MONGO_URI: mongodb://root:root@jpdb/jp-dev?authSource=admin&tls=false
     volumes:
       - /app/node_modules
@@ -48,8 +48,7 @@ services:
     depends_on:
       - app
     ports:
-      - 80:80
-      - 443:443
+      - "8080:8080"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
 

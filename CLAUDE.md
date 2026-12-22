@@ -14,7 +14,7 @@ Run from the repo root unless noted.
 - `pnpm run dev` — `prisma db push` + seed prompts, then `turbo run dev` for all apps (web on :3000, tRPC WebSocket server on :3333, agenda worker)
 - `pnpm run dev:web` — only `web` and `trpc-server`
 - `pnpm run docker:dev` — full dev stack in Docker (app + Mongo replica set + Caddy); needs a `docker.env`
-- `pnpm run docker:test` — the production image (`Dockerfile`) with a local Mongo replica set behind Caddy on http://localhost. It needs no env file or secrets: `docker-compose.test.yml` sets every app variable, with test-only signing keys, and sends all mail to Mailpit (http://localhost:8025). Both Docker stacks build Mongo from `mongo/` and share `caddy/Caddyfile`, which routes like `pulumi/Caddyfile`
+- `pnpm run docker:test` — the production image (`Dockerfile`) with a local Mongo replica set behind Caddy on http://localhost:8080. It needs no env file or secrets: `docker-compose.test.yml` sets every app variable, with test-only signing keys, and sends all mail to Mailpit (http://localhost:8025). Both Docker stacks build Mongo from `mongo/` and share `caddy/Caddyfile`, which routes like `pulumi/Caddyfile`
 - `pnpm run build` — builds `apps/*` (Next.js standalone output; `trpc-server` and `agenda-worker` are bundled with `ncc`)
 - `pnpm run lint` — `next lint` in `apps/web`
 - `pnpm run jest` — Jest unit tests (only `trpc-server` has tests)

@@ -1,5 +1,5 @@
 # The production image (Dockerfile) with a local Mongo replica set behind Caddy,
-# for e2e tests on http://localhost. Run with `pnpm run docker:test`; needs no env file.
+# for e2e tests on http://localhost:8080. Run with `pnpm run docker:test`; needs no env file.
 services:
   app:
     image: app
@@ -23,8 +23,8 @@ services:
       EMAIL_SERVER: smtp://mailpit:1025
       # The local Mongo below; its root user is for local use only.
       MONGO_URI: mongodb://root:root@db/jp-test?authSource=admin&tls=false
-      # The URL the browser uses: Caddy on port 80, not Next.js on 3000.
-      NEXTAUTH_URL: http://localhost
+      # The URL the browser uses: Caddy on port 8080, not Next.js on 3000.
+      NEXTAUTH_URL: http://localhost:8080
       # Where the image keeps the app; the mailer finds its templates here.
       ROOT_DIR: /app
       # Reported by /api/info; e2e global setup waits for it when VERSION_LABEL is set.
@@ -67,7 +67,7 @@ services:
     depends_on:
       - app
     ports:
-      - "80:80"
+      - "8080:8080"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
 
