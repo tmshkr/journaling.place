@@ -1,7 +1,6 @@
 packages:
   - "apps/*"
   - "packages/*"
-  - "scripts"
 
 # pnpm runs a dependency's install scripts only if it is allowed here, and
 # fails the install on one that isn't listed.
@@ -10,8 +9,6 @@ allowBuilds:
   "@prisma/client": true
   "@prisma/engines": true
   prisma: true
-  # Not needed: a funding message, a banner, and a check of a binary that
-  # already comes from an optional dependency.
+  # Not needed: a funding message and a banner.
   "@fortawesome/fontawesome-free": false
   core-js: false
-  esbuild: false
