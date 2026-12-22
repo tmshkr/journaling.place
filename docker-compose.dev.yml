@@ -7,6 +7,8 @@ services:
     depends_on:
       jpdb:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     env_file: docker.env
     healthcheck:
       test: "curl -f http://app:3000 || exit 1"
@@ -16,6 +18,9 @@ services:
     ports:
       - "8080:8080"
     environment:
+      # Mailpit catches every email, sign-in links included; see them at
+      # http://localhost:8025.
+      EMAIL_SERVER: smtp://mailpit:1025
       NEXTAUTH_URL: http://localhost:8080
       MONGO_URI: mongodb://root:root@jpdb/jp-dev?authSource=admin&tls=false
     volumes:
@@ -45,6 +50,12 @@ services:
       interval: 10s
       start_period: 30s
       start_interval: 2s
+  mailpit:
+    image: axllent/mailpit
+    container_name: mailpit
+    attach: false
+    ports:
+      - "8025:8025"
 
 volumes:
   mongodb_data:

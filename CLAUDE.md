@@ -13,7 +13,7 @@ Run from the repo root unless noted.
 - `pnpm install` — installs every workspace in `pnpm-workspace.yaml`. A workspace can only import what it or the root `package.json` declares, so declare new imports there. A dependency's install scripts run only if `allowBuilds` in `pnpm-workspace.yaml` permits it. `pulumi/` and `packages/aws/cdk` are separate npm projects with their own `package-lock.json`
 - `pnpm run dev` — `prisma db push` + seed prompts, then `turbo run dev` for all apps (web on :3000, tRPC WebSocket server on :3333, agenda worker)
 - `pnpm run dev:web` — only `web` and `trpc-server`
-- `pnpm run docker:dev` — full dev stack in Docker (app + Mongo replica set) on http://localhost:8080; needs a `docker.env`
+- `pnpm run docker:dev` — full dev stack in Docker (app + Mongo replica set) on http://localhost:8080; needs a `docker.env`. All mail goes to Mailpit (http://localhost:8025), except sign-in links for `TEST_USER_EMAIL`, if set
 - `pnpm run docker:test` — the production image (`Dockerfile`) on http://localhost:8080 with a local Mongo replica set. It needs no env file or secrets: `docker-compose.test.yml` sets every app variable, with test-only signing keys, and sends all mail to Mailpit (http://localhost:8025). Both Docker stacks build Mongo from `mongo/`
 - `pnpm run build` — builds `apps/*` (Next.js standalone output; `trpc-server` and `agenda-worker` are bundled with `ncc`)
 - `pnpm run lint` — `next lint` in `apps/web`
