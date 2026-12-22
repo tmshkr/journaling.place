@@ -33,7 +33,6 @@ yarn-error.log*
 .turbo
 
 *.env
-# Elastic Beanstalk Files
 
 efs
 tests-examples
