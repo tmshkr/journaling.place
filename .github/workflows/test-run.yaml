@@ -81,14 +81,11 @@ jobs:
           echo "The app didn't come up within 2 minutes"
           exit 1
       - name: Run e2e tests
-        # The stack's Mongo is published on 27018 and made up its own password.
-        run: |
-          password=$(docker exec jpdb cat /secrets/mongo-password)
-          echo "::add-mask::$password"
-          export MONGO_URI="mongodb://root:$password@localhost:27018/jp-test?authSource=admin&directConnection=true"
-          pnpm --filter e2e run test
+        run: pnpm --filter e2e run test
         env:
           BASE_URL: http://localhost:8080
+          # The stack's Mongo, published on 27018, with its default password.
+          MONGO_URI: mongodb://root:local-password@localhost:27018/jp-test?authSource=admin&directConnection=true
           TEST_USER_EMAIL: test@journaling.place
           # Matches docker-compose.test.yml; global setup waits until the app reports it.
           VERSION_LABEL: test

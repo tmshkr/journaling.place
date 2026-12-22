@@ -7,7 +7,7 @@ services:
     image: app:dev
     env_file: docker.env
     environment:
-      MONGO_URI: mongodb://root:root@jpdb/jp-dev?authSource=admin&tls=false
+      MONGO_URI: mongodb://root:${MONGO_PASSWORD:-local-password}@jpdb/jp-dev?authSource=admin&tls=false
     volumes:
       - /app/node_modules
       - /app/apps/agenda-worker/node_modules

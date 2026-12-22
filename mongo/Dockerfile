@@ -7,6 +7,4 @@ FROM mongo:8
 RUN openssl rand -base64 756 > /keyfile \
   && chmod 400 /keyfile \
   && chown 999:999 /keyfile
-COPY entrypoint.sh /entrypoint.sh
-ENTRYPOINT ["/entrypoint.sh"]
 CMD ["--bind_ip_all", "--keyFile", "/keyfile", "--replSet", "rs0"]
