@@ -26,7 +26,6 @@ const MAPPING = [
   { env: "KUBECONFIG", key: "jp:kubeconfig", secret: true, file: true },
   { env: "KUBE_CONTEXT", key: "jp:kubeContext" },
   { env: "K8S_NAMESPACE", key: "jp:namespace" },
-  { env: "CREATE_NAMESPACE", key: "jp:createNamespace" },
 
   // --- release ---
   { env: "IMAGE_REPOSITORY", key: "jp:imageRepository" },

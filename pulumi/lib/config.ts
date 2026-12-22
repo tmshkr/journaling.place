@@ -14,10 +14,5 @@ export function clusterConfig() {
     kubeconfig: config.getSecret("kubeconfig"),
     kubeContext: config.get("kubeContext"),
     namespace: config.get("namespace") ?? "default",
-    /**
-     * Other stacks target the same namespace, so at most one may own it. Off by
-     * default, which is right for `default`.
-     */
-    createNamespace: config.getBoolean("createNamespace") ?? false,
   };
 }

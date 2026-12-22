@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import * as k8s from "@pulumi/kubernetes";
 import * as pulumi from "@pulumi/pulumi";
 
-import { Cluster } from "./lib/cluster.ts";
-import { clusterConfig, config } from "./lib/config.ts";
+import { Cluster } from "../lib/cluster.ts";
+import { clusterConfig, config } from "../lib/config.ts";
 
 /** The image's Caddy listens here, in front of Next.js and the tRPC server. */
 const CADDY_PORT = 8080;

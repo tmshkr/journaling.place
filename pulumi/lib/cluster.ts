@@ -5,7 +5,8 @@ import type { ClusterConfig } from "./config.ts";
 
 /**
  * The Kubernetes provider and target namespace, built the same way in every
- * projects so each stack can be deployed on its own.
+ * project so each can be deployed on its own. The namespace has to exist: see
+ * the `namespace` project.
  */
 export class Cluster {
   readonly provider: k8s.Provider;
@@ -20,12 +21,6 @@ export class Cluster {
     });
     this.opts = { provider: this.provider };
 
-    this.namespace = cfg.createNamespace
-      ? new k8s.core.v1.Namespace(
-          cfg.namespace,
-          { metadata: { name: cfg.namespace } },
-          this.opts,
-        ).metadata.name
-      : pulumi.output(cfg.namespace);
+    this.namespace = pulumi.output(cfg.namespace);
   }
 }

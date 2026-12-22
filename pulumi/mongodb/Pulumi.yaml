@@ -1,0 +1,9 @@
+name: journaling-place-mongodb
+description: A single-node MongoDB replica set for the journaling.place app.
+main: index.ts
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
+    typescript: false
+    nodeargs: "--import tsx"

@@ -1,0 +1,9 @@
+name: journaling-place-namespace
+description: The namespace the other journaling-place projects deploy into.
+main: index.ts
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
+    typescript: false
+    nodeargs: "--import tsx"

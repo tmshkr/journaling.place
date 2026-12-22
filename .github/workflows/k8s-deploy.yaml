@@ -115,7 +115,7 @@ jobs:
         working-directory: pulumi
       - id: deploy
         name: Deploy to Kubernetes
-        working-directory: pulumi
+        working-directory: pulumi/app
         # One stack per environment. The config is rewritten from this job's
         # environment on every run, so nothing but the stack's state persists.
         #
