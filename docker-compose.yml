@@ -28,6 +28,8 @@ services:
     attach: false
     build:
       context: ./mongo/
+    # `up` would otherwise keep using an image built before mongo/ changed.
+    pull_policy: build
     container_name: jpdb
     # Not a secret: what protects this database is that its port is published
     # only on this machine. Mongo reads these only when it creates its data.
@@ -36,13 +38,13 @@ services:
       MONGO_INITDB_ROOT_PASSWORD: root
     ports:
       - "127.0.0.1:27018:27017"
-    # Both stacks use this volume, each with its own database. The replica set
-    # config in it names the host, so renaming this service breaks existing data.
+    # The replica set config in it names the host, so renaming this service
+    # breaks existing data.
     volumes:
       - mongodb_data:/data/db
     healthcheck:
       test: |
-        test $$(mongosh --quiet -u root -p root --eval "try { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'jpdb' }] }).ok } catch (_) { rs.status().ok }") -eq 1
+        test $$(mongosh --quiet -u root -p "$$(cat /secrets/mongo-password)" --eval "try { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'jpdb' }] }).ok } catch (_) { rs.status().ok }") -eq 1
       interval: 10s
       start_period: 30s
       start_interval: 2s
