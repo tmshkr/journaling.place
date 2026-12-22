@@ -12,7 +12,6 @@ on:
     paths-ignore:
       - "**.md"
       - "pulumi/**"
-      - "terraform/**"
   workflow_dispatch:
 
 permissions:

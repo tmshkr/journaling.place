@@ -55,7 +55,6 @@ cdn
 .tfbackend
 *.tfvars
 *.tfstate
-.terraform
 tfplan.binary
 tfplan.json
 
