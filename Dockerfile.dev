@@ -38,5 +38,7 @@ COPY --from=deps --chown=docker:docker /app/ ./
 COPY --chown=docker:docker ./ ./
 RUN pnpm exec prisma generate
 USER docker
+# docker-compose.dev.yml mounts a volume here, which takes this directory's owner.
+RUN mkdir -p apps/web/.next
 ENV ROOT_DIR=/app
 CMD ["./scripts/start-dev.sh"]

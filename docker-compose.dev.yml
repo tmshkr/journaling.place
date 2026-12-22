@@ -23,6 +23,8 @@ services:
       - /app/apps/agenda-worker/node_modules
       - /app/apps/trpc-server/node_modules
       - /app/apps/web/node_modules
+      # Not on the mounted source: under rootless Docker the container can't write there.
+      - /app/apps/web/.next
       - /app/packages/eslint-config-custom/node_modules
       - ./:/app
   jpdb:
