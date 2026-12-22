@@ -42,6 +42,10 @@ RUN pnpm run build
 RUN ./scripts/copy-build-output.sh
 RUN mkdir -p build_output/.turbo/cache
 
+# Only the turbo cache, for k8s-deploy.yaml to export and reuse in later builds.
+FROM scratch AS turbo-cache
+COPY --from=builder /app/.turbo /
+
 FROM base AS runner
 # pm2-runtime runs the apps (ecosystem.config.js) as PID 1.
 # https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/

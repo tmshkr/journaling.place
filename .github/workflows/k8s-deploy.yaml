@@ -39,7 +39,8 @@ jobs:
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
         with:
-          platforms: linux/amd64, linux/arm64
+          # The runner is thrown away; tearing the builder down takes time.
+          cleanup: false
       - name: Login to Docker Hub
         uses: docker/login-action@v3
         with:
@@ -47,32 +48,33 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - id: turbo_tag
         run: ./scripts/turbo-sha.mjs
-      - name: Build
+      - name: Build and push image
         if: steps.turbo_tag.outputs.SKIP_BUILD == 'false'
         uses: docker/build-push-action@v6
         with:
           cache-from: type=gha
-          context: .
-          load: true
-          platforms: linux/arm64
-          tags: tmshkr/journaling.place:builder
-          target: builder
-      - name: Export turbo cache and static assets
-        if: steps.turbo_tag.outputs.SKIP_BUILD == 'false'
-        run: ./scripts/docker-export.sh
-        env:
-          DOCKER_IMAGE: ${{ env.DOCKER_IMAGE }}
-      - name: Push runner image
-        if: steps.turbo_tag.outputs.SKIP_BUILD == 'false'
-        uses: docker/build-push-action@v6
-        with:
-          cache-to: type=gha,mode=max
+          # min caches only the final image's layers. max also cached
+          # node_modules and the build, but uploading them took over a minute,
+          # longer than reinstalling them.
+          cache-to: type=gha,mode=min
           context: .
           platforms: linux/arm64
           push: true
           tags: |
             tmshkr/journaling.place:${{ steps.turbo_tag.outputs.TURBO_TAG }}
             tmshkr/journaling.place:${{ steps.turbo_tag.outputs.VERSION_LABEL }}
+      - name: Export turbo cache
+        # After the push, so the build is already in the builder and only
+        # .turbo is copied out. "Setup turbo cache" saves it when the job ends.
+        if: steps.turbo_tag.outputs.SKIP_BUILD == 'false'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          outputs: type=local,dest=.turbo
+          platforms: linux/arm64
+          # Would be written into .turbo as a file.
+          provenance: false
+          target: turbo-cache
 
   deploy:
     runs-on: ubuntu-latest
