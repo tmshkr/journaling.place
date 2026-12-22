@@ -1,3 +1,8 @@
+FROM caddy:2 AS caddy
+# cp drops the file capability for ports below 1024: the image's Caddy listens
+# on 8080, and rootless Docker can refuse to run a binary that has one.
+RUN cp /usr/bin/caddy /caddy
+
 FROM node:22-slim AS base
 RUN apt-get update -y && apt-get install -y openssl curl jq git
 RUN groupadd -r docker && useradd -m -r -g docker docker
@@ -41,6 +46,7 @@ FROM base AS runner
 # pm2-runtime runs the apps (ecosystem.config.js) as PID 1.
 # https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
 RUN npm install -g pm2@7
+COPY --from=caddy /caddy /usr/local/bin/caddy
 COPY --from=builder --chown=docker:docker /app/build_output/ ./
 USER docker
 ENV ROOT_DIR=/app

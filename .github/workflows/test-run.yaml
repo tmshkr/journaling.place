@@ -1,7 +1,7 @@
 name: Test Run
 run-name: Test Run on ${{ github.head_ref || github.ref_name }}
 # Builds the production image from the selected branch, starts it with
-# docker-compose.test.yml (local Mongo replica set behind Caddy on
+# docker-compose.test.yml (with a local Mongo replica set, on
 # http://localhost:8080) and runs the e2e tests against it, all inside the runner.
 # Nothing is deployed. Runs on every push to a pull request that isn't a draft,
 # including when a draft is marked ready for review, or on demand.
@@ -96,7 +96,7 @@ jobs:
         run: |
           cat compose-up.log
           docker compose -f docker-compose.test.yml ps --all
-          docker compose -f docker-compose.test.yml logs app caddy
+          docker compose -f docker-compose.test.yml logs app
       - uses: actions/upload-artifact@v4
         if: always()
         with:

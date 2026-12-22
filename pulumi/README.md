@@ -10,10 +10,9 @@ One stack per environment (`staging`, `production`). Every object is named
 
 | Resource | Notes |
 | --- | --- |
-| `Deployment` `jp-<stack>` | Two containers: `caddy` on 8080 in front of `nextjs` (Next.js on 3000, tRPC on 3333). Runs `tmshkr/journaling.place:<versionLabel>` |
+| `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
 | `Service` `jp-<stack>` | ClusterIP, 8080 to Caddy |
 | `ConfigMap` `jp-<stack>-config`, `Secret` `jp-<stack>-secrets` | The app's environment |
-| `ConfigMap` `jp-<stack>-caddy` | [`Caddyfile`](Caddyfile) |
 | `Ingress` `<domain>` | `ingressClassName: cloudflare-tunnel`. Skipped when `ingressEnabled` is `false` |
 
 Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
@@ -30,7 +29,9 @@ Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
 - **No ServiceAccount.** The chart created one and mounted its token; nothing
   in the pod uses the Kubernetes API, so the pod runs as `default` with no
   token mounted.
-- **The Caddyfile has its own ConfigMap** rather than sharing the env one.
+- **Caddy is in the app image** (`caddy/Caddyfile`), not a sidecar. An image
+  built before that change has no Caddy, so its pods never become ready under
+  this stack: to roll back that far, deploy from that commit.
 
 The image is still built and pushed to Docker Hub by the workflow, not by
 Pulumi. The database is not part of this project: `mongoUri` is a connection

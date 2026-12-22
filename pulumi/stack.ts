@@ -1,7 +1,4 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import * as path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import * as k8s from "@pulumi/kubernetes";
 import * as pulumi from "@pulumi/pulumi";
@@ -9,9 +6,7 @@ import * as pulumi from "@pulumi/pulumi";
 import { Cluster } from "./lib/cluster.ts";
 import { clusterConfig, config } from "./lib/config.ts";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-
-/** Caddy listens here and fans out to Next.js and the tRPC server on localhost. */
+/** The image's Caddy listens here, in front of Next.js and the tRPC server. */
 const CADDY_PORT = 8080;
 const NEXT_PORT = 3000;
 const TRPC_PORT = 3333;
@@ -63,19 +58,10 @@ export class AppStack {
       MONGO_URI: cfg.mongoUri,
       NEXTAUTH_SECRET: cfg.nextauthSecret,
     };
-    const caddyfile = readFileSync(path.join(here, "Caddyfile"), "utf8");
 
     const configMap = new k8s.core.v1.ConfigMap(
       `${name}-config`,
       { metadata: { name: `${name}-config`, namespace, labels }, data: env },
-      opts,
-    );
-
-    // Kept out of the env ConfigMap: Helm had the Caddyfile in the same one,
-    // which also handed it to Next.js as an environment variable.
-    const caddyConfig = new k8s.core.v1.ConfigMap(
-      `${name}-caddy`,
-      { metadata: { name: `${name}-caddy`, namespace, labels }, data: { Caddyfile: caddyfile } },
       opts,
     );
 
@@ -89,12 +75,12 @@ export class AppStack {
       opts,
     );
 
-    // The ConfigMaps and the Secret keep their names when their contents
+    // The ConfigMap and the Secret keep their names when their contents
     // change, so nothing in the pod template would. This rolls the pods anyway.
     // It is a digest of secret values, not the values, so it is safe to show.
     const checksum = pulumi.unsecret(
       pulumi
-        .all([env, secretEnv, caddyfile])
+        .all([env, secretEnv])
         .apply((parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")),
     );
 
@@ -110,39 +96,17 @@ export class AppStack {
             spec: {
               // Nothing in the pod talks to the Kubernetes API.
               automountServiceAccountToken: false,
-              volumes: [{ name: "caddy", configMap: { name: caddyConfig.metadata.name } }],
               containers: [
-                {
-                  name: "caddy",
-                  image: "caddy:2",
-                  args: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"],
-                  ports: [{ name: "caddy-http", containerPort: CADDY_PORT, protocol: "TCP" }],
-                  volumeMounts: [
-                    {
-                      name: "caddy",
-                      mountPath: "/etc/caddy/Caddyfile",
-                      subPath: "Caddyfile",
-                      readOnly: true,
-                    },
-                  ],
-                  resources: {
-                    requests: { cpu: "100m", memory: "128Mi" },
-                    limits: { cpu: "250m", memory: "256Mi" },
-                  },
-                  securityContext: {
-                    allowPrivilegeEscalation: false,
-                    readOnlyRootFilesystem: true,
-                  },
-                },
                 {
                   name: "nextjs",
                   image,
                   imagePullPolicy: "IfNotPresent",
                   // The image's CMD: `prisma db push`, `prisma db seed`, then
-                  // pm2-runtime runs the apps in ecosystem.config.js as PID 1,
+                  // pm2-runtime runs the apps and Caddy (ecosystem.config.js) as PID 1,
                   // so it gets the pod's SIGTERM.
                   command: ["./scripts/start.sh"],
                   ports: [
+                    { name: "caddy-http", containerPort: CADDY_PORT, protocol: "TCP" },
                     { name: "nextjs", containerPort: NEXT_PORT, protocol: "TCP" },
                     { name: "trpc", containerPort: TRPC_PORT, protocol: "TCP" },
                   ],
@@ -150,8 +114,9 @@ export class AppStack {
                     { configMapRef: { name: configMap.metadata.name } },
                     { secretRef: { name: secret.metadata.name } },
                   ],
-                  livenessProbe: { httpGet: { path: "/", port: "nextjs" } },
-                  readinessProbe: { httpGet: { path: "/", port: "nextjs" } },
+                  // Through Caddy, like the Service, so they cover it and Next.js.
+                  livenessProbe: { httpGet: { path: "/", port: "caddy-http" } },
+                  readinessProbe: { httpGet: { path: "/", port: "caddy-http" } },
                 },
               ],
             },

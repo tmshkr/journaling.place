@@ -3,6 +3,8 @@ services:
     image: tmshkr/journaling.place:${DOCKER_TAG}
     command: ./scripts/start.sh
     container_name: app
+    ports:
+      - "8080:8080"
     environment:
       EMAIL_FROM:
       EMAIL_SECRET:
@@ -21,15 +23,3 @@ services:
       retries: 5
     volumes:
       - /app/node_modules
-  caddy:
-    image: caddy
-    container_name: caddy
-    restart: unless-stopped
-    depends_on:
-      - app
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile
-      - "${MOUNT_DIRECTORY}/${STAGE}/caddy/data:/data"
-      - "${MOUNT_DIRECTORY}/${STAGE}/caddy/config:/config"

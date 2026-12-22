@@ -4,7 +4,9 @@
     "package.json",
     "pnpm-workspace.yaml",
     "tsconfig.json",
-    "Dockerfile"
+    "Dockerfile",
+    "caddy/Caddyfile",
+    "ecosystem*.ts"
   ],
   "tasks": {
     "build": {

@@ -15,7 +15,19 @@ function devScript(name: string): App {
 }
 
 const ecosystem: Ecosystem = {
-  apps: [devScript("web"), devScript("trpc-server"), devScript("agenda-worker")],
+  apps: [
+    devScript("web"),
+    devScript("trpc-server"),
+    devScript("agenda-worker"),
+    {
+      // Puts web and trpc-server on one port, 8080.
+      name: "caddy",
+      cwd: ".",
+      script: "/usr/local/bin/caddy",
+      args: "run --config caddy/Caddyfile --adapter caddyfile",
+      interpreter: "none",
+    },
+  ],
 };
 
 export default ecosystem;

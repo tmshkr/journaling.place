@@ -1,5 +1,5 @@
-# The production image (Dockerfile) with a local Mongo replica set behind Caddy,
-# for e2e tests on http://localhost:8080. Run with `pnpm run docker:test`; needs no env file.
+# The production image (Dockerfile) with a local Mongo replica set, for e2e
+# tests on http://localhost:8080. Run with `pnpm run docker:test`; needs no env file.
 services:
   app:
     image: app
@@ -12,6 +12,8 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_started
+    ports:
+      - "8080:8080"
     # Every variable the app reads is set here. None is a real secret: the
     # stack signs its own tokens and sends mail only to Mailpit.
     environment:
@@ -60,16 +62,6 @@ services:
     restart: always
     ports:
       - "8025:8025"
-  caddy:
-    image: caddy:2
-    container_name: caddy
-    restart: unless-stopped
-    depends_on:
-      - app
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
 
 volumes:
   mongodb_data:

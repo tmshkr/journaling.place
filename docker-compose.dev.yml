@@ -13,6 +13,8 @@ services:
       interval: 30s
       timeout: 10s
       retries: 5
+    ports:
+      - "8080:8080"
     environment:
       NEXTAUTH_URL: http://localhost:8080
       MONGO_URI: mongodb://root:root@jpdb/jp-dev?authSource=admin&tls=false
@@ -41,16 +43,6 @@ services:
       interval: 10s
       start_period: 30s
       start_interval: 2s
-  caddy:
-    image: caddy:2
-    container_name: caddy
-    restart: unless-stopped
-    depends_on:
-      - app
-    ports:
-      - "8080:8080"
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
 
 volumes:
   mongodb_data:
