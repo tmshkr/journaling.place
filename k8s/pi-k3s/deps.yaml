@@ -1,0 +1,142 @@
+# What the `pi-k3s` Pulumi stack (../../pulumi) needs on the pi-k3s cluster:
+# a single-node MongoDB replica set (Prisma needs one) and Mailpit, which
+# catches all the app's mail. See README.md.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: journaling-place
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mongodb
+  namespace: journaling-place
+spec:
+  clusterIP: None
+  # The replica set is initiated by name before the pod is ready.
+  publishNotReadyAddresses: true
+  selector:
+    app: mongodb
+  ports:
+    - port: 27017
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: mongodb
+  namespace: journaling-place
+spec:
+  serviceName: mongodb
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mongodb
+  template:
+    metadata:
+      labels:
+        app: mongodb
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mongod
+          image: mongo:8
+          # mongod wants a keyfile it owns, which a mounted Secret isn't.
+          command:
+            - bash
+            - -c
+            - |
+              install -m 400 -o mongodb -g mongodb /secrets/keyfile /tmp/keyfile
+              exec docker-entrypoint.sh mongod --bind_ip_all --replSet rs0 --keyFile /tmp/keyfile --wiredTigerCacheSizeGB 0.25
+          env:
+            - name: MONGO_INITDB_ROOT_USERNAME
+              value: root
+            - name: MONGO_INITDB_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mongodb
+                  key: password
+          ports:
+            - containerPort: 27017
+          volumeMounts:
+            - name: data
+              mountPath: /data/db
+            - name: secrets
+              mountPath: /secrets
+              readOnly: true
+          # Initiates the replica set the first time; ready once it is primary.
+          readinessProbe:
+            exec:
+              command:
+                - bash
+                - -c
+                - |
+                  mongosh --quiet -u root -p "$MONGO_INITDB_ROOT_PASSWORD" --eval '
+                    try { rs.status() } catch (e) {
+                      if (e.codeName !== "NotYetInitialized") throw e;
+                      rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "mongodb-0.mongodb.journaling-place.svc.cluster.local:27017" }] });
+                    }
+                    if (!db.hello().isWritablePrimary) quit(1)'
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 10
+          resources:
+            requests:
+              memory: 256Mi
+            limits:
+              memory: 768Mi
+      volumes:
+        - name: secrets
+          secret:
+            secretName: mongodb
+            items:
+              - key: keyfile
+                path: keyfile
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: journaling-place
+spec:
+  selector:
+    app: mailpit
+  ports:
+    - name: smtp
+      port: 1025
+    - name: http
+      port: 8025
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: journaling-place
+spec:
+  selector:
+    matchLabels:
+      app: mailpit
+  template:
+    metadata:
+      labels:
+        app: mailpit
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mailpit
+          image: axllent/mailpit
+          ports:
+            - containerPort: 1025
+            - containerPort: 8025
+          resources:
+            requests:
+              memory: 32Mi
+            limits:
+              memory: 128Mi

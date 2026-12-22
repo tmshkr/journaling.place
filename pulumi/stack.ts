@@ -141,31 +141,36 @@ export class AppStack {
       { ...opts, dependsOn: [deployment] },
     );
 
+    const backend = {
+      service: { name: service.metadata.name, port: { number: CADDY_PORT } },
+    };
+    const tailscale = cfg.ingressClassName === "tailscale";
     // Named after its host, as cf-ingress.template.yaml named it. Only one
-    // stack may hold a given domain.
+    // stack may hold a given domain. The Tailscale operator names a Service
+    // after the Ingress, which can't have dots, so there it is `jp-<stack>`.
+    const ingressName = tailscale ? name : cfg.domain;
     const ingress = cfg.ingressEnabled
       ? new k8s.networking.v1.Ingress(
-          cfg.domain,
+          ingressName,
           {
-            metadata: { name: cfg.domain, namespace, labels },
+            metadata: { name: ingressName, namespace, labels },
             spec: {
               ingressClassName: cfg.ingressClassName,
-              rules: [
-                {
-                  host: cfg.domain,
-                  http: {
-                    paths: [
+              ...(tailscale
+                ? {
+                    // The operator takes the machine name from `tls` and serves
+                    // https://<machine>.<tailnet>.ts.net.
+                    defaultBackend: backend,
+                    tls: [{ hosts: [cfg.domain.split(".")[0]] }],
+                  }
+                : {
+                    rules: [
                       {
-                        path: "/",
-                        pathType: "Prefix",
-                        backend: {
-                          service: { name: service.metadata.name, port: { number: CADDY_PORT } },
-                        },
+                        host: cfg.domain,
+                        http: { paths: [{ path: "/", pathType: "Prefix", backend }] },
                       },
                     ],
-                  },
-                },
-              ],
+                  }),
             },
           },
           opts,
