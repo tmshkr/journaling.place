@@ -11,7 +11,6 @@ on:
     # Changes that can't affect the app or its tests don't start a run.
     paths-ignore:
       - "**.md"
-      - "k8s/**"
       - "pulumi/**"
       - "terraform/**"
   workflow_dispatch:
