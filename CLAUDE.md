@@ -14,7 +14,7 @@ Run from the repo root unless noted.
 - `pnpm run dev` — `prisma db push` + seed prompts, then `turbo run dev` for all apps (web on :3000, tRPC WebSocket server on :3333, agenda worker)
 - `pnpm run dev:web` — only `web` and `trpc-server`
 - `pnpm run docker:dev` — full dev stack in Docker (app + Mongo replica set) on http://localhost:8080; needs a `docker.env`. All mail goes to Mailpit (http://localhost:8025), except sign-in links for `TEST_USER_EMAIL`, if set
-- `pnpm run docker:test` — the production image (`Dockerfile`) on http://localhost:8080 with a local Mongo replica set. It needs no env file or secrets: `docker-compose.test.yml` sets every app variable, with test-only signing keys, and sends all mail to Mailpit (http://localhost:8025). Both Docker stacks build Mongo from `mongo/`
+- `pnpm run docker:test` — the production image (`Dockerfile`) on http://localhost:8080 with a local Mongo replica set. It needs no env file or secrets: `docker-compose.test.yml` and its base set every app variable, with test-only signing keys, and sends all mail to Mailpit (http://localhost:8025). Both Docker stacks are layered on `docker-compose.yml` (`-f docker-compose.yml -f docker-compose.<dev|test>.yml`), which holds the shared Mongo (built from `mongo/`), Mailpit and app settings and doesn't run by itself
 - `pnpm run build` — builds `apps/*` (Next.js standalone output; `trpc-server` and `agenda-worker` are bundled with `ncc`)
 - `pnpm run lint` — `next lint` in `apps/web`
 - `pnpm run jest` — Jest unit tests (only `trpc-server` has tests)

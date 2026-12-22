@@ -1,25 +1,56 @@
+# What the dev and test stacks share: the app on http://localhost:8080, a local
+# Mongo replica set and Mailpit. It doesn't run by itself, because each stack
+# brings its own app image. Layer one on top, as these do:
+#   pnpm run docker:dev   (docker-compose.dev.yml)
+#   pnpm run docker:test  (docker-compose.test.yml)
 services:
   app:
-    image: tmshkr/journaling.place:${DOCKER_TAG}
-    command: ./scripts/start.sh
     container_name: app
+    depends_on:
+      jpdb:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
     ports:
       - "8080:8080"
     environment:
-      EMAIL_FROM:
-      EMAIL_SECRET:
-      EMAIL_SERVER:
-      MONGO_URI:
-      NEXTAUTH_SECRET:
-      NEXTAUTH_URL: https://${TARGET_DOMAIN}
-      PRISMA_QUERY_ENGINE_LIBRARY: /app/node_modules/@prisma/engines/libquery_engine-linux-arm64-openssl-3.0.x.so.node
-      TEST_USER_EMAIL:
-      VERSION_LABEL:
-    restart: always
+      # Mailpit catches every email, sign-in links included; see them at
+      # http://localhost:8025.
+      EMAIL_SERVER: smtp://mailpit:1025
+      # The URL the browser uses: Caddy on port 8080, not Next.js on 3000.
+      NEXTAUTH_URL: http://localhost:8080
     healthcheck:
       test: "curl -f http://app:3000 || exit 1"
       interval: 30s
       timeout: 10s
       retries: 5
+  jpdb:
+    attach: false
+    build:
+      context: ./mongo/
+    container_name: jpdb
+    # For local use only.
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: root
+    ports:
+      - "27018:27017"
+    # Both stacks use this volume, each with its own database. The replica set
+    # config in it names the host, so renaming this service breaks existing data.
     volumes:
-      - /app/node_modules
+      - mongodb_data:/data/db
+    healthcheck:
+      test: |
+        test $$(mongosh --quiet -u root -p root --eval "try { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'jpdb' }] }).ok } catch (_) { rs.status().ok }") -eq 1
+      interval: 10s
+      start_period: 30s
+      start_interval: 2s
+  mailpit:
+    image: axllent/mailpit
+    container_name: mailpit
+    attach: false
+    ports:
+      - "8025:8025"
+
+volumes:
+  mongodb_data:

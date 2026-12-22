@@ -1,32 +1,18 @@
-# The production image (Dockerfile) with a local Mongo replica set, for e2e
-# tests on http://localhost:8080. Run with `pnpm run docker:test`; needs no env file.
+# The production image (Dockerfile) for e2e tests, layered on docker-compose.yml.
+# Run with `pnpm run docker:test`; needs no env file.
 services:
   app:
     image: app
     build:
       context: .
     pull_policy: never
-    container_name: app
-    depends_on:
-      db:
-        condition: service_healthy
-      mailpit:
-        condition: service_started
-    ports:
-      - "8080:8080"
-    # Every variable the app reads is set here. None is a real secret: the
-    # stack signs its own tokens and sends mail only to Mailpit.
+    # With docker-compose.yml, every variable the app reads is set. None is a
+    # real secret: the stack signs its own tokens and sends mail only to Mailpit.
     environment:
       # Test-only signing keys for sessions and unsubscribe links.
       NEXTAUTH_SECRET: test-nextauth-secret
       EMAIL_SECRET: test-email-secret
-      # Mailpit catches every email (sign-up sends a welcome email); see them
-      # at http://localhost:8025.
-      EMAIL_SERVER: smtp://mailpit:1025
-      # The local Mongo below; its root user is for local use only.
-      MONGO_URI: mongodb://root:root@db/jp-test?authSource=admin&tls=false
-      # The URL the browser uses: Caddy on port 8080, not Next.js on 3000.
-      NEXTAUTH_URL: http://localhost:8080
+      MONGO_URI: mongodb://root:root@jpdb/jp-test?authSource=admin&tls=false
       # Where the image keeps the app; the mailer finds its templates here.
       ROOT_DIR: /app
       # Reported by /api/info; e2e global setup waits for it when VERSION_LABEL is set.
@@ -36,32 +22,7 @@ services:
       TEST_USER_EMAIL: test@journaling.place
       EMAIL_FROM: test@journaling.place
     restart: always
-  db:
-    attach: false
-    build:
-      context: ./mongo/
-    container_name: db
-    environment:
-      - MONGO_INITDB_ROOT_USERNAME=root
-      - MONGO_INITDB_ROOT_PASSWORD=root
-    ports:
-      - "27018:27017"
-    volumes:
-      - mongodb_data:/data/db
+  jpdb:
     restart: always
-    healthcheck:
-      test: |
-        test $$(mongosh --quiet -u root -p root --eval "try { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'db' }] }).ok } catch (_) { rs.status().ok }") -eq 1
-      interval: 10s
-      start_period: 30s
-      start_interval: 2s
   mailpit:
-    image: axllent/mailpit
-    container_name: mailpit
-    attach: false
     restart: always
-    ports:
-      - "8025:8025"
-
-volumes:
-  mongodb_data:

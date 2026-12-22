@@ -51,7 +51,7 @@ jobs:
         # In the background, so it starts while the e2e deps install. Needs no
         # secrets: the compose file sets every variable the app reads.
         run: |
-          nohup docker compose -f docker-compose.test.yml up --detach > compose-up.log 2>&1 &
+          nohup docker compose -f docker-compose.yml -f docker-compose.test.yml up --detach > compose-up.log 2>&1 &
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
@@ -93,8 +93,8 @@ jobs:
         if: failure()
         run: |
           cat compose-up.log
-          docker compose -f docker-compose.test.yml ps --all
-          docker compose -f docker-compose.test.yml logs app
+          docker compose -f docker-compose.yml -f docker-compose.test.yml ps --all
+          docker compose -f docker-compose.yml -f docker-compose.test.yml logs app
       - uses: actions/upload-artifact@v4
         if: always()
         with:

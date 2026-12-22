@@ -1,4 +1,4 @@
-# Local Mongo for docker-compose.dev.yml and docker-compose.test.yml: a
+# Local Mongo for the dev and test stacks (docker-compose.yml): a
 # single-node replica set (Prisma needs one). With auth on, a replica set
 # needs a keyfile; this one is for local use only.
 # https://stackoverflow.com/a/73778367/8229853
