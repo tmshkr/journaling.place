@@ -29,12 +29,13 @@ services:
     build:
       context: ./mongo/
     container_name: jpdb
-    # For local use only.
+    # Not a secret: what protects this database is that its port is published
+    # only on this machine. Mongo reads these only when it creates its data.
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
       MONGO_INITDB_ROOT_PASSWORD: root
     ports:
-      - "27018:27017"
+      - "127.0.0.1:27018:27017"
     # Both stacks use this volume, each with its own database. The replica set
     # config in it names the host, so renaming this service breaks existing data.
     volumes:
@@ -49,8 +50,9 @@ services:
     image: axllent/mailpit
     container_name: mailpit
     attach: false
+    # Only on this machine: its inbox holds sign-in links.
     ports:
-      - "8025:8025"
+      - "127.0.0.1:8025:8025"
 
 volumes:
   mongodb_data:
