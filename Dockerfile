@@ -5,30 +5,35 @@ WORKDIR /app
 
 FROM base AS deps
 
-#START npm deps
+# pnpm switches to the version package.json pins. Only some workspaces are
+# installed here, so it must not check for the others before running a script.
+RUN npm install -g pnpm@12
+ENV pnpm_config_verify_deps_before_run=false
+
+#START pnpm deps
 COPY apps/agenda-worker/package.json apps/agenda-worker/package.json
 COPY apps/trpc-server/package.json apps/trpc-server/package.json
 COPY apps/web/package.json apps/web/package.json
-COPY package-lock.json package-lock.json
 COPY package.json package.json
 COPY packages/common/package.json packages/common/package.json
 COPY packages/eslint-config-custom/package.json packages/eslint-config-custom/package.json
 COPY packages/mailer/package.json packages/mailer/package.json
 COPY packages/tsconfig/package.json packages/tsconfig/package.json
-#END npm deps
+COPY pnpm-lock.yaml pnpm-lock.yaml
+COPY pnpm-workspace.yaml pnpm-workspace.yaml
+#END pnpm deps
 
-RUN PUPPETEER_SKIP_DOWNLOAD=true npm ci omit=optional
+RUN PUPPETEER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile
 
-FROM base AS builder
+FROM deps AS builder
 
-COPY --from=deps /app/ ./
 COPY ./ ./
-RUN npx prisma generate
+RUN pnpm exec prisma generate
 
 ARG CDN_PREFIX
 
-RUN npm run jest
-RUN npm run build
+RUN pnpm run jest
+RUN pnpm run build
 RUN ./scripts/copy-build-output.sh
 RUN mkdir -p build_output/.turbo/cache
 

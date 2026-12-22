@@ -8,7 +8,7 @@ function devScript(name: string): App {
   return {
     name,
     cwd: `apps/${name}`,
-    script: "npm",
+    script: "pnpm",
     args: "run dev",
     interpreter: "none",
   };

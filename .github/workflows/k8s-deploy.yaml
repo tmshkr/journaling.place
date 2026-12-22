@@ -103,9 +103,10 @@ jobs:
           echo "Deploying **${{ inputs.environment }}** to the **$CLUSTER** cluster" >> "$GITHUB_STEP_SUMMARY"
         env:
           CLUSTER: ${{ inputs.cluster }}
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
-          cache: "npm"
+          cache: "pnpm"
           node-version: 22
       - name: Set up Pulumi
         uses: pulumi/actions@v7
@@ -147,9 +148,9 @@ jobs:
           TEST_USER_EMAIL: ${{ vars.TEST_USER_EMAIL }}
           VERSION_LABEL: ${{ needs.build.outputs.version_label }}
       - name: Install e2e deps
-        run: npm run install:ci --workspace=e2e && npm run install:playwright --workspace=e2e
+        run: pnpm install --frozen-lockfile --filter e2e && pnpm --filter e2e run install:playwright
       - name: Run e2e tests
-        run: npm run test --workspace=e2e
+        run: pnpm --filter e2e run test
         env:
           BASE_URL: https://${{ vars.TARGET_DOMAIN }}
           CF_SKIP_TOKEN: ${{ secrets.CF_SKIP_TOKEN }}

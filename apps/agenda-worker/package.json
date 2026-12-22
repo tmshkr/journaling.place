@@ -10,9 +10,9 @@
   },
   "dependencies": {
     "agenda": "^5.0.0",
-    "eslint-config-custom": "*",
-    "mailer": "*",
-    "tsconfig": "*"
+    "eslint-config-custom": "workspace:*",
+    "mailer": "workspace:*",
+    "tsconfig": "workspace:*"
   },
   "prisma": {
     "schema": "../../prisma/schema.prisma"

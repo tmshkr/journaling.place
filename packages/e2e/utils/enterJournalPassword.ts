@@ -1,4 +1,4 @@
-import { Page } from "playwright";
+import { Page } from "@playwright/test";
 
 export async function enterJournalPassword(page: Page) {
   const passwordInput = await page.locator("#password");

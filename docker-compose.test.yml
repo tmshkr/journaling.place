@@ -1,5 +1,5 @@
 # The production image (Dockerfile) with a local Mongo replica set behind Caddy,
-# for e2e tests on http://localhost. Run with `npm run docker:test`; needs no env file.
+# for e2e tests on http://localhost. Run with `pnpm run docker:test`; needs no env file.
 services:
   app:
     image: app

@@ -13,7 +13,8 @@ for (const filepath of args) {
 function updateDockerfile(dockerfilePath) {
   const instructions = [
     `COPY package.json package.json`,
-    `COPY package-lock.json package-lock.json`,
+    `COPY pnpm-lock.yaml pnpm-lock.yaml`,
+    `COPY pnpm-workspace.yaml pnpm-workspace.yaml`,
   ];
   for (const { directory } of build.tasks) {
     instructions.push(
@@ -26,19 +27,16 @@ function updateDockerfile(dockerfilePath) {
   writeFileSync(
     dockerfilePath,
     dockerfile.replace(
-      /#START npm deps.*#END npm deps/s,
-      `#START npm deps\n${instructions.join("\n")}\n#END npm deps`
+      /#START pnpm deps.*#END pnpm deps/s,
+      `#START pnpm deps\n${instructions.join("\n")}\n#END pnpm deps`
     )
   );
 }
 
 function getTurboBuild() {
   try {
-    const version = JSON.parse(readFileSync("package.json")).dependencies.turbo;
-    const turbo = `turbo@${version}`;
-    execSync(`npx ${turbo} --version`, { stdio: "inherit" });
     return JSON.parse(
-      execSync(`npx ${turbo} run build --filter='./apps/*' --dry=json`)
+      execSync(`pnpm exec turbo run build --filter='./apps/*' --dry=json`)
     );
   } catch (err) {
     throw new Error(err.toString());

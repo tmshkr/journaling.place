@@ -21,7 +21,7 @@ copy_build_output() {
 
     print_heading "*" "Copying package.json"
 
-    cp -vR package*.json build_output/
+    cp -vR package.json build_output/
     cp -vR apps/agenda-worker/package.json build_output/apps/agenda-worker/
     cp -vR apps/trpc-server/package.json build_output/apps/trpc-server/
     cp -vR apps/web/package.json build_output/apps/web/
@@ -35,10 +35,12 @@ copy_build_output() {
 
     print_heading "*" "Copying node_modules"
 
-    cd node_modules
-    cp -vR .bin/turbo .bin/prisma ../build_output/node_modules/.bin/
-    cp -vR .prisma *prisma turbo* ../build_output/node_modules/
-    cd ..
+    # What scripts/start.sh needs: the Prisma CLI and client. pnpm keeps each
+    # package next to its own dependencies in node_modules/.pnpm, linked with
+    # symlinks, so copy those directories into one flat node_modules.
+    cp -RL "$(dirname "$(realpath node_modules/prisma)")"/. build_output/node_modules/
+    cp -RL "$(dirname "$(dirname "$(realpath node_modules/@prisma/client)")")"/. build_output/node_modules/
+    ln -sfv ../prisma/build/index.js build_output/node_modules/.bin/prisma
 
     print_heading "*" "Copying other files"
 

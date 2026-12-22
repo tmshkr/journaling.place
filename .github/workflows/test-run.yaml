@@ -54,13 +54,17 @@ jobs:
         # secrets: the compose file sets every variable the app reads.
         run: |
           nohup docker compose -f docker-compose.test.yml up --detach > compose-up.log 2>&1 &
+      - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v4
         with:
-          cache: "npm"
+          cache: "pnpm"
           node-version: 22
       - name: Get Playwright version
         id: playwright
-        run: echo "version=$(node -p 'require("./package-lock.json").packages["node_modules/playwright"].version')" >> "$GITHUB_OUTPUT"
+        run: |
+          version=$(sed -nE "s/^  playwright@([0-9.]+):$/\1/p" pnpm-lock.yaml | head -1)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Cache Playwright browsers
         uses: actions/cache@v4
         with:
@@ -69,7 +73,7 @@ jobs:
       - name: Install e2e deps
         # Skips the Chromium download when it was cached; the system packages
         # it needs are installed every time.
-        run: npm run install:ci --workspace=e2e && npm run install:playwright --workspace=e2e
+        run: pnpm install --frozen-lockfile --filter e2e && pnpm --filter e2e run install:playwright
       - name: Wait for the test stack
         run: |
           for attempt in $(seq 1 60); do
@@ -79,7 +83,7 @@ jobs:
           echo "The app didn't come up within 2 minutes"
           exit 1
       - name: Run e2e tests
-        run: npm run test --workspace=e2e
+        run: pnpm --filter e2e run test
         env:
           BASE_URL: http://localhost
           # The stack's Mongo, published on 27018.

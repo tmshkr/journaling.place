@@ -1,7 +1,7 @@
 services:
   app:
     image: tmshkr/journaling.place:${DOCKER_TAG}
-    command: npm run start
+    command: ./scripts/start.sh
     container_name: app
     environment:
       EMAIL_FROM:

@@ -13,10 +13,10 @@
   "dependencies": {
     "@trpc/client": "^10.43.1",
     "@trpc/server": "^10.43.1",
-    "common": "*",
-    "eslint-config-custom": "*",
-    "mailer": "*",
-    "tsconfig": "*",
+    "common": "workspace:*",
+    "eslint-config-custom": "workspace:*",
+    "mailer": "workspace:*",
+    "tsconfig": "workspace:*",
     "ws": "^8.14.2"
   },
   "prisma": {
@@ -26,6 +26,7 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "jest": "^29.7.0",
     "ts-node": "^10.9.1"
   }
 }

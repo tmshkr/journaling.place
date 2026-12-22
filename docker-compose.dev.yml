@@ -21,6 +21,7 @@ services:
       - /app/apps/agenda-worker/node_modules
       - /app/apps/trpc-server/node_modules
       - /app/apps/web/node_modules
+      - /app/packages/eslint-config-custom/node_modules
       - ./:/app
   jpdb:
     attach: false
