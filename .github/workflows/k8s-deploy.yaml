@@ -1,7 +1,6 @@
 name: Kubernetes Deployment
 run-name: Deploy ${{ inputs.environment }} to ${{ inputs.cluster }}
 permissions:
-  id-token: write
   contents: read
 on:
   workflow_dispatch:
@@ -80,8 +79,25 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     needs: build
+    permissions:
+      contents: read
+      # Lets "Log in to Pulumi Cloud" identify this job.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
+      - id: stacks
+        name: Get the pinned stack configuration commit
+        run: echo "sha=$(git rev-parse HEAD:pulumi/stacks)" >> "$GITHUB_OUTPUT"
+      - name: Check out the stack configuration
+        # The private pulumi/stacks submodule. Checked out on its own, because
+        # the read-only deploy key opens that repository and no other.
+        uses: actions/checkout@v4
+        with:
+          repository: tmshkr/journaling.place-stacks
+          ref: ${{ steps.stacks.outputs.sha }}
+          ssh-key: ${{ secrets.STACKS_DEPLOY_KEY }}
+          persist-credentials: false
+          path: pulumi/stacks
       - name: Tailscale
         uses: tailscale/github-action@v4
         with:
@@ -115,18 +131,30 @@ jobs:
       - name: Install Pulumi deps
         run: npm ci
         working-directory: pulumi
+      - id: pulumi_auth
+        name: Log in to Pulumi Cloud
+        # Exchanges this job's GitHub identity for a short-lived token. Pulumi
+        # Cloud only accepts this repository's staging and production
+        # environments. Not exported, so only the deploy step gets the token.
+        uses: pulumi/auth-actions@v2
+        with:
+          organization: tmshkr
+          requested-token-type: urn:pulumi:token-type:access_token:personal
+          scope: user:tmshkr
+          export-environment-variables: false
       - id: deploy
         name: Deploy to Kubernetes
         working-directory: pulumi/app
-        # One stack per environment. The config is rewritten from this job's
-        # environment on every run, so nothing but the stack's state persists.
+        # One stack per environment. Its config and encrypted secrets come from
+        # pulumi/stacks; only the version is set here. No --create: a new
+        # stack has a new key, which can't decrypt the secrets there.
         #
         # The stack doesn't record its cluster: the kubeconfig is ambient. If
         # it is deployed and its Deployment isn't on the chosen cluster, it
         # lives on another one, and `pulumi up` would fail there rather than
         # move it. Stop with directions instead.
         run: |
-          pulumi stack select "$PULUMI_STACK" --create
+          pulumi stack select "$PULUMI_STACK"
           name=$(pulumi stack output deploymentName --stack "$PULUMI_STACK" 2>/dev/null || true)
           if [ -n "$name" ]; then
             namespace=$(pulumi stack output namespace --stack "$PULUMI_STACK")
@@ -135,19 +163,12 @@ jobs:
               exit 1
             fi
           fi
-          node set-config.mjs --from-env --stack "$PULUMI_STACK"
+          pulumi config set --stack "$PULUMI_STACK" jp:versionLabel "$VERSION_LABEL"
           pulumi up --yes --stack "$PULUMI_STACK"
         env:
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_auth.outputs.pulumi-access-token }}
           PULUMI_STACK: ${{ inputs.environment }}
           CLUSTER: ${{ inputs.cluster }}
-          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
-          EMAIL_SECRET: ${{ secrets.EMAIL_SECRET }}
-          EMAIL_SERVER: ${{ secrets.EMAIL_SERVER }}
-          NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
-          MONGO_URI: ${{ secrets.MONGO_URI }}
-          TARGET_DOMAIN: ${{ vars.TARGET_DOMAIN }}
-          TEST_USER_EMAIL: ${{ vars.TEST_USER_EMAIL }}
           VERSION_LABEL: ${{ needs.build.outputs.version_label }}
       - name: Install e2e deps
         run: pnpm install --frozen-lockfile --filter e2e && pnpm --filter e2e run install:playwright

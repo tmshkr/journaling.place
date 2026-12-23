@@ -1,6 +1,8 @@
 name: journaling-place-mailpit
 description: Mailpit, which catches a test deployment's mail.
 main: index.ts
+# In the private submodule: see "Stack configuration" in ../README.md.
+stackConfigDir: ../stacks/mailpit
 runtime:
   name: nodejs
   options:

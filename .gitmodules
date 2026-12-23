@@ -1,0 +1,4 @@
+[submodule "pulumi/stacks"]
+	path = pulumi/stacks
+	url = https://github.com/tmshkr/journaling.place-stacks.git
+	update = none

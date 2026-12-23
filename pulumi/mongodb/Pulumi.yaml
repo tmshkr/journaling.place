@@ -1,6 +1,8 @@
 name: journaling-place-mongodb
 description: A single-node MongoDB replica set for the journaling.place app.
 main: index.ts
+# In the private submodule: see "Stack configuration" in ../README.md.
+stackConfigDir: ../stacks/mongodb
 runtime:
   name: nodejs
   options:

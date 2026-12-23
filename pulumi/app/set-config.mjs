@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Copies deployment settings into `pulumi config` for one stack.
 //
-// Reads ./.env by default. The variable names are the ones k8s/app/deploy.sh
-// required, so the GitHub workflow passes the same environment and runs this
-// with --from-env.
+// Reads ./.env by default. The values land in ../stacks/app (stackConfigDir in
+// Pulumi.yaml), the private submodule: commit them there. The variable names are
+// the ones k8s/app/deploy.sh required.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -52,7 +52,6 @@ const { values } = parseArgs({
   options: {
     stack: { type: "string", short: "s" },
     "env-file": { type: "string", multiple: true },
-    "from-env": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
     help: { type: "boolean", short: "h", default: false },
   },
@@ -64,7 +63,6 @@ if (values.help) {
   -s, --stack <name>    Target stack (defaults to the selected one)
       --env-file <path> .env file to read; repeatable, later files win.
                         Defaults to ./.env
-      --from-env        Read the process environment instead of .env files (CI)
       --dry-run         Print what would be set, without touching the stack
   -h, --help            Show this message
 
@@ -73,27 +71,21 @@ ${MAPPING.map((m) => `  ${m.env.padEnd(28)} -> ${m.key.padEnd(28)}${m.secret ? "
   process.exit(0);
 }
 
-let env = {};
-let source;
-if (values["from-env"]) {
-  env = process.env;
-  source = "the environment";
-} else {
-  const envFiles = values["env-file"]?.length ? values["env-file"] : [path.join(here, ".env")];
-  const loaded = [];
-  for (const file of envFiles) {
-    let contents;
-    try {
-      contents = readFileSync(file, "utf8");
-    } catch (err) {
-      console.error(`Cannot read ${file}: ${err.message}`);
-      process.exit(1);
-    }
-    Object.assign(env, parseEnv(contents));
-    loaded.push(path.relative(process.cwd(), file) || file);
+const env = {};
+const envFiles = values["env-file"]?.length ? values["env-file"] : [path.join(here, ".env")];
+const loaded = [];
+for (const file of envFiles) {
+  let contents;
+  try {
+    contents = readFileSync(file, "utf8");
+  } catch (err) {
+    console.error(`Cannot read ${file}: ${err.message}`);
+    process.exit(1);
   }
-  source = loaded.join(", ");
+  Object.assign(env, parseEnv(contents));
+  loaded.push(path.relative(process.cwd(), file) || file);
 }
+const source = loaded.join(", ");
 
 const resolved = [];
 for (const entry of MAPPING) {
