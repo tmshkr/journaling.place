@@ -36,6 +36,8 @@ single-node replica set is enough:
    mongosh --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
    ```
 
-4. Set `MONGO_URI=mongodb://localhost/jp-dev` in `.env`, then run `npm run dev`.
+4. Install [pnpm](https://pnpm.io/installation), then run `pnpm install`.
+
+5. Set `MONGO_URI=mongodb://localhost/jp-dev` in `.env`, then run `pnpm run dev`.
 
 Check it with `mongosh --eval 'rs.status().members[0].stateStr'`, which should print `PRIMARY`.

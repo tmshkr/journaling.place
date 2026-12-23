@@ -1,20 +1,33 @@
 # Pulumi deployment
 
-Pulumi project `journaling-place`: the app on Kubernetes. It replaces the
-Skaffold + Helm setup that used to live in `k8s/app`, now removed.
+The app on Kubernetes, as four Pulumi projects. Each has its own state and
+stacks, and is deployed on its own:
 
-## What gets created
+| Directory | Project | What it is |
+| --- | --- | --- |
+| [`app/`](app) | `journaling-place` | The app. The only one GitHub Actions deploys |
+| [`mongodb/`](mongodb) | `journaling-place-mongodb` | A single-node MongoDB replica set, for a cluster with no database |
+| [`mailpit/`](mailpit) | `journaling-place-mailpit` | Mailpit, which catches a test deployment's mail |
+| [`namespace/`](namespace) | `journaling-place-namespace` | The namespace the others deploy into, when it isn't `default` |
+
+They share `lib/`, `package.json` and `node_modules`, so run `npm install` once,
+here. No project reads another's state: what the app needs from the others, it
+gets as config (see [A whole environment](#a-whole-environment)). `staging` and
+`production` use only `app`; their databases belong to oci-k3s.
+
+## The app
+
+This project replaces the Skaffold + Helm setup that used to live in `k8s/app`.
 
 One stack per environment (`staging`, `production`). Every object is named
 `jp-<stack>`.
 
 | Resource | Notes |
 | --- | --- |
-| `Deployment` `jp-<stack>` | Two containers: `caddy` on 8080 in front of `nextjs` (Next.js on 3000, tRPC on 3333). Runs `tmshkr/journaling.place:<versionLabel>` |
+| `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
 | `Service` `jp-<stack>` | ClusterIP, 8080 to Caddy |
 | `ConfigMap` `jp-<stack>-config`, `Secret` `jp-<stack>-secrets` | The app's environment |
-| `ConfigMap` `jp-<stack>-caddy` | [`Caddyfile`](Caddyfile) |
-| `Ingress` `<domain>` | `ingressClassName: cloudflare-tunnel`. Skipped when `ingressEnabled` is `false` |
+| `Ingress` `<domain>` | `ingressClassName: cloudflare-tunnel`. Skipped when `ingressEnabled` is `false`. With `ingressClassName: tailscale` it is `jp-<stack>` instead, and puts the app on the tailnet as the first label of `domain` ([example](#a-whole-environment)) |
 
 Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
 `host`, `url` and `ingressName`.
@@ -25,12 +38,18 @@ Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
   repointed the Ingress at it, leaving the old releases in the cluster. Here a
   new `versionLabel` is a rolling update of the one `jp-<stack>` Deployment; the
   old pod stays until the new one passes its readiness probe.
+- **ConfigMaps and Secrets change in place.** `lib/cluster.ts` turns on the
+  provider's `enableConfigMapMutable` and `enableSecretMutable`. Without them,
+  each new `versionLabel` would replace the ConfigMap and the Deployment with
+  it, taking the app down until the new pod is ready.
 - **Restarts on config changes.** The pod template carries a checksum of the
   config and secret values, so changing one rolls the pods.
 - **No ServiceAccount.** The chart created one and mounted its token; nothing
   in the pod uses the Kubernetes API, so the pod runs as `default` with no
   token mounted.
-- **The Caddyfile has its own ConfigMap** rather than sharing the env one.
+- **Caddy is in the app image** (`caddy/Caddyfile`), not a sidecar. An image
+  built before that change has no Caddy, so its pods never become ready under
+  this stack: to roll back that far, deploy from that commit.
 
 The image is still built and pushed to Docker Hub by the workflow, not by
 Pulumi. The database is not part of this project: `mongoUri` is a connection
@@ -86,18 +105,90 @@ chosen cluster. To move it:
 ```bash
 cd pulumi
 npm install
+cd app
 pulumi stack select staging --create
 
 cp .env.example .env
 $EDITOR .env
-npm run config -- --dry-run
-npm run config
-npm run up
+node set-config.mjs --dry-run
+node set-config.mjs
+pulumi up
 ```
+
+## A whole environment
+
+How the `pi-k3s` stacks are set up: a test deployment on the Raspberry Pi
+cluster, on the tailnet as `jp-pi`. From `pulumi/`:
+
+```bash
+for project in namespace mongodb mailpit app; do
+  pulumi -C $project stack init pi-k3s
+  pulumi -C $project config set-all --stack pi-k3s \
+    --plaintext jp:kubeContext=pi-k3s --plaintext jp:namespace=journaling-place
+done
+openssl rand -hex 24 | tr -d '\n' | pulumi -C mongodb config set --stack pi-k3s --secret jp:mongoPassword
+openssl rand -base64 512 | tr -d '\n' | pulumi -C mongodb config set --stack pi-k3s --secret jp:mongoKeyfile
+
+pulumi -C namespace up --stack pi-k3s   # first: the others need it
+pulumi -C mongodb up --stack pi-k3s
+pulumi -C mailpit up --stack pi-k3s
+
+pulumi -C mongodb stack output mongoUri --show-secrets --stack pi-k3s   # the app's MONGO_URI
+pulumi -C mailpit stack output emailServer --stack pi-k3s               # the app's EMAIL_SERVER
+```
+
+Then configure the app as above, with these in `app/.env` besides the secrets:
+
+```bash
+KUBE_CONTEXT=pi-k3s
+K8S_NAMESPACE=journaling-place
+IMAGE_REPOSITORY=localhost/journaling.place
+VERSION_LABEL=<tag>
+TARGET_DOMAIN=jp-pi.<tailnet>.ts.net
+INGRESS_CLASS_NAME=tailscale
+```
+
+The image is built on the Pi and imported into k3s, not pushed to a registry. To
+deploy a version, from the repo root:
+
+```bash
+tag=$(git rev-parse --short HEAD)
+docker build -t localhost/journaling.place:$tag .
+docker save localhost/journaling.place:$tag | sudo k3s ctr images import -
+pulumi -C pulumi/app config set --stack pi-k3s jp:versionLabel $tag
+pulumi -C pulumi/app up --stack pi-k3s
+```
+
+Mailpit is reachable only from the cluster, because its inbox holds sign-in
+links. (Links for `TEST_USER_EMAIL` go to the `testing` collection instead.)
+
+```bash
+kubectl -n journaling-place port-forward svc/mailpit 8026:8025
+```
+
+Taking it down:
+
+- `pulumi destroy` in `mongodb` keeps the volume claim `data-mongodb-0`, so a
+  later `up` with the same config finds its data again.
+- The namespace is protected, because deleting it deletes that volume too. To do
+  it anyway, run `pulumi state unprotect --all` in `namespace` first.
+- MongoDB reads `mongoPassword` only when it first creates its data. Changing the
+  key later locks the app and the readiness probe out.
 
 ## Config keys
 
-All keys live in the `jp:` namespace.
+All keys live in the `jp:` namespace. `kubeconfig`, `kubeContext` and `namespace`
+apply to every project; the rest are the app's. The others take:
+
+| Project | Key | Required | Default |
+| --- | --- | --- | --- |
+| `mongodb` | `mongoPassword` | yes (secret) | — |
+| `mongodb` | `mongoKeyfile` | yes (secret) | — |
+| `mongodb` | `mongoStorageSize` | no | `5Gi` |
+| `mongodb` | `mongoImage` | no | `mongo:8` |
+| `mailpit` | `mailpitImage` | no | `axllent/mailpit` |
+
+The app's:
 
 | Key | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- | --- |
@@ -118,7 +209,6 @@ All keys live in the `jp:` namespace.
 | `kubeconfig` | `KUBECONFIG` | no (secret) | ambient | Kubeconfig contents |
 | `kubeContext` | `KUBE_CONTEXT` | no | current | Context within the kubeconfig |
 | `namespace` | `K8S_NAMESPACE` | no | `default` | Target namespace |
-| `createNamespace` | `CREATE_NAMESPACE` | no | `false` | Only if no other stack owns the namespace |
 
 ## Notes
 

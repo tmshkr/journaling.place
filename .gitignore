@@ -33,10 +33,6 @@ yarn-error.log*
 .turbo
 
 *.env
-# Elastic Beanstalk Files
-.elasticbeanstalk/*
-!.elasticbeanstalk/*.cfg.yml
-!.elasticbeanstalk/*.global.yml
 
 efs
 tests-examples
@@ -59,7 +55,6 @@ cdn
 .tfbackend
 *.tfvars
 *.tfstate
-.terraform
 tfplan.binary
 tfplan.json
 

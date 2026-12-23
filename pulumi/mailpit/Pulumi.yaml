@@ -1,0 +1,9 @@
+name: journaling-place-mailpit
+description: Mailpit, which catches a test deployment's mail.
+main: index.ts
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
+    typescript: false
+    nodeargs: "--import tsx"

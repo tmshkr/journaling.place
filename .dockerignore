@@ -1,5 +1,4 @@
-node_modules
-*/*/node_modules
+**/node_modules
 
 *.env
 */*/.env
@@ -7,12 +6,10 @@ node_modules
 .DS_Store
 **/.DS_Store
 
-.elasticbeanstalk/
 
 */*/.next
 */*/dist
 
 export
-k8s
 .github
 pulumi

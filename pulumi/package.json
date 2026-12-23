@@ -2,12 +2,8 @@
   "name": "journaling-place-pulumi",
   "private": true,
   "type": "module",
-  "main": "index.ts",
   "scripts": {
-    "config": "node set-config.mjs",
-    "typecheck": "tsc",
-    "up": "pulumi up",
-    "destroy": "pulumi destroy"
+    "typecheck": "tsc"
   },
   "dependencies": {
     "@pulumi/kubernetes": "^4.23.0",

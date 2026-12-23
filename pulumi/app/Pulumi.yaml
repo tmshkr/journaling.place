@@ -1,0 +1,9 @@
+name: journaling-place
+description: The journaling.place app (Next.js + tRPC behind Caddy) and its Ingress.
+main: index.ts
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
+    typescript: false
+    nodeargs: "--import tsx"

@@ -1,56 +1,19 @@
+# The apps' dev servers on the mounted source, layered on docker-compose.yml.
+# Run with `pnpm run docker:dev`; needs a docker.env.
 services:
   app:
     build:
       dockerfile: Dockerfile.dev
     image: app:dev
-    container_name: app
-    depends_on:
-      jpdb:
-        condition: service_healthy
     env_file: docker.env
-    healthcheck:
-      test: "curl -f http://app:3000 || exit 1"
-      interval: 30s
-      timeout: 10s
-      retries: 5
     environment:
-      NEXTAUTH_URL: http://localhost
-      MONGO_URI: mongodb://root:root@jpdb/jp-dev?authSource=admin&tls=false
+      MONGO_URI: mongodb://root:${MONGO_PASSWORD:-local-password}@jpdb/jp-dev?authSource=admin&tls=false
     volumes:
       - /app/node_modules
       - /app/apps/agenda-worker/node_modules
       - /app/apps/trpc-server/node_modules
       - /app/apps/web/node_modules
+      # Not on the mounted source: under rootless Docker the container can't write there.
+      - /app/apps/web/.next
+      - /app/packages/eslint-config-custom/node_modules
       - ./:/app
-  jpdb:
-    attach: false
-    build:
-      context: ./mongo/
-    container_name: jpdb
-    environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: root
-    ports:
-      - "27018:27017"
-    volumes:
-      - mongodb_data:/data/db
-    healthcheck:
-      test: |
-        test $$(mongosh --quiet -u root -p root --eval "try { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'jpdb' }] }).ok } catch (_) { rs.status().ok }") -eq 1
-      interval: 10s
-      start_period: 30s
-      start_interval: 2s
-  caddy:
-    image: caddy:2
-    container_name: caddy
-    restart: unless-stopped
-    depends_on:
-      - app
-    ports:
-      - 80:80
-      - 443:443
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-
-volumes:
-  mongodb_data:

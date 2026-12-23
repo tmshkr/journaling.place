@@ -2,8 +2,11 @@
   "$schema": "https://turbo.build/schema.json",
   "globalDependencies": [
     "package.json",
+    "pnpm-workspace.yaml",
     "tsconfig.json",
-    "Dockerfile"
+    "Dockerfile",
+    "caddy/Caddyfile",
+    "ecosystem*.ts"
   ],
   "tasks": {
     "build": {

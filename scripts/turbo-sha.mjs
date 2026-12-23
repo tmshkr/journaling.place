@@ -38,6 +38,7 @@ async function main() {
 
 function getTurboHash() {
   try {
+    // npx, because the deploy workflows run this without installing pnpm.
     const version = JSON.parse(readFileSync("package.json")).dependencies.turbo;
     const turbo = `turbo@${version}`;
     execSync(`npx ${turbo} --version`, { stdio: "inherit" });
