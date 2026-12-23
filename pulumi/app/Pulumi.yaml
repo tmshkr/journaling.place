@@ -1,6 +1,8 @@
 name: journaling-place
 description: The journaling.place app (Next.js + tRPC behind Caddy) and its Ingress.
 main: index.ts
+# In the private submodule: see "Stack configuration" in ../README.md.
+stackConfigDir: ../stacks/app
 runtime:
   name: nodejs
   options:

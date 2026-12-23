@@ -55,6 +55,45 @@ The image is still built and pushed to Docker Hub by the workflow, not by
 Pulumi. The database is not part of this project: `mongoUri` is a connection
 string.
 
+## Stack configuration
+
+The `Pulumi.<stack>.yaml` files, with their encrypted secrets, are not in this
+public repository. They live in the private
+[`journaling.place-stacks`](https://github.com/tmshkr/journaling.place-stacks),
+a submodule at `pulumi/stacks/` with one folder per project. Each project's
+`Pulumi.yaml` points there with `stackConfigDir`, so `pulumi` reads and writes
+those files by itself. `Pulumi.*.yaml` stays gitignored here as a safeguard.
+
+**Setup.** You need read access to that repository and a Pulumi Cloud login that
+can open the stacks: Pulumi Cloud holds the key that decrypts each stack's
+secrets. Then, from the repo root:
+
+```bash
+git submodule update --init --checkout pulumi/stacks
+```
+
+`--checkout` is required: the submodule is marked `update = none`, so that a
+recursive clone by someone without access doesn't fail. Everything outside
+`pulumi/` works without it.
+
+**Changing a value.** Commit it in the submodule first, then pin that commit
+here. Deploys use the pinned commit, so a change does nothing until then:
+
+```bash
+git -C pulumi/stacks switch main && git -C pulumi/stacks pull
+pulumi -C pulumi/app config set --stack staging --secret jp:emailServer   # prompts
+git -C pulumi/stacks commit -am "Change staging's SMTP server"
+git -C pulumi/stacks push
+git add pulumi/stacks && git commit -m "Bump the stack configuration"
+```
+
+- Don't commit `jp:versionLabel` for `staging` or `production`: the workflow sets
+  it on each run. To preview one by hand, pass `-c jp:versionLabel=<tag>`, which
+  also writes it to the file, then `git -C pulumi/stacks restore .`.
+- ⚠️ `pulumi stack rm` deletes the stack's key, so its secrets in the submodule
+  can't be decrypted any more. `pulumi destroy` keeps it.
+- To rebuild a lost file from the last deployment, run `pulumi config refresh`.
+
 ## Deploying from GitHub
 
 `.github/workflows/k8s-deploy.yaml` takes two inputs: the **environment**
@@ -62,12 +101,21 @@ string.
 **cluster** (only `chartreuse` for now). It builds the image, then runs:
 
 ```bash
-pulumi stack select <environment> --create
-node set-config.mjs --from-env --stack <environment>
+pulumi stack select <environment>
+pulumi config set --stack <environment> jp:versionLabel <branch>-<sha>
 pulumi up --yes --stack <environment>
 ```
 
-It needs one secret the Helm setup did not: **`PULUMI_ACCESS_TOKEN`**.
+The deploy job gets the rest of the config from `pulumi/stacks`. It needs two
+secrets for that:
+
+- **`STACKS_DEPLOY_KEY`**, set on both environments: a read-only deploy key for
+  `journaling.place-stacks`, which opens no other repository.
+- **`PULUMI_ACCESS_TOKEN`**: opens the stacks and decrypts their secrets.
+
+The app's own secrets are not read from GitHub. `TARGET_DOMAIN`,
+`TEST_USER_EMAIL`, `CF_SKIP_TOKEN` and `TEST_MONGO_URI` still are, for the e2e
+tests.
 
 The job joins the tailnet as `tag:ci` and writes its kubeconfig with
 `tailscale configure kubeconfig oci-k3s-<cluster>-operator`, for the chosen
@@ -78,7 +126,7 @@ cluster asked for. The `KUBECONFIG` environment secrets are no longer read.
 To offer another oci-k3s cluster, add its name to the workflow's `cluster`
 options.
 
-`MONGO_URI` is an in-cluster address, so it must name a database on the chosen
+`mongoUri` is an in-cluster address, so it must name a database on the chosen
 cluster. Today both environments' databases are on chartreuse
 (`mongodb-chartreuse-green`).
 
@@ -89,8 +137,8 @@ it would try to update objects that don't exist on the new cluster. The workflow
 refuses instead, when the stack is deployed and its Deployment isn't on the
 chosen cluster. To move it:
 
-1. Point the environment's `MONGO_URI` (and `TEST_MONGO_URI`) at a database the
-   new cluster can reach.
+1. Point the stack's `mongoUri` (see "Changing a value") and the environment's
+   `TEST_MONGO_URI` secret at a database the new cluster can reach.
 2. Remove it from the old cluster, which takes the site down until step 3 ends:
 
    ```bash
@@ -102,11 +150,14 @@ chosen cluster. To move it:
 
 ## Deploying by hand
 
+Check out `pulumi/stacks` first (see "Stack configuration"). For a stack that
+already has its config there, skip the `.env` steps. For a new one:
+
 ```bash
 cd pulumi
 npm install
 cd app
-pulumi stack select staging --create
+pulumi stack init <stack>
 
 cp .env.example .env
 $EDITOR .env
