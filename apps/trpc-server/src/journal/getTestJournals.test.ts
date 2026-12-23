@@ -2,9 +2,10 @@ import { User } from "@prisma/client";
 import { appRouter } from "../router";
 import { prismaMock } from "common/prisma/mock";
 import { mongoMock } from "common/mongo/mock";
+import { TEST_JOURNAL_COUNT } from "./getTestJournals";
 
-describe("getTestJournal", () => {
-  it("returns the user's most recently updated, non-deleted journal", async () => {
+describe("getTestJournals", () => {
+  it("returns the user's most recently updated, non-deleted journals", async () => {
     const testUser: User = await prismaMock.user.create({
       data: { email: "test@journaling.place" },
     });
@@ -13,16 +14,17 @@ describe("getTestJournal", () => {
       prisma: prismaMock,
       mongoClient: mongoMock,
     } as any);
-    prismaMock.journal.findFirst.mockResolvedValue(null);
+    prismaMock.journal.findMany.mockResolvedValue([]);
 
-    await caller.journal.getTestJournal();
+    await caller.journal.getTestJournals();
 
-    expect(prismaMock.journal.findFirst).toHaveBeenCalledWith({
+    expect(prismaMock.journal.findMany).toHaveBeenCalledWith({
       where: {
         authorId: testUser.id,
         status: { in: ["ACTIVE", "TRASHED"] },
       },
       orderBy: { updatedAt: "desc" },
+      take: TEST_JOURNAL_COUNT,
     });
   });
 });

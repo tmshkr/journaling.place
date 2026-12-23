@@ -41,9 +41,15 @@ export function OtherEntries({ prompt, journal }) {
                   className="block hover:bg-gray-50"
                 >
                   <div className="p-5">
-                    <p className="truncate text-sm text-gray-600">
-                      {journal.plaintext}
-                    </p>
+                    {journal.decryptionFailed ? (
+                      <p className="truncate text-sm italic text-red-500">
+                        Unable to decrypt this entry
+                      </p>
+                    ) : (
+                      <p className="truncate text-sm text-gray-600">
+                        {journal.plaintext}
+                      </p>
+                    )}
                     <p className="text-sm text-gray-500 mt-2">
                       {dayjs(journal.updatedAt).format("MMM D h:mm A")}
                     </p>

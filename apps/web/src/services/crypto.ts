@@ -73,19 +73,28 @@ export async function createKey(password: string) {
   const key = await deriveKey(keyMaterial, salt);
 
   if (user.salt) {
-    // If user has salt, test the key against a test journal
-    const testJournal = await trpc.journal.getTestJournal.query();
-    if (testJournal) {
-      if (!testJournal.ciphertext || !testJournal.iv) {
-        throw new Error("No ciphertext or iv available");
+    // If user has salt, test the key against the user's most recent
+    // journals. One that decrypts proves the password; a single corrupt or
+    // stale journal shouldn't reject it (sync reports those separately).
+    const testJournals = (await trpc.journal.getTestJournals.query()).filter(
+      (j) => j.ciphertext && j.iv
+    );
+    if (testJournals.length > 0) {
+      let decrypted = false;
+      for (const j of testJournals) {
+        try {
+          await decrypt(
+            toArrayBuffer(j.ciphertext!.data),
+            new Uint8Array(j.iv!.data),
+            key
+          );
+          decrypted = true;
+          break;
+        } catch (err) {
+          console.error(`Unable to decrypt test journal ${j.id}`, err);
+        }
       }
-      try {
-        await decrypt(
-          toArrayBuffer(testJournal.ciphertext.data),
-          new Uint8Array(testJournal.iv.data),
-          key
-        );
-      } catch (err) {
+      if (!decrypted) {
         throw new Error("Decryption failed");
       }
     }
