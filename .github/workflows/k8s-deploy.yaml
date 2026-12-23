@@ -1,7 +1,6 @@
 name: Kubernetes Deployment
 run-name: Deploy ${{ inputs.environment }} to ${{ inputs.cluster }}
 permissions:
-  id-token: write
   contents: read
 on:
   workflow_dispatch:
@@ -80,6 +79,10 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     needs: build
+    permissions:
+      contents: read
+      # Lets "Log in to Pulumi Cloud" identify this job.
+      id-token: write
     steps:
       - uses: actions/checkout@v4
       - id: stacks
@@ -128,6 +131,17 @@ jobs:
       - name: Install Pulumi deps
         run: npm ci
         working-directory: pulumi
+      - id: pulumi_auth
+        name: Log in to Pulumi Cloud
+        # Exchanges this job's GitHub identity for a short-lived token. Pulumi
+        # Cloud only accepts this repository's staging and production
+        # environments. Not exported, so only the deploy step gets the token.
+        uses: pulumi/auth-actions@v2
+        with:
+          organization: tmshkr
+          requested-token-type: urn:pulumi:token-type:access_token:personal
+          scope: user:tmshkr
+          export-environment-variables: false
       - id: deploy
         name: Deploy to Kubernetes
         working-directory: pulumi/app
@@ -152,7 +166,7 @@ jobs:
           pulumi config set --stack "$PULUMI_STACK" jp:versionLabel "$VERSION_LABEL"
           pulumi up --yes --stack "$PULUMI_STACK"
         env:
-          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+          PULUMI_ACCESS_TOKEN: ${{ steps.pulumi_auth.outputs.pulumi-access-token }}
           PULUMI_STACK: ${{ inputs.environment }}
           CLUSTER: ${{ inputs.cluster }}
           VERSION_LABEL: ${{ needs.build.outputs.version_label }}

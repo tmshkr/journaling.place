@@ -106,12 +106,18 @@ pulumi config set --stack <environment> jp:versionLabel <branch>-<sha>
 pulumi up --yes --stack <environment>
 ```
 
-The deploy job gets the rest of the config from `pulumi/stacks`. It needs two
-secrets for that:
+The deploy job gets the rest of the config from `pulumi/stacks`. To
+read it, the job uses:
 
-- **`STACKS_DEPLOY_KEY`**, set on both environments: a read-only deploy key for
-  `journaling.place-stacks`, which opens no other repository.
-- **`PULUMI_ACCESS_TOKEN`**: opens the stacks and decrypts their secrets.
+- **`STACKS_DEPLOY_KEY`**, a secret set on both environments: a read-only deploy
+  key for `journaling.place-stacks`, which opens no other repository.
+- **A short-lived Pulumi token**, which opens the stacks and decrypts their
+  secrets. No Pulumi token is stored in GitHub: the job requests one through
+  GitHub OIDC. In Pulumi Cloud, the `tmshkr` account's OIDC issuer for
+  `https://token.actions.githubusercontent.com` has one policy per environment,
+  matching `repo:tmshkr/journaling.place:environment:<environment>`. A new
+  environment needs a policy of its own. The token has the full access of the
+  `tmshkr` user, not just that environment's stack.
 
 The app's own secrets are not read from GitHub. `TARGET_DOMAIN`,
 `TEST_USER_EMAIL`, `CF_SKIP_TOKEN` and `TEST_MONGO_URI` still are, for the e2e
