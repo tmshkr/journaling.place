@@ -38,6 +38,10 @@ Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
   repointed the Ingress at it, leaving the old releases in the cluster. Here a
   new `versionLabel` is a rolling update of the one `jp-<stack>` Deployment; the
   old pod stays until the new one passes its readiness probe.
+- **ConfigMaps and Secrets change in place.** `lib/cluster.ts` turns on the
+  provider's `enableConfigMapMutable` and `enableSecretMutable`. Without them,
+  each new `versionLabel` would replace the ConfigMap and the Deployment with
+  it, taking the app down until the new pod is ready.
 - **Restarts on config changes.** The pod template carries a checksum of the
   config and secret values, so changing one rolls the pods.
 - **No ServiceAccount.** The chart created one and mounted its token; nothing

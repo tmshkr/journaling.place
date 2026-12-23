@@ -18,6 +18,11 @@ export class Cluster {
     this.provider = new k8s.Provider("k8s", {
       kubeconfig: cfg.kubeconfig,
       context: cfg.kubeContext,
+      // Update ConfigMaps and Secrets in place. By default a change to their
+      // data replaces them, and with them the Deployment that names them: its
+      // old pods are deleted before the new ones start.
+      enableConfigMapMutable: true,
+      enableSecretMutable: true,
     });
     this.opts = { provider: this.provider };
 
