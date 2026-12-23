@@ -138,9 +138,10 @@ export class AppStack {
                   name: "nextjs",
                   image,
                   imagePullPolicy: "IfNotPresent",
-                  // The repo-root script: `prisma db push`, `prisma db seed`,
-                  // then `turbo run start`.
-                  command: ["npm", "run", "start"],
+                  // The image's CMD: `prisma db push`, `prisma db seed`, then
+                  // pm2-runtime runs the apps in ecosystem.config.js as PID 1,
+                  // so it gets the pod's SIGTERM.
+                  command: ["./scripts/start.sh"],
                   ports: [
                     { name: "nextjs", containerPort: NEXT_PORT, protocol: "TCP" },
                     { name: "trpc", containerPort: TRPC_PORT, protocol: "TCP" },

@@ -43,6 +43,7 @@ copy_build_output() {
     print_heading "*" "Copying other files"
 
     cp -vR data build_output/
+    cp -vR ecosystem.config.js ecosystem.config.ts ecosystem.types.ts build_output/
     cp -vR prisma build_output/
     cp -vR scripts build_output/
     cp -vR turbo.json build_output/

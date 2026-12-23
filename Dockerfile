@@ -33,6 +33,10 @@ RUN ./scripts/copy-build-output.sh
 RUN mkdir -p build_output/.turbo/cache
 
 FROM base AS runner
+# pm2-runtime runs the apps (ecosystem.config.js) as PID 1.
+# https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
+RUN npm install -g pm2@7
 COPY --from=builder --chown=docker:docker /app/build_output/ ./
 USER docker
 ENV ROOT_DIR=/app
+CMD ["./scripts/start.sh"]

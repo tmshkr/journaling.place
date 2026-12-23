@@ -17,7 +17,7 @@
     "gha:eb-deploy": "./scripts/github/run-workflow.js eb-deploy.yaml",
     "gha:gcp-deploy": "./scripts/github/run-workflow.js gcp-deploy.yaml",
     "gha:promote": "./scripts/github/run-workflow.js promote.yaml",
-    "start": "prisma db push && prisma db seed && turbo run start --env-mode=loose",
+    "start": "./scripts/start.sh",
     "e2e:test": "dotenvx run -f test.env -- npm run test --workspace e2e",
     "e2e:report": "turbo run report --filter=e2e",
     "jest": "turbo run jest --filter=trpc-server",
