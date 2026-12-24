@@ -64,13 +64,16 @@ export function buildCompanionMessages({
       content: buildSystemPrompt({
         today: dayjs().format("dddd, MMMM D, YYYY"),
         journalPrompt,
-        entryText: opening,
       }),
     },
     {
       role: "user",
-      content:
-        "Read my journal entry and ask me one short follow-up question that helps me go deeper. Ask it in the language my entry is written in. Reply with only the question, unless my entry says that I or someone else may be in danger: then follow your safety rules instead.",
+      content: `My journal entry:
+"""
+${opening}
+"""
+
+Ask me one short follow-up question that helps me go deeper. Ask it in the language my entry is written in. Reply with only the question, unless my entry says that I or someone else may be in danger: then follow your safety rules instead.`,
     },
     ...exchangesToMessages(exchanges),
   ];
