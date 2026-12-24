@@ -189,6 +189,8 @@ Good to know:
 - **The database isn't rolled back.** Each start runs `prisma db push` with that
   version's schema, so a schema change has to work with the previous version too.
   Entries are encrypted, so the server can't convert them to an older format.
+- **To turn off follow-up questions**, set `jp:followUpQuestions` to `false` (see
+  "Changing a value") and deploy, rather than rolling back the code.
 - **`kubectl rollout undo` is only a stopgap.** It restores the old image, but the
   ConfigMap and Secret keep their new values, so `/api/info` still reports the
   new version, and Pulumi doesn't know about it. Redeploy as above afterwards.
@@ -319,6 +321,7 @@ The app's:
 | `emailSecret` | `EMAIL_SECRET` | yes (secret) | — | |
 | `emailServer` | `EMAIL_SERVER` | yes (secret) | — | SMTP connection string |
 | `testUserEmail` | `TEST_USER_EMAIL` | yes | — | |
+| `followUpQuestions` | `FOLLOW_UP_QUESTIONS` | no | `false` | `true` shows the follow-up question button in the editor. With `set-config.mjs`, use `true`, not the `1` the app itself reads |
 | `promptOfTheDayEmail` | `PROMPT_OF_THE_DAY_EMAIL` | no | `true` | `false` leaves out the CronJob that sends the daily prompt |
 | `prismaQueryEngineLibrary` | `PRISMA_QUERY_ENGINE_LIBRARY` | no | arm64 / OpenSSL 3 engine path | |
 | `kubeconfig` | `KUBECONFIG` | no (secret) | ambient | Kubeconfig contents |
