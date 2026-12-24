@@ -136,6 +136,56 @@ options.
 cluster. Today both environments' databases are on chartreuse
 (`mongodb-chartreuse-green`).
 
+### Rolling back
+
+Redeploy the last good commit. That restores its image together with the config
+it was deployed with, because each commit pins a `pulumi/stacks` commit.
+
+1. Find the version to return to. A version label ends in its commit, and
+   `/api/info` reports the live one. For earlier ones, list the past deploys:
+
+   ```bash
+   gh run list --workflow k8s-deploy.yaml --status success --json displayTitle,headBranch,headSha,createdAt
+   ```
+
+2. Check whether the config changed since then. If this prints nothing, it is
+   the same:
+
+   ```bash
+   git diff <sha> origin/main -- pulumi/stacks
+   ```
+
+   ⚠️ If a secret was changed in between, such as the password in `mongoUri`, the
+   old config has the old one and the app can't connect. In that case, branch
+   from the old commit, pin the current `pulumi/stacks` commit there, and deploy
+   that branch in step 3.
+
+3. Tag the commit, because the workflow runs only from a branch or tag, and
+   deploy the tag. The build is skipped if that version's image is still on
+   Docker Hub:
+
+   ```bash
+   git tag rollback-<short sha> <sha>
+   git push origin rollback-<short sha>
+   gh workflow run k8s-deploy.yaml --ref rollback-<short sha> -f environment=production -f cluster=chartreuse
+   ```
+
+4. Revert the bad change on `main`. Otherwise the next deploy brings it back.
+
+Good to know:
+
+- **Nothing rolls back by itself.** If a new pod never becomes ready, the old one
+  keeps serving. But the e2e tests run once the new version is live, so it stays
+  live if they fail.
+- **The database isn't rolled back.** Each start runs `prisma db push` with that
+  version's schema, so a schema change has to work with the previous version too.
+  Entries are encrypted, so the server can't convert them to an older format.
+- **To turn off follow-up questions**, set `jp:followUpQuestions` to `false` (see
+  "Changing a value") and deploy, rather than rolling back the code.
+- **`kubectl rollout undo` is only a stopgap.** It restores the old image, but the
+  ConfigMap and Secret keep their new values, so `/api/info` still reports the
+  new version, and Pulumi doesn't know about it. Redeploy as above afterwards.
+
 ### Moving an environment to another cluster
 
 The stack doesn't record which cluster it is on, so `pulumi up` can't move it:
