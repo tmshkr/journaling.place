@@ -151,7 +151,7 @@ function deriveKey(keyMaterial: CryptoKey, salt: Uint8Array) {
   return window.crypto.subtle.deriveKey(
     {
       name: "PBKDF2",
-      salt,
+      salt: salt as BufferSource,
       iterations: 100000,
       hash: "SHA-256",
     },
@@ -188,7 +188,7 @@ export async function decrypt(
   const decrypted = await window.crypto.subtle.decrypt(
     {
       name: "AES-GCM",
-      iv,
+      iv: iv as BufferSource,
     },
     key,
     ciphertext

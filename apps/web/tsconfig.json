@@ -9,18 +9,16 @@
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
-    "esModuleInterop": true,
     "module": "esnext",
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "isolatedModules": true,
     "jsx": "preserve",
     "incremental": true,
-    "baseUrl": ".",
     "noImplicitAny": false,
     "paths": {
-      "@/*": ["./*"],
-      "@/src/*": ["./src/*"]
+      "public/*": ["./public/*"],
+      "src/*": ["./src/*"]
     }
   },
   "extends": "tsconfig/nextjs.json",
