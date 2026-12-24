@@ -27,6 +27,7 @@ One stack per environment (`staging`, `production`). Every object is named
 | `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
 | `Service` `jp-<stack>` | ClusterIP, 8080 to Caddy |
 | `ConfigMap` `jp-<stack>-config`, `Secret` `jp-<stack>-secrets` | The app's environment |
+| `CronJob` `jp-<stack>-prompt-of-the-day` | Emails the prompt of the day to its subscribers at 5 AM Pacific, from the same image. Skipped when `promptOfTheDayEmail` is `false`, as in `staging` |
 | `Ingress` `<domain>` | `ingressClassName: cloudflare-tunnel`. Skipped when `ingressEnabled` is `false`. With `ingressClassName: tailscale` it is `jp-<stack>` instead, and puts the app on the tailnet as the first label of `domain` ([example](#a-whole-environment)) |
 
 Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
@@ -135,6 +136,62 @@ options.
 `mongoUri` is an in-cluster address, so it must name a database on the chosen
 cluster. Today both environments' databases are on chartreuse
 (`mongodb-chartreuse-green`).
+
+### Rolling back
+
+Redeploy the last good commit. That restores its image together with the config
+it was deployed with, because each commit pins a `pulumi/stacks` commit.
+
+1. Find the version to return to. The workflow tags each production deploy that
+   passes its e2e tests as `production-<UTC date>-<time>-<short sha>`. List them,
+   newest first:
+
+   ```bash
+   git fetch --tags
+   git tag --list 'production-*' --sort=-refname
+   ```
+
+   `/api/info` reports the live version, whose label ends in its commit. For a
+   deploy from before the workflow added tags, find its commit and tag it:
+
+   ```bash
+   gh run list --workflow k8s-deploy.yaml --status success --json displayTitle,headBranch,headSha,createdAt
+   git tag rollback-<short sha> <sha>
+   git push origin rollback-<short sha>
+   ```
+
+2. Check whether the config changed since then. If this prints nothing, it is
+   the same:
+
+   ```bash
+   git diff <tag> origin/main -- pulumi/stacks
+   ```
+
+   ⚠️ If a secret was changed in between, such as the password in `mongoUri`, the
+   old config has the old one and the app can't connect. In that case, branch
+   from the old commit, pin the current `pulumi/stacks` commit there, and deploy
+   that branch in step 3.
+
+3. Deploy the tag, and approve the run on GitHub. The build is skipped if that
+   version's image is still on Docker Hub:
+
+   ```bash
+   gh workflow run k8s-deploy.yaml --ref <tag> -f environment=production -f cluster=chartreuse
+   ```
+
+4. Revert the bad change on `main`. Otherwise the next deploy brings it back.
+
+Good to know:
+
+- **Nothing rolls back by itself.** If a new pod never becomes ready, the old one
+  keeps serving. But the e2e tests run once the new version is live, so it stays
+  live if they fail.
+- **The database isn't rolled back.** Each start runs `prisma db push` with that
+  version's schema, so a schema change has to work with the previous version too.
+  Entries are encrypted, so the server can't convert them to an older format.
+- **`kubectl rollout undo` is only a stopgap.** It restores the old image, but the
+  ConfigMap and Secret keep their new values, so `/api/info` still reports the
+  new version, and Pulumi doesn't know about it. Redeploy as above afterwards.
 
 ### Moving an environment to another cluster
 
@@ -262,6 +319,7 @@ The app's:
 | `emailSecret` | `EMAIL_SECRET` | yes (secret) | — | |
 | `emailServer` | `EMAIL_SERVER` | yes (secret) | — | SMTP connection string |
 | `testUserEmail` | `TEST_USER_EMAIL` | yes | — | |
+| `promptOfTheDayEmail` | `PROMPT_OF_THE_DAY_EMAIL` | no | `true` | `false` leaves out the CronJob that sends the daily prompt |
 | `prismaQueryEngineLibrary` | `PRISMA_QUERY_ENGINE_LIBRARY` | no | arm64 / OpenSSL 3 engine path | |
 | `kubeconfig` | `KUBECONFIG` | no (secret) | ambient | Kubeconfig contents |
 | `kubeContext` | `KUBE_CONTEXT` | no | current | Context within the kubeconfig |

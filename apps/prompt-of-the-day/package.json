@@ -1,15 +1,14 @@
 {
-  "name": "agenda-worker",
+  "name": "prompt-of-the-day",
   "version": "1.0.0",
   "description": "",
   "main": "dist/index.js",
   "scripts": {
     "build": "ncc build src/index.ts && mv dist/client/libquery_engine* dist",
     "start": "node dist/index.js",
-    "dev": "nodemon src/index.ts"
+    "send": "ts-node src/index.ts"
   },
   "dependencies": {
-    "agenda": "^5.0.0",
     "eslint-config-custom": "workspace:*",
     "mailer": "workspace:*",
     "tsconfig": "workspace:*"
