@@ -344,6 +344,9 @@ importers:
       '@tailwindcss/forms':
         specifier: ^0.5.6
         version: 0.5.7(tailwindcss@3.3.5(ts-node@10.9.1(@types/node@20.8.10)(typescript@5.2.2)))
+      '@tanstack/react-hotkeys':
+        specifier: ^1.1.0
+        version: 1.1.0(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       '@tanstack/react-query':
         specifier: ^5.4.3
         version: 5.8.3(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
@@ -2078,8 +2081,19 @@ packages:
     peerDependencies:
       tailwindcss: '>=3.0.0 || >= 3.0.0-alpha.1'
 
+  '@tanstack/hotkeys@1.1.0':
+    resolution: {integrity: sha512-p3/D+XIgHS3x3JVD6zD14z13INQsBoPAzIMkB8byrp1uLKxg5PIy2dLthC2foq6ZXTWHv3gRI6TTfVewJQA9Gw==}
+    engines: {node: '>=20'}
+
   '@tanstack/query-core@5.8.3':
     resolution: {integrity: sha512-SWFMFtcHfttLYif6pevnnMYnBvxKf3C+MHMH7bevyYfpXpTMsLB9O6nNGBdWSoPwnZRXFNyNeVZOw25Wmdasow==}
+
+  '@tanstack/react-hotkeys@1.1.0':
+    resolution: {integrity: sha512-jG1hB+4OCkh/um9PKasiJH2YxCX/nSSKeN7LXISSNzcLQ/D2dFzcDsKaUGhZdSBRAxOUrAbTKiMXRlN4lcBUvQ==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      react: '>=18.0.0'
+      react-dom: '>=18.0.0'
 
   '@tanstack/react-query@5.8.3':
     resolution: {integrity: sha512-EDRrsMgUtKM+SjVmhDYBd4jwWWyHAw3kCaurKLIO90OfPQr/UhpwcqM2l/eQOaUYon9lfDB2ejQi1edHK7zEdA==}
@@ -8037,7 +8051,15 @@ snapshots:
       mini-svg-data-uri: 1.4.4
       tailwindcss: 3.3.5(ts-node@10.9.1(@types/node@20.8.10)(typescript@5.2.2))
 
+  '@tanstack/hotkeys@1.1.0': {}
+
   '@tanstack/query-core@5.8.3': {}
+
+  '@tanstack/react-hotkeys@1.1.0(react-dom@18.2.0(react@18.2.0))(react@18.2.0)':
+    dependencies:
+      '@tanstack/hotkeys': 1.1.0
+      react: 18.2.0
+      react-dom: 18.2.0(react@18.2.0)
 
   '@tanstack/react-query@5.8.3(react-dom@18.2.0(react@18.2.0))(react@18.2.0)':
     dependencies:

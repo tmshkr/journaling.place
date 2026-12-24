@@ -72,6 +72,17 @@ test("a follow-up question asks before downloading the model", async ({
   await section.getByRole("button", { name: "Not now" }).click();
   await expect(askButton).toBeVisible();
 
+  // The shortcut does the same as the button, without adding a line break,
+  // even when pressed again.
+  const editor = page.locator('[data-test="editor"] .ql-editor');
+  const entryHtml = await editor.innerHTML();
+  await editor.press("ControlOrMeta+Enter");
+  await expect(section).toContainText("about 660 MB");
+  await editor.press("ControlOrMeta+Enter");
+  await expect(section).toContainText("about 660 MB");
+  expect(await editor.innerHTML()).toBe(entryHtml);
+  await section.getByRole("button", { name: "Not now" }).click();
+
   // The chosen model is remembered.
   const modelPicker = section.getByLabel("AI model");
   await modelPicker.selectOption("Llama 3.2 3B");

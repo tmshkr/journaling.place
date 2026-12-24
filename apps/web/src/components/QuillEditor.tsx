@@ -32,6 +32,7 @@ export default function QuillEditor(props) {
   const [undecryptable, setUndecryptable] = useState(false);
 
   const quillRef: any = useRef(null);
+  const editorRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -92,6 +93,7 @@ export default function QuillEditor(props) {
       )}
       <div
         id="editor"
+        ref={editorRef}
         data-test="editor"
         style={{ fontSize: "15px" }}
         className="min-h-[60vh]"
@@ -164,6 +166,7 @@ export default function QuillEditor(props) {
         <FollowUpQuestion
           key={router.asPath}
           prompt={prompt}
+          editorRef={editorRef}
           getEntryText={() => quillRef.current.getText()}
           onQuestion={(question) => appendQuestion(quillRef.current, question)}
         />

@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "react-query";
 import { SparklesIcon } from "@heroicons/react/24/outline";
+import {
+  formatForAria,
+  formatForDisplay,
+  useHotkey,
+} from "@tanstack/react-hotkeys";
 
 import {
   askFollowUpQuestion,
@@ -24,6 +29,8 @@ type Status = "idle" | "confirmDownload" | "loading" | "thinking";
 const buttonStyle =
   "inline-flex items-center rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:opacity-50";
 
+const shortcut = "Mod+Enter"; // Cmd+Return on Apple devices, else Ctrl+Enter
+
 async function isFeatureEnabled(): Promise<boolean> {
   const response = await fetch("/api/info");
   return (await response.json()).followUpQuestions;
@@ -32,7 +39,12 @@ async function isFeatureEnabled(): Promise<boolean> {
 // Asks a question about the entry being written, using a model that runs in
 // the browser. The entry's text isn't sent anywhere. The question goes to
 // onQuestion, which adds it to the entry.
-export function FollowUpQuestion({ prompt, getEntryText, onQuestion }) {
+export function FollowUpQuestion({
+  prompt,
+  editorRef,
+  getEntryText,
+  onQuestion,
+}) {
   const [status, setStatus] = useState<Status>("idle");
   const [model, setModel] = useState<FollowUpModel>(getSavedModel);
   const [progress, setProgress] = useState(0);
@@ -59,7 +71,7 @@ export function FollowUpQuestion({ prompt, getEntryText, onQuestion }) {
     };
   }, []);
 
-  if (!enabled || !("gpu" in navigator)) return null;
+  const isAvailable = enabled && "gpu" in navigator;
 
   const ask = async ({ mayDownload }: { mayDownload: boolean }) => {
     setMessage("");
@@ -127,8 +139,29 @@ export function FollowUpQuestion({ prompt, getEntryText, onQuestion }) {
     setStatus("idle");
   };
 
+  // It never agrees to a download.
+  useHotkey(isAvailable ? shortcut : null, () => ask({ mayDownload: false }), {
+    target: editorRef,
+    enabled: status === "idle",
+    // Handled before the editor sees it, and even while a question is on its
+    // way, so that it never adds a line break.
+    capture: true,
+    preventDefault: "always",
+  });
+
+  // After the shortcut, the answer may be below the visible part of the page.
+  const section = useRef<HTMLElement>(null);
+  const needsAttention =
+    status === "confirmDownload" || showSupport || message !== "";
+  useEffect(() => {
+    if (needsAttention) section.current?.scrollIntoView({ block: "nearest" });
+  }, [needsAttention]);
+
+  if (!isAvailable) return null;
+
   return (
     <section
+      ref={section}
       data-test="follow-up-question"
       aria-label="Follow-up question"
       className="my-6"
@@ -169,6 +202,7 @@ export function FollowUpQuestion({ prompt, getEntryText, onQuestion }) {
         <div className="flex flex-wrap items-center gap-2">
           <button
             className={buttonStyle}
+            aria-keyshortcuts={formatForAria(shortcut)}
             disabled={status === "thinking"}
             onClick={() => ask({ mayDownload: false })}
           >
@@ -178,6 +212,9 @@ export function FollowUpQuestion({ prompt, getEntryText, onQuestion }) {
               : previousQuestions.length > 0
                 ? "Ask me another question"
                 : "Ask me a follow-up question"}
+            <kbd aria-hidden="true" className="ml-2 font-sans text-gray-400">
+              {formatForDisplay(shortcut)}
+            </kbd>
           </button>
           <select
             aria-label="AI model"
