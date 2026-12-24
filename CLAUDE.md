@@ -53,6 +53,9 @@ Journals are cached in IndexedDB (`journalStore`) along with a `ts` watermark. `
 
 A journal that fails to decrypt doesn't block the app: `processJournal` flags it `decryptionFailed`, and after each sync `reportDecryptionFailures` opens the non-blocking `UndecryptableJournals` modal once for new failures. The list shows these entries as "Unable to decrypt this entry", and the editor opens them read-only so autosave can't overwrite their ciphertext. Only when *every* journal fails (a wrong key) does the blocking `DecryptionError` modal appear.
 
+### Journal grid (`apps/web/src/components/JournalGrid`)
+The Journal and Trash pages show their entries in a TanStack Table **V9** grid. V9's API differs from V8's: use the docs in `node_modules/@tanstack/react-table/skills` (under `apps/web`), which match the installed version. `features.ts` registers only the features, row models and sort functions the grid uses. All rows are sorted and paged in the browser, because the server can't read them. The sort order and page are atoms owned by `urlState.ts`, which keeps them in the URL; never put search text or anything else from an entry there. `useJournals` depends on `dataUpdatedAt` because a sync changes the cached entries in place.
+
 ### Autosave (`apps/web/src/services/autosave.ts`)
 `QuillEditor` saves an entry a second after its last edit, and right away when the user leaves it within the app. Saves run one at a time, in order, so an edit made during a save is saved after it, and a slow first save can't create a second entry. Each opened entry has its own autosave, which keeps writing to that entry even if it finishes after another one is opened. Deleting an entry cancels its waiting save first, because a later one would put the deleted text back. An edit made less than a second before the tab is closed can still be lost.
 
