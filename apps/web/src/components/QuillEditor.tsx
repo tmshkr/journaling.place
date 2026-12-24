@@ -23,6 +23,7 @@ import { setNetworkStatus, NetworkStatus } from "src/store/network";
 import { JournalStatus } from "@prisma/client";
 
 import { OtherEntries } from "./OtherEntries";
+import { FollowUpQuestion } from "./FollowUpQuestion";
 
 export default function QuillEditor(props) {
   const queryClient = useQueryClient();
@@ -101,7 +102,7 @@ export default function QuillEditor(props) {
             className="inline-flex items-center w-fit"
             data-tooltip-id="tooltip"
             data-tooltip-html={`Created: ${dayjs(journal.createdAt).format(
-              "MMM D h:mm A"
+              "MMM D h:mm A",
             )}<br/>Updated: ${dayjs(journal.updatedAt).format("MMM D h:mm A")}`}
             data-tooltip-place="bottom"
             data-tooltip-variant="info"
@@ -158,9 +159,48 @@ export default function QuillEditor(props) {
         </div>
       )}
 
+      {!undecryptable && (
+        // A new key for each page, so a question never outlives its entry.
+        <FollowUpQuestion
+          key={router.asPath}
+          prompt={prompt}
+          getEntryText={() => quillRef.current.getText()}
+          onQuestion={(question) => appendQuestion(quillRef.current, question)}
+        />
+      )}
+
       <OtherEntries {...{ journal, prompt }} />
     </>
   );
+}
+
+// Adds the question to the end of the entry as a blockquote, and puts the
+// cursor on a new line below it for the answer.
+function appendQuestion(quill: Quill, question: string) {
+  const end = quill.getLength() - 1; // before the entry's final line break
+  const [lastLine] = quill.getLine(end);
+  const lastLineFormats = lastLine?.formats() ?? {};
+  const lastLineIsEmpty = !lastLine || lastLine.length() === 1;
+
+  const separator = lastLineIsEmpty
+    ? []
+    : [{ insert: "\n", attributes: lastLineFormats }, { insert: "\n" }];
+  const plainLine = Object.fromEntries(
+    Object.keys(lastLineFormats).map((format) => [format, null]),
+  );
+
+  // As if the user had typed it, so that it's saved and can be undone.
+  quill.updateContents(
+    [
+      { retain: end },
+      ...separator,
+      { insert: question },
+      { insert: "\n", attributes: { blockquote: true } },
+      { retain: 1, attributes: plainLine },
+    ] as any,
+    "user",
+  );
+  quill.setSelection(quill.getLength() - 1, 0, "user");
 }
 
 async function autosave(quillRef, journal, prompt, setJournal, dispatch) {
@@ -170,7 +210,7 @@ async function autosave(quillRef, journal, prompt, setJournal, dispatch) {
   if (quillRef.current.__undecryptable) return;
   quillRef.current.__timeout = setTimeout(async function () {
     const { ciphertext, iv } = await encrypt(
-      JSON.stringify(quillRef.current.getContents())
+      JSON.stringify(quillRef.current.getContents()),
     );
 
     dispatch(setNetworkStatus(NetworkStatus.pending));

@@ -1,4 +1,4 @@
-// Spike: in-browser text generation with WebLLM. The prompt and the output
+// In-browser text generation with WebLLM. The prompt and the output
 // never leave the device; only the model's own files are downloaded.
 import type {
   ChatCompletionMessageParam,
@@ -17,12 +17,20 @@ export const models = {
     f16: "Llama-3.2-1B-Instruct-q4f16_1-MLC",
     f32: "Llama-3.2-1B-Instruct-q4f32_1-MLC",
   },
+  "Llama 3.2 3B": {
+    f16: "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+    f32: "Llama-3.2-3B-Instruct-q4f32_1-MLC",
+  },
 };
 
 export type ModelName = keyof typeof models;
 
 let engine: WebWorkerMLCEngine | null = null;
 let worker: Worker | null = null;
+
+export class LoadingCancelledError extends Error {}
+let loadedModel: ModelName | null = null;
+let cancelLoading: (() => void) | null = null;
 
 // Imported on demand, to keep WebLLM out of the main bundle.
 const importWebLLM = () => import("@mlc-ai/web-llm");
@@ -33,7 +41,7 @@ async function getModelId(name: ModelName): Promise<string> {
     throw new Error(
       window.isSecureContext
         ? "This browser doesn't support WebGPU"
-        : "WebGPU needs HTTPS or localhost"
+        : "WebGPU needs HTTPS or localhost",
     );
   }
   const adapter = await gpu.requestAdapter();
@@ -43,42 +51,76 @@ async function getModelId(name: ModelName): Promise<string> {
   return models[name][adapter.features.has("shader-f16") ? "f16" : "f32"];
 }
 
+export const isModelLoaded = (name: ModelName) => loadedModel === name;
+
+export async function isModelDownloaded(name: ModelName): Promise<boolean> {
+  const modelId = await getModelId(name);
+  const { hasModelInCache } = await importWebLLM();
+  return hasModelInCache(modelId);
+}
+
+// Rejects with LoadingCancelledError if unload() is called before it's ready.
 export async function loadModel(
   name: ModelName,
-  onProgress: (report: InitProgressReport) => void
+  onProgress: (report: InitProgressReport) => void,
 ): Promise<{ modelId: string; wasCached: boolean }> {
   await unload();
-  const modelId = await getModelId(name);
-  const { CreateWebWorkerMLCEngine, hasModelInCache } = await importWebLLM();
-  const wasCached = await hasModelInCache(modelId);
+  const interrupted = new Promise<never>((_, reject) => {
+    cancelLoading = () => reject(new LoadingCancelledError());
+  });
+  // Handled by the races below, but it may also reject between them.
+  interrupted.catch(() => {});
+
+  const modelId = await Promise.race([getModelId(name), interrupted]);
+  const { CreateWebWorkerMLCEngine, hasModelInCache } = await Promise.race([
+    importWebLLM(),
+    interrupted,
+  ]);
+  const wasCached = await Promise.race([hasModelInCache(modelId), interrupted]);
 
   const newWorker = new Worker(new URL("./webllm.worker.ts", import.meta.url));
   worker = newWorker;
 
+  // WebLLM's promise never settles if the worker itself fails.
+  const workerFailure = new Promise<never>((_, reject) => {
+    newWorker.onerror = (event) =>
+      reject(new Error(event.message || "The WebLLM worker failed"));
+  });
   try {
-    // WebLLM's promise never settles if the worker itself fails.
-    const workerFailure = new Promise<never>((_, reject) => {
-      newWorker.onerror = (event) =>
-        reject(new Error(event.message || "The WebLLM worker failed"));
-    });
     engine = await Promise.race([
       CreateWebWorkerMLCEngine(newWorker, modelId, {
         initProgressCallback: onProgress,
       }),
       workerFailure,
+      interrupted,
     ]);
   } catch (err) {
-    await unload();
+    // After a cancelled load, a newer one may already have its own worker.
+    if (worker === newWorker) await unload();
     throw err;
   }
 
+  loadedModel = name;
+  cancelLoading = null;
   return { modelId, wasCached };
+}
+
+// Cuts text to the model's last `limit` tokens.
+export async function keepLastTokens(
+  text: string,
+  limit: number,
+): Promise<string> {
+  if (!engine) throw new Error("Load a model first");
+  const tokens = await engine.tokenize(text);
+  return tokens.length > limit
+    ? engine.decodeTokens(tokens.slice(-limit))
+    : text;
 }
 
 // Yields text as it's generated, and returns WebLLM's own usage stats.
 export async function* generate(
   messages: ChatCompletionMessageParam[],
-  maxTokens = 200
+  maxTokens = 200,
 ): AsyncGenerator<string, CompletionUsage | undefined> {
   if (!engine) throw new Error("Load a model first");
 
@@ -102,6 +144,9 @@ export async function unload() {
   const [oldEngine, oldWorker] = [engine, worker];
   engine = null;
   worker = null;
+  loadedModel = null;
+  cancelLoading?.();
+  cancelLoading = null;
   try {
     await oldEngine?.unload();
   } catch (err) {

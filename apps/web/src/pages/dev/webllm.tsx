@@ -5,11 +5,13 @@ import type { GetServerSideProps } from "next";
 import {
   deleteCachedModels,
   generate,
+  isModelLoaded,
   loadModel,
   models,
   unload,
 } from "src/services/webllm";
 import type { ModelName } from "src/services/webllm";
+import { askFollowUpQuestion } from "src/services/followUpQuestion";
 
 export const getServerSideProps: GetServerSideProps = async () =>
   process.env.WEBLLM_SPIKE === "1" ? { props: {} } : { notFound: true };
@@ -31,8 +33,9 @@ export default function WebLLMSpike() {
   const [modelName, setModelName] = useState<ModelName>("SmolLM2 360M");
   const [loadedModel, setLoadedModel] = useState("");
   const [prompt, setPrompt] = useState(
-    "Write one thoughtful journaling question for someone who had a busy week and wants to slow down."
+    "Write one thoughtful journaling question for someone who had a busy week and wants to slow down.",
   );
+  const [asksFollowUp, setAsksFollowUp] = useState(false);
   const [step, setStep] = useState("");
   const [progress, setProgress] = useState("");
   const [output, setOutput] = useState("");
@@ -88,8 +91,8 @@ export default function WebLLMSpike() {
       setLoadedModel(modelId);
       addToLog(
         `LOAD ${modelId}: ${wasCached ? "cached" : "cold"}, ${seconds(
-          duration
-        )}, download ${wasCached ? 0 : downloadedMB}MB`
+          duration,
+        )}, download ${wasCached ? 0 : downloadedMB}MB`,
       );
     });
 
@@ -98,7 +101,15 @@ export default function WebLLMSpike() {
       setOutput("");
       const start = performance.now();
       let firstTokenAt = 0;
-      const stream = generate([{ role: "user", content: prompt }]);
+      const stream = asksFollowUp
+        ? askFollowUpQuestion(prompt, {
+            // SmolLM2 has no instructions of its own.
+            model: isModelLoaded("Llama 3.2 3B")
+              ? "Llama 3.2 3B"
+              : "Llama 3.2 1B",
+            previousQuestions: [],
+          })
+        : generate([{ role: "user", content: prompt }]);
       let next = await stream.next();
       while (!next.done) {
         firstTokenAt ||= performance.now();
@@ -108,13 +119,15 @@ export default function WebLLMSpike() {
       }
       const usage = next.value;
       addToLog(
-        `GENERATE ${loadedModel}: first token ${seconds(
-          firstTokenAt - start
+        `GENERATE ${loadedModel}: ${
+          usage?.prompt_tokens
+        } input tokens, first token ${seconds(
+          firstTokenAt - start,
         )}, ${usage?.extra.decode_tokens_per_s.toFixed(1)} tok/s, ${
           usage?.completion_tokens
         } tokens, total ${seconds(
-          performance.now() - start
-        )}, page JS heap ${getHeapSize()}`
+          performance.now() - start,
+        )}, page JS heap ${getHeapSize()}`,
       );
     });
 
@@ -184,6 +197,15 @@ export default function WebLLMSpike() {
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
       />
+      <label className="block text-sm">
+        <input
+          type="checkbox"
+          className="mr-2 rounded"
+          checked={asksFollowUp}
+          onChange={(e) => setAsksFollowUp(e.target.checked)}
+        />
+        Treat this as a journal entry and ask a follow-up question
+      </label>
       <button
         className={buttonStyle}
         disabled={busy || !loadedModel || !prompt.trim()}
@@ -205,7 +227,7 @@ export default function WebLLMSpike() {
           disabled={!log.length}
           onClick={() =>
             navigator.clipboard.writeText(
-              [navigator.userAgent, ...log].join("\n")
+              [navigator.userAgent, ...log].join("\n"),
             )
           }
         >

@@ -1,0 +1,214 @@
+import { useEffect, useRef, useState } from "react";
+import { useQuery } from "react-query";
+import { SparklesIcon } from "@heroicons/react/24/outline";
+
+import {
+  askFollowUpQuestion,
+  followUpModels,
+  getSavedModel,
+  saveModel,
+} from "src/services/followUpQuestion";
+import type { FollowUpModel } from "src/services/followUpQuestion";
+import { mayBeAtRisk } from "src/services/riskCheck";
+import { SupportContacts, SupportMessage } from "./SupportInfo";
+import {
+  isModelDownloaded,
+  isModelLoaded,
+  loadModel,
+  LoadingCancelledError,
+  unload,
+} from "src/services/webllm";
+
+type Status = "idle" | "confirmDownload" | "loading" | "thinking";
+
+const buttonStyle =
+  "inline-flex items-center rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:opacity-50";
+
+async function isFeatureEnabled(): Promise<boolean> {
+  const response = await fetch("/api/info");
+  return (await response.json()).followUpQuestions;
+}
+
+// Asks a question about the entry being written, using a model that runs in
+// the browser. The entry's text isn't sent anywhere. The question goes to
+// onQuestion, which adds it to the entry.
+export function FollowUpQuestion({ prompt, getEntryText, onQuestion }) {
+  const [status, setStatus] = useState<Status>("idle");
+  const [model, setModel] = useState<FollowUpModel>(getSavedModel);
+  const [progress, setProgress] = useState(0);
+  const [previousQuestions, setPreviousQuestions] = useState<string[]>([]);
+  const [message, setMessage] = useState("");
+  const [showSupport, setShowSupport] = useState(false);
+
+  const { data: enabled } = useQuery({
+    queryKey: "followUpQuestionsEnabled",
+    queryFn: isFeatureEnabled,
+    staleTime: Infinity,
+  });
+
+  // The editor shows another entry once this has unmounted, so a question
+  // that finishes later must not be added to it.
+  const isMounted = useRef(true);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+      // The model takes about 1GB of GPU memory, so don't keep it around.
+      unload();
+    };
+  }, []);
+
+  if (!enabled || !("gpu" in navigator)) return null;
+
+  const ask = async ({ mayDownload }: { mayDownload: boolean }) => {
+    setMessage("");
+    const entryText: string = getEntryText();
+    if (!entryText.trim()) {
+      setMessage("Write a little first, then ask for a question about it.");
+      return;
+    }
+
+    // Before anything else, so it works without the model.
+    const atRisk = mayBeAtRisk(entryText);
+    setShowSupport(atRisk);
+    if (atRisk) {
+      setStatus("idle");
+      return;
+    }
+
+    try {
+      if (!isModelLoaded(model)) {
+        setProgress(0);
+        setStatus("loading");
+        if (!mayDownload && !(await isModelDownloaded(model))) {
+          setStatus("confirmDownload");
+          return;
+        }
+        await loadModel(model, (report) => setProgress(report.progress));
+      }
+
+      setStatus("thinking");
+      let question = "";
+      for await (const text of askFollowUpQuestion(entryText, {
+        model,
+        journalPrompt: prompt?.text,
+        previousQuestions,
+      })) {
+        question += text;
+      }
+      question = question.trim().replace(/\s+/g, " ");
+      if (!isMounted.current) return;
+      if (question) {
+        onQuestion(question);
+        setPreviousQuestions([...previousQuestions, question]);
+      }
+    } catch (err) {
+      if (err instanceof LoadingCancelledError) return;
+      console.error("Unable to ask a follow-up question", err);
+      // The engine can't be used again after running out of memory.
+      await unload();
+      setMessage(
+        "Something went wrong. Your entry is safe. Reload the page to try again.",
+      );
+    }
+    setStatus("idle");
+  };
+
+  const chooseModel = (choice: FollowUpModel) => {
+    setModel(choice);
+    saveModel(choice);
+    setMessage("");
+  };
+
+  const cancelDownload = async () => {
+    await unload();
+    setMessage("");
+    setStatus("idle");
+  };
+
+  return (
+    <section
+      data-test="follow-up-question"
+      aria-label="Follow-up question"
+      className="my-6"
+    >
+      {showSupport && <SupportMessage />}
+
+      {status === "confirmDownload" ? (
+        <div className="rounded-md bg-gray-50 p-4 text-sm text-gray-700">
+          <p>
+            This uses {model}, an AI model that runs on your device, so your
+            entry stays private. It&apos;s a one-time download of about{" "}
+            {followUpModels[model].downloadSize}, so Wi-Fi is best.{" "}
+            {followUpModels[model].note}
+          </p>
+          <div className="mt-3 flex gap-2">
+            <button
+              className={buttonStyle}
+              onClick={() => ask({ mayDownload: true })}
+            >
+              Download
+            </button>
+            <button className={buttonStyle} onClick={() => setStatus("idle")}>
+              Not now
+            </button>
+          </div>
+        </div>
+      ) : status === "loading" ? (
+        <div className="text-sm text-gray-700">
+          <label>
+            Getting the model ready…
+            <progress className="my-2 block w-full" value={progress} max={1} />
+          </label>
+          <button className={buttonStyle} onClick={cancelDownload}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            className={buttonStyle}
+            disabled={status === "thinking"}
+            onClick={() => ask({ mayDownload: false })}
+          >
+            <SparklesIcon className="mr-1.5 w-5" aria-hidden="true" />
+            {status === "thinking"
+              ? "Reading your entry…"
+              : previousQuestions.length > 0
+                ? "Ask me another question"
+                : "Ask me a follow-up question"}
+          </button>
+          <select
+            aria-label="AI model"
+            className="rounded-md border-gray-300 py-2 text-sm text-gray-700 disabled:opacity-50"
+            value={model}
+            disabled={status === "thinking"}
+            onChange={(e) => chooseModel(e.target.value as FollowUpModel)}
+          >
+            {Object.entries(followUpModels).map(
+              ([name, { summary, downloadSize }]) => (
+                <option key={name} value={name}>
+                  {name} ({summary}, {downloadSize})
+                </option>
+              ),
+            )}
+          </select>
+        </div>
+      )}
+
+      <p role="status" className="mt-2 text-sm text-gray-500">
+        {message}
+      </p>
+
+      {!showSupport && (
+        <details className="mt-2 text-sm text-gray-500">
+          <summary className="cursor-pointer">Need to talk to someone?</summary>
+          <div className="mt-2">
+            <SupportContacts />
+          </div>
+        </details>
+      )}
+    </section>
+  );
+}
