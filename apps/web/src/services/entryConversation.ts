@@ -46,6 +46,11 @@ export function parseConversation(ops: DeltaOp[]): EntryConversation {
   };
 }
 
+// Only what the user wrote, without the model's quotes.
+export function getUserText({ opening, exchanges }: EntryConversation) {
+  return [opening, ...exchanges.map(({ answer }) => answer)].join("\n").trim();
+}
+
 // In a Quill delta, a line's formats are on the line break that ends it.
 function getLines(ops: DeltaOp[]) {
   const lines: { text: string; isByModel: boolean }[] = [];

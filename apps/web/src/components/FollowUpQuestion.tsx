@@ -14,6 +14,8 @@ import {
   saveModel,
 } from "src/services/followUpQuestion";
 import type { FollowUpModel } from "src/services/followUpQuestion";
+import { getUserText } from "src/services/entryConversation";
+import type { EntryConversation } from "src/services/entryConversation";
 import { mayBeAtRisk } from "src/services/riskCheck";
 import { SupportContacts, SupportMessage } from "./SupportInfo";
 import {
@@ -42,7 +44,6 @@ async function isFeatureEnabled(): Promise<boolean> {
 export function FollowUpQuestion({
   prompt,
   editorRef,
-  getEntryText,
   getConversation,
   onQuestion,
 }) {
@@ -76,14 +77,16 @@ export function FollowUpQuestion({
 
   const ask = async ({ mayDownload }: { mayDownload: boolean }) => {
     setMessage("");
-    const entryText: string = getEntryText();
-    if (!entryText.trim()) {
+    const conversation: EntryConversation = getConversation();
+    const userText = getUserText(conversation);
+    if (!userText) {
       setMessage("Write a little first, then ask for a question about it.");
       return;
     }
 
-    // Before anything else, so it works without the model.
-    const atRisk = mayBeAtRisk(entryText);
+    // Before anything else, so it works without the model. The model's quotes
+    // are left out, because it sometimes brings up suicide for no reason.
+    const atRisk = mayBeAtRisk(userText);
     setShowSupport(atRisk);
     if (atRisk) {
       setStatus("idle");
@@ -103,7 +106,7 @@ export function FollowUpQuestion({
 
       setStatus("thinking");
       let question = "";
-      for await (const text of askFollowUpQuestion(getConversation(), {
+      for await (const text of askFollowUpQuestion(conversation, {
         model,
         journalPrompt: prompt?.text,
       })) {

@@ -1,8 +1,10 @@
 import { test, expect } from "@playwright/test";
 import {
+  getUserText,
   modelQuote,
   parseConversation,
 } from "../../../apps/web/src/services/entryConversation";
+import { mayBeAtRisk } from "../../../apps/web/src/services/riskCheck";
 
 const ownQuote = { blockquote: true };
 
@@ -55,4 +57,19 @@ test("keeps the user's own quotes as their text", () => {
     opening: "Read this today:\nWho watches the watchmen?\nIt stuck with me.",
     exchanges: [],
   });
+});
+
+test("checks only the user's words for signs of danger", () => {
+  const entryWithAnswer = (answer: string) =>
+    getUserText(
+      parseConversation([
+        { insert: "Hello.\nI can't go on, as your entry discusses suicide." },
+        { insert: "\n", attributes: modelQuote },
+        { insert: `${answer}\n` },
+      ]),
+    );
+
+  expect(entryWithAnswer("It does not.")).toBe("Hello.\nIt does not.");
+  expect(mayBeAtRisk(entryWithAnswer("It does not."))).toBe(false);
+  expect(mayBeAtRisk(entryWithAnswer("I want to die."))).toBe(true);
 });

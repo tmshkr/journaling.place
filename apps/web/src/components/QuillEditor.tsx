@@ -177,7 +177,6 @@ export default function QuillEditor(props) {
           key={router.asPath}
           prompt={prompt}
           editorRef={editorRef}
-          getEntryText={() => quillRef.current.getText()}
           getConversation={() =>
             parseConversation(quillRef.current.getContents().ops)
           }
