@@ -186,3 +186,24 @@ jobs:
           name: playwright-report-test
           path: packages/e2e/playwright-report/
           retention-days: 30
+
+  tag:
+    # Marks a version that was deployed and passed its tests, to roll back to.
+    # See "Rolling back" in pulumi/README.md.
+    if: inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    needs: deploy
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the production deploy
+        run: |
+          tag="production-$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}"
+          if gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" --silent; then
+            echo "Tagged this deploy as \`$tag\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            # The deploy itself worked, so don't report the run as failed.
+            echo "::warning::Production was deployed, but tagging it failed. Tag it by hand: git tag $tag $GITHUB_SHA && git push origin $tag"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
