@@ -16,7 +16,7 @@ RUN npm install -g pnpm@12
 ENV pnpm_config_verify_deps_before_run=false
 
 #START pnpm deps
-COPY apps/agenda-worker/package.json apps/agenda-worker/package.json
+COPY apps/prompt-of-the-day/package.json apps/prompt-of-the-day/package.json
 COPY apps/trpc-server/package.json apps/trpc-server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY package.json package.json

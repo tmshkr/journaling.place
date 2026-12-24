@@ -17,11 +17,6 @@ const ecosystem: Ecosystem = {
       script: "dist/index.js",
     },
     {
-      name: "agenda-worker",
-      cwd: "apps/agenda-worker",
-      script: "dist/index.js",
-    },
-    {
       // Puts web and trpc-server on one port, 8080.
       name: "caddy",
       cwd: ".",
