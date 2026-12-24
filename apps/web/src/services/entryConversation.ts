@@ -1,7 +1,12 @@
-// Splits an entry into what the user first wrote and the follow-up questions
-// they were asked, each with the answer below it.
+// Splits an entry into what the user first wrote and the model's follow-up
+// questions, each with the answer below it.
+
+// The Quill formats of a line written by the model. The author is saved with
+// the entry, and tells the model's quotes apart from the user's own.
+export const modelQuote = { blockquote: true, author: "model" };
 
 export interface Exchange {
+  /** The model's whole reply, which may not be a question. */
   question: string;
   /** Empty if the user hasn't answered. */
   answer: string;
@@ -17,16 +22,14 @@ interface DeltaOp {
   attributes?: Record<string, unknown>;
 }
 
-// Follow-up questions are blockquotes. Other quotes are the user's own text,
-// so only those that end in a question mark count.
 export function parseConversation(ops: DeltaOp[]): EntryConversation {
   let opening = "";
   const exchanges: Exchange[] = [];
 
-  for (const { text, isQuote } of getLines(ops)) {
+  for (const { text, isByModel } of getLines(ops)) {
     const current = exchanges[exchanges.length - 1];
-    if (isQuote && /[?？]["”»]?$/.test(text.trim())) {
-      exchanges.push({ question: text.trim(), answer: "" });
+    if (isByModel) {
+      if (text.trim()) exchanges.push({ question: text.trim(), answer: "" });
     } else if (current) {
       current.answer += text + "\n";
     } else {
@@ -45,7 +48,7 @@ export function parseConversation(ops: DeltaOp[]): EntryConversation {
 
 // In a Quill delta, a line's formats are on the line break that ends it.
 function getLines(ops: DeltaOp[]) {
-  const lines: { text: string; isQuote: boolean }[] = [];
+  const lines: { text: string; isByModel: boolean }[] = [];
   let text = "";
   for (const { insert, attributes } of ops) {
     if (typeof insert !== "string") continue;
@@ -53,10 +56,13 @@ function getLines(ops: DeltaOp[]) {
     parts.forEach((part, i) => {
       text += part;
       if (i === parts.length - 1) return;
-      lines.push({ text, isQuote: Boolean(attributes?.blockquote) });
+      const isByModel =
+        Boolean(attributes?.blockquote) &&
+        attributes?.author === modelQuote.author;
+      lines.push({ text, isByModel });
       text = "";
     });
   }
-  if (text) lines.push({ text, isQuote: false });
+  if (text) lines.push({ text, isByModel: false });
   return lines;
 }

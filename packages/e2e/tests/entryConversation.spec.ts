@@ -1,16 +1,19 @@
 import { test, expect } from "@playwright/test";
-import { parseConversation } from "../../../apps/web/src/services/entryConversation";
+import {
+  modelQuote,
+  parseConversation,
+} from "../../../apps/web/src/services/entryConversation";
 
-const quote = { blockquote: true };
+const ownQuote = { blockquote: true };
 
 test("splits an entry into its opening, questions and answers", () => {
   const conversation = parseConversation([
     { insert: "I went to the " },
     { insert: "gym", attributes: { bold: true } },
     { insert: " a lot\n\nWhat do you like about it?" },
-    { insert: "\n", attributes: quote },
+    { insert: "\n", attributes: modelQuote },
     { insert: "The walk there.\nAnd the quiet.\n\nWhat is quiet about it?" },
-    { insert: "\n", attributes: quote },
+    { insert: "\n", attributes: modelQuote },
     { insert: "\n" },
   ]);
 
@@ -26,15 +29,30 @@ test("splits an entry into its opening, questions and answers", () => {
   });
 });
 
-test("keeps a quote that isn't a question as the user's text", () => {
+test("recognizes a reply that isn't a question", () => {
   const conversation = parseConversation([
-    { insert: "Read this today:\nThe obstacle is the way." },
-    { insert: "\n", attributes: quote },
+    { insert: "Tired.\nI don't see an entry." },
+    { insert: "\n", attributes: modelQuote },
+    { insert: "It's up there.\n" },
+  ]);
+
+  expect(conversation).toEqual({
+    opening: "Tired.",
+    exchanges: [
+      { question: "I don't see an entry.", answer: "It's up there." },
+    ],
+  });
+});
+
+test("keeps the user's own quotes as their text", () => {
+  const conversation = parseConversation([
+    { insert: "Read this today:\nWho watches the watchmen?" },
+    { insert: "\n", attributes: ownQuote },
     { insert: "It stuck with me.\n" },
   ]);
 
   expect(conversation).toEqual({
-    opening: "Read this today:\nThe obstacle is the way.\nIt stuck with me.",
+    opening: "Read this today:\nWho watches the watchmen?\nIt stuck with me.",
     exchanges: [],
   });
 });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import Quill from "quill";
+import Quill, { Parchment } from "quill";
 import QuillMarkdown from "quilljs-markdown";
 import { useQueryClient } from "react-query";
 import { CalendarIcon } from "@heroicons/react/20/solid";
@@ -24,7 +24,15 @@ import { JournalStatus } from "@prisma/client";
 
 import { OtherEntries } from "./OtherEntries";
 import { FollowUpQuestion } from "./FollowUpQuestion";
-import { parseConversation } from "src/services/entryConversation";
+import { modelQuote, parseConversation } from "src/services/entryConversation";
+
+// Lets a line keep who wrote it, as <blockquote data-author="model">.
+Quill.register(
+  new Parchment.Attributor("author", "data-author", {
+    scope: Parchment.Scope.BLOCK,
+    whitelist: [modelQuote.author],
+  }),
+);
 
 export default function QuillEditor(props) {
   const queryClient = useQueryClient();
@@ -45,6 +53,7 @@ export default function QuillEditor(props) {
             ["bold", "italic", "underline"],
             ["code-block"],
           ],
+          keyboard: { bindings: { leaveModelQuote } },
         },
         placeholder: "Compose an epic...",
         theme: "snow", // or 'bubble'
@@ -181,6 +190,33 @@ export default function QuillEditor(props) {
   );
 }
 
+// Return before or after the model's quote starts a plain line. By default the
+// new line would also be marked as written by the model.
+const leaveModelQuote = {
+  key: "Enter",
+  format: ["author"],
+  handler(this: { quill: Quill }, range, context) {
+    const isAtLineStart = context.offset === 0;
+    const isAtLineEnd = context.suffix === "";
+    const isInside = !isAtLineStart && !isAtLineEnd;
+    if (range.length > 0 || isInside) return true; // Quill's default
+    const plain = { blockquote: false, author: false };
+    // The line break ends the line above it, so at the start of the quote that
+    // is the new line, and elsewhere it's the quote.
+    this.quill.insertText(
+      range.index,
+      "\n",
+      isAtLineStart ? plain : modelQuote,
+      "user",
+    );
+    if (!isAtLineStart) {
+      this.quill.formatLine(range.index + 1, 1, plain, "user");
+    }
+    this.quill.setSelection(range.index + 1, 0, "user");
+    return false;
+  },
+};
+
 // Adds the question to the end of the entry as a blockquote, and puts the
 // cursor on a new line below it for the answer.
 function appendQuestion(quill: Quill, question: string) {
@@ -202,7 +238,7 @@ function appendQuestion(quill: Quill, question: string) {
       { retain: end },
       ...separator,
       { insert: question },
-      { insert: "\n", attributes: { blockquote: true } },
+      { insert: "\n", attributes: modelQuote },
       { retain: 1, attributes: plainLine },
     ] as any,
     "user",
