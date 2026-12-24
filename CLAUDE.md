@@ -25,6 +25,17 @@ Run from the repo root unless noted.
 - `pnpm exec prisma generate` / `pnpm exec prisma db push` — schema is `prisma/schema.prisma` (MongoDB, so no migrations; `db push` only)
 - `pnpm run update-dockerfiles` — regenerates the `COPY <workspace>/package.json` block in `Dockerfile`/`Dockerfile.dev`; run after adding or removing a workspace
 
+## Code graph (codebase-memory-mcp)
+
+`.mcp.json` registers [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), which indexes the repo into a local graph (stored in `~/.cache/codebase-memory-mcp`, never in the repo). Use it for structural questions, such as who calls a function or what a change affects; use grep for literal text, config values and docs.
+
+- The index starts empty: call `index_repository` with the repo's absolute path once per checkout (about a second). It then refreshes itself while the MCP session is open.
+- Take the `project` argument from `list_projects`; it's derived from the checkout path.
+- claude.ai project threads don't load `.mcp.json`. There, run the same tools from the shell: `npx -y codebase-memory-mcp@0.13.0 cli index_repository --repo-path "$PWD"`, then e.g. `... cli trace_path --project <project> --function-name processJournal --direction inbound`. CLI indexes don't refresh themselves, so re-index after edits.
+- `pnpm run graph:start` starts a permanent daemon and opens the graph UI at http://127.0.0.1:9749; `graph:status` and `graph:stop` check and stop it. If an MCP session already runs a daemon, `graph:start` reuses that one, which stops with its last session; run `graph:stop` first for a permanent one. `graph:stop` also cuts off any session using the daemon.
+- `pnpm run graph:index` re-indexes the repo from the shell. `pnpm run graph <args>` runs any other command of the pinned version, e.g. `pnpm run graph cli list_projects`.
+- The version is pinned in `.mcp.json`, in the `graph` script in `package.json` and above; bump them together. Don't run the tool's own `install` command for this repo: it adds hooks, skills and agents to your home directory, and a second copy of the server.
+
 ## Architecture
 
 ### Apps and packages
@@ -58,6 +69,16 @@ The Journal and Trash pages show their entries in a TanStack Table **V9** grid. 
 
 ### Autosave (`apps/web/src/services/autosave.ts`)
 `QuillEditor` saves an entry a second after its last edit, and right away when the user leaves it within the app. Saves run one at a time, in order, so an edit made during a save is saved after it, and a slow first save can't create a second entry. Each opened entry has its own autosave, which keeps writing to that entry even if it finishes after another one is opened. Deleting an entry cancels its waiting save first, because a later one would put the deleted text back. An edit made less than a second before the tab is closed can still be lost.
+
+### Follow-up questions and WebLLM (`apps/web/src/services/webllm.ts`)
+The editor can ask a follow-up question about the entry being written (`FollowUpQuestion.tsx`), from a button or with Cmd/Ctrl+Return. [WebLLM](https://github.com/mlc-ai/web-llm) runs Llama 3.2 1B or 3B in a Web Worker in the browser, so the decrypted entry never leaves the device. `followUpQuestion.ts` sends the model the instructions in `followUpPrompt.ts`, the journaling prompt on the page, and the entry as a conversation: `entryConversation.ts` splits it into the opening text and each question with its answer, so the next question is about the latest answer. A long entry loses its oldest exchanges first. `QuillEditor.tsx` adds the question to the end of the entry as a blockquote, so it's encrypted and saved with it. The quote is marked `author: "model"` (`modelQuote`), which tells it apart from the user's own quotes.
+
+- It's off unless the server runs with `FOLLOW_UP_QUESTIONS=1` (`jp:followUpQuestions` in the Pulumi app stack; on in `staging` and `production`), which `/api/info` reports to the page, and hidden in browsers without WebGPU. WebGPU needs HTTPS or localhost.
+- `riskCheck.ts` looks for phrases that suggest self-harm or danger in what the user wrote (not the model's quotes) before the model is used or downloaded. A match shows support contacts (`SupportInfo.tsx`) instead of a question. Never leave this to the model: small ones ignore safety instructions or make things worse. The list will miss entries, so the contacts are also always available under the button. Add a case to `packages/e2e/tests/riskCheck.spec.ts` with each new phrase.
+- The user picks the model next to the button, and the choice is kept in localStorage. `followUpModels` in `followUpQuestion.ts` lists them with their instructions: 1B gets a short prompt, and 3B the full one in `systemPrompt.ts`. 3B asks better questions, but hasn't been tried on a phone and may not fit in its memory.
+- The models are 660 MB and 1.7 GB downloads, so the user has to agree first. The library is imported on demand to keep it out of the main bundle.
+- `webllm.worker.ts` changes private members of WebLLM so that long input doesn't run an iPhone out of GPU memory. That is why `@mlc-ai/web-llm` is pinned to an exact version: after an upgrade, test a long entry on an iPhone again.
+- `/dev/webllm` is a page for measuring load times and speed, which returns a 404 unless the server runs with `WEBLLM_SPIKE=1`. The `webllm-spike` configuration in `.claude/launch.json` serves a production build of it on port 3100, without a database; run `pnpm run build` first. Use e.g. `tailscale serve` to test on a phone.
 
 ### Deployment
 The production Docker image (`Dockerfile`) runs `pnpm run jest` and `pnpm run build` during the build, so failing unit tests break image builds. `k8s-deploy.yaml` builds and pushes the image once, then exports `.turbo` from the same build through the `turbo-cache` stage, so later deploys can reuse unchanged apps' builds. All deploy workflows in `.github/workflows` are `workflow_dispatch` only. The current target is Kubernetes via Pulumi (`k8s-deploy.yaml` + `pulumi/app`, see `pulumi/README.md`; `pulumi/` also has separate `mongodb`, `mailpit` and `namespace` projects for clusters without them). Stack config (`Pulumi.<stack>.yaml`, with encrypted secrets) lives in the private submodule `pulumi/stacks`, never in this public repo; see "Stack configuration" in `pulumi/README.md`.

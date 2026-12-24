@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import Quill from "quill";
+import Quill, { Parchment } from "quill";
 import QuillMarkdown from "quilljs-markdown";
 import { useQueryClient } from "react-query";
 import { CalendarIcon } from "@heroicons/react/20/solid";
@@ -25,6 +25,16 @@ import { setNetworkStatus, NetworkStatus } from "src/store/network";
 import { JournalStatus } from "@prisma/client";
 
 import { OtherEntries } from "./OtherEntries";
+import { FollowUpQuestion } from "./FollowUpQuestion";
+import { modelQuote, parseConversation } from "src/services/entryConversation";
+
+// Lets a line keep who wrote it, as <blockquote data-author="model">.
+Quill.register(
+  new Parchment.Attributor("author", "data-author", {
+    scope: Parchment.Scope.BLOCK,
+    whitelist: [modelQuote.author],
+  }),
+);
 
 export default function QuillEditor(props) {
   const queryClient = useQueryClient();
@@ -33,6 +43,7 @@ export default function QuillEditor(props) {
   const [undecryptable, setUndecryptable] = useState(false);
 
   const quillRef: any = useRef(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const autosaveRef = useRef<Autosave | null>(null);
   const promptRef = useRef(prompt);
 
@@ -46,6 +57,7 @@ export default function QuillEditor(props) {
             ["bold", "italic", "underline"],
             ["code-block"],
           ],
+          keyboard: { bindings: { leaveModelQuote } },
         },
         placeholder: "Compose an epic...",
         theme: "snow", // or 'bubble'
@@ -161,6 +173,7 @@ export default function QuillEditor(props) {
       )}
       <div
         id="editor"
+        ref={editorRef}
         data-test="editor"
         style={{ fontSize: "15px" }}
         className="min-h-[60vh]"
@@ -171,7 +184,7 @@ export default function QuillEditor(props) {
             className="inline-flex items-center w-fit"
             data-tooltip-id="tooltip"
             data-tooltip-html={`Created: ${dayjs(journal.createdAt).format(
-              "MMM D h:mm A"
+              "MMM D h:mm A",
             )}<br/>Updated: ${dayjs(journal.updatedAt).format("MMM D h:mm A")}`}
             data-tooltip-place="bottom"
             data-tooltip-variant="info"
@@ -228,9 +241,78 @@ export default function QuillEditor(props) {
         </div>
       )}
 
+      {!undecryptable && (
+        // A new key for each page, so a question never outlives its entry.
+        <FollowUpQuestion
+          key={router.asPath}
+          prompt={prompt}
+          editorRef={editorRef}
+          getConversation={() =>
+            parseConversation(quillRef.current.getContents().ops)
+          }
+          onQuestion={(question) => appendQuestion(quillRef.current, question)}
+        />
+      )}
+
       <OtherEntries {...{ journal, prompt }} />
     </>
   );
+}
+
+// Return before or after the model's quote starts a plain line. By default the
+// new line would also be marked as written by the model.
+const leaveModelQuote = {
+  key: "Enter",
+  format: ["author"],
+  handler(this: { quill: Quill }, range, context) {
+    const isAtLineStart = context.offset === 0;
+    const isAtLineEnd = context.suffix === "";
+    const isInside = !isAtLineStart && !isAtLineEnd;
+    if (range.length > 0 || isInside) return true; // Quill's default
+    const plain = { blockquote: false, author: false };
+    // The line break ends the line above it, so at the start of the quote that
+    // is the new line, and elsewhere it's the quote.
+    this.quill.insertText(
+      range.index,
+      "\n",
+      isAtLineStart ? plain : modelQuote,
+      "user",
+    );
+    if (!isAtLineStart) {
+      this.quill.formatLine(range.index + 1, 1, plain, "user");
+    }
+    this.quill.setSelection(range.index + 1, 0, "user");
+    return false;
+  },
+};
+
+// Adds the question to the end of the entry as a blockquote, and puts the
+// cursor on a new line below it for the answer.
+function appendQuestion(quill: Quill, question: string) {
+  const end = quill.getLength() - 1; // before the entry's final line break
+  const [lastLine] = quill.getLine(end);
+  const lastLineFormats = lastLine?.formats() ?? {};
+  const lastLineIsEmpty = !lastLine || lastLine.length() === 1;
+
+  const separator = lastLineIsEmpty
+    ? []
+    : [{ insert: "\n", attributes: lastLineFormats }, { insert: "\n" }];
+  const plainLine = Object.fromEntries(
+    Object.keys(lastLineFormats).map((format) => [format, null]),
+  );
+
+  // As if the user had typed it, so that it's saved and can be undone.
+  quill.updateContents(
+    [
+      { retain: end },
+      ...separator,
+      { insert: question },
+      { insert: "\n", attributes: modelQuote },
+      { retain: 1, attributes: plainLine },
+    ] as any,
+    "user",
+  );
+  quill.setSelection(quill.getLength() - 1, 0, "user");
 }
 
 async function createEntry(contents: string, promptId?: string) {
