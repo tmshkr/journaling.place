@@ -15,6 +15,8 @@ import "quill/dist/quill.core.css";
 import "quill/dist/quill.snow.css";
 
 import { setLoading } from "src/store/loading";
+import { createAutosave } from "src/services/autosave";
+import type { Autosave } from "src/services/autosave";
 import { encrypt, decrypt } from "src/services/crypto";
 import dayjs from "src/lib/dayjs";
 import { trpc } from "src/services/trpc";
@@ -42,6 +44,8 @@ export default function QuillEditor(props) {
 
   const quillRef: any = useRef(null);
   const editorRef = useRef<HTMLDivElement>(null);
+  const autosaveRef = useRef<Autosave | null>(null);
+  const promptRef = useRef(prompt);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -65,23 +69,89 @@ export default function QuillEditor(props) {
     if (!modal.isVisible) {
       quillRef.current.focus();
     }
-    const changeHandler = () =>
-      autosave(quillRef, journal, prompt, setJournal, dispatch);
-    quillRef.current.on("text-change", changeHandler);
-
-    return () => {
-      clearTimeout(quillRef.current.__timeout);
-      quillRef.current.off("text-change", changeHandler);
-    };
   }, [user, router, journal, prompt, modal]);
 
+  // Updated in an effect, not while rendering, so that the last save of an
+  // entry still sees that entry's prompt.
   useEffect(() => {
-    quillRef.current.__undecryptable = false;
-    quillRef.current.enable();
+    promptRef.current = prompt;
+  }, [prompt]);
+
+  // Opens the page's entry. Its saves belong to it, even if they finish after
+  // the user has moved on to another one.
+  useEffect(() => {
+    const quill: Quill = quillRef.current;
+    let isOpen = true;
+    let journalId: string | undefined = props.journal?.id;
+
+    const autosave = createAutosave({
+      read: () => ({
+        contents: JSON.stringify(quill.getContents()),
+        promptId: promptRef.current?.id,
+      }),
+      save: async ({ contents, promptId }) => {
+        dispatch(setNetworkStatus(NetworkStatus.pending));
+        try {
+          if (journalId) {
+            await updateEntry(journalId, contents);
+          } else {
+            journalId = await createEntry(contents, promptId);
+          }
+        } catch (err) {
+          console.error(err);
+          dispatch(setNetworkStatus(NetworkStatus.failed));
+          return;
+        }
+        dispatch(setNetworkStatus(NetworkStatus.succeeded));
+
+        if (isOpen) {
+          const now = new Date();
+          setJournal((current) => ({
+            createdAt: now,
+            ...current,
+            id: journalId,
+            updatedAt: now,
+          }));
+        } else {
+          // The next page may have loaded the entries before this save.
+          queryClient.invalidateQueries("journal", undefined, {
+            cancelRefetch: true,
+          });
+        }
+      },
+    });
+    autosaveRef.current = autosave;
+
+    quill.enable();
     setUndecryptable(false);
-    quillRef.current.setText("");
+    quill.setText("");
     setJournal(props.journal);
-    loadSavedData(quillRef, props.journal, setUndecryptable);
+
+    // Autosave starts once the entry is loaded, and never for one we couldn't
+    // decrypt: its ciphertext is the only copy of the entry.
+    if (props.journal?.id) {
+      decrypt(props.journal.ciphertext, props.journal.iv).then(
+        (decrypted) => {
+          if (!isOpen) return;
+          showContents(quill, decrypted);
+          quill.on("text-change", autosave.schedule);
+        },
+        (err) => {
+          if (!isOpen) return;
+          console.error(`Unable to decrypt journal ${props.journal.id}`, err);
+          quill.disable();
+          setUndecryptable(true);
+        },
+      );
+    } else {
+      quill.on("text-change", autosave.schedule);
+    }
+
+    return () => {
+      isOpen = false;
+      quill.off("text-change", autosave.schedule);
+      autosave.saveNow();
+    };
   }, [router]);
 
   useEffect(() => {
@@ -136,7 +206,7 @@ export default function QuillEditor(props) {
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
                 onClick={() => {
-                  deleteEntry(journal, router, dispatch);
+                  deleteEntry(journal, autosaveRef.current, router, dispatch);
                 }}
               >
                 <TrashIcon className="w-5 stroke-gray-500" />
@@ -245,71 +315,30 @@ function appendQuestion(quill: Quill, question: string) {
   quill.setSelection(quill.getLength() - 1, 0, "user");
 }
 
-async function autosave(quillRef, journal, prompt, setJournal, dispatch) {
-  clearTimeout(quillRef.current.__timeout);
-  // Never overwrite a journal we couldn't decrypt: its ciphertext is the
-  // only copy of the entry.
-  if (quillRef.current.__undecryptable) return;
-  quillRef.current.__timeout = setTimeout(async function () {
-    const { ciphertext, iv } = await encrypt(
-      JSON.stringify(quillRef.current.getContents()),
-    );
-
-    dispatch(setNetworkStatus(NetworkStatus.pending));
-    if (journal?.id) {
-      await trpc.journal.updateJournal
-        .mutate({
-          id: journal.id,
-          ciphertext: Buffer.from(ciphertext) as any,
-          iv: Buffer.from(iv) as any,
-        })
-        .then(() => {
-          setJournal({ ...journal, updatedAt: new Date() });
-        })
-        .catch((err) => {
-          console.error(err);
-          dispatch(setNetworkStatus(NetworkStatus.failed));
-        });
-    } else {
-      await trpc.journal.createJournal
-        .mutate({
-          promptId: prompt ? String(prompt.id) : undefined,
-          ciphertext: Buffer.from(ciphertext) as any,
-          iv: Buffer.from(iv) as any,
-        })
-        .then(({ id }) => {
-          const now = new Date();
-          setJournal({ id, createdAt: now, updatedAt: now });
-        })
-        .catch((err) => {
-          console.error(err);
-          dispatch(setNetworkStatus(NetworkStatus.failed));
-        });
-    }
-    dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  }, 1000);
+async function createEntry(contents: string, promptId?: string) {
+  const { ciphertext, iv } = await encrypt(contents);
+  const { id } = await trpc.journal.createJournal.mutate({
+    promptId: promptId ? String(promptId) : undefined,
+    ciphertext: Buffer.from(ciphertext) as any,
+    iv: Buffer.from(iv) as any,
+  });
+  return id;
 }
 
-async function loadSavedData(quillRef, journal, setUndecryptable) {
-  if (journal?.id) {
-    let decrypted: string;
-    try {
-      decrypted = await decrypt(journal.ciphertext, journal.iv);
-    } catch (err) {
-      console.error(`Unable to decrypt journal ${journal.id}`, err);
-      quillRef.current.__undecryptable = true;
-      quillRef.current.disable();
-      clearTimeout(quillRef.current.__timeout);
-      setUndecryptable(true);
-      return;
-    }
-    try {
-      quillRef.current.setContents(JSON.parse(decrypted));
-    } catch (err) {
-      quillRef.current.setText(decrypted);
-    }
+async function updateEntry(id: string, contents: string) {
+  const { ciphertext, iv } = await encrypt(contents);
+  await trpc.journal.updateJournal.mutate({
+    id,
+    ciphertext: Buffer.from(ciphertext) as any,
+    iv: Buffer.from(iv) as any,
+  });
+}
 
-    clearTimeout(quillRef.current.__timeout);
+function showContents(quill: Quill, decrypted: string) {
+  try {
+    quill.setContents(JSON.parse(decrypted));
+  } catch (err) {
+    quill.setText(decrypted);
   }
 }
 
@@ -339,7 +368,9 @@ async function removeFromTrash(journal, setJournal, dispatch) {
     status: JournalStatus.ACTIVE,
   });
 }
-async function deleteEntry(journal, router, dispatch) {
+async function deleteEntry(journal, autosave, router, dispatch) {
+  // A later save would put the deleted text back.
+  await autosave.cancel();
   dispatch(setNetworkStatus(NetworkStatus.pending));
   await trpc.journal.updateJournalStatus.mutate({
     id: journal.id,
