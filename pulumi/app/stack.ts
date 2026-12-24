@@ -51,6 +51,8 @@ export class AppStack {
       TEST_USER_EMAIL: cfg.testUserEmail,
       // Served by /api/info; the e2e setup polls it to know the rollout is done.
       VERSION_LABEL: cfg.versionLabel,
+      // Left out when off, so stacks without the setting keep their checksum.
+      ...(cfg.followUpQuestions ? { FOLLOW_UP_QUESTIONS: "1" } : {}),
     };
     const secretEnv = {
       EMAIL_SECRET: cfg.emailSecret,
@@ -216,6 +218,8 @@ export class AppStack {
       emailSecret: config.requireSecret("emailSecret"),
       emailServer: config.requireSecret("emailServer"),
       testUserEmail: config.require("testUserEmail"),
+      /** Shows the follow-up question button (WebLLM) in the editor. */
+      followUpQuestions: config.getBoolean("followUpQuestions") ?? false,
       /** Matches the image: built for arm64 against OpenSSL 3. */
       prismaQueryEngineLibrary:
         config.get("prismaQueryEngineLibrary") ??
