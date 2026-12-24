@@ -84,6 +84,11 @@ export class AppStack {
         .apply((parts) => createHash("sha256").update(JSON.stringify(parts)).digest("hex")),
     );
 
+    const envFrom = [
+      { configMapRef: { name: configMap.metadata.name } },
+      { secretRef: { name: secret.metadata.name } },
+    ];
+
     const deployment = new k8s.apps.v1.Deployment(
       name,
       {
@@ -110,10 +115,7 @@ export class AppStack {
                     { name: "nextjs", containerPort: NEXT_PORT, protocol: "TCP" },
                     { name: "trpc", containerPort: TRPC_PORT, protocol: "TCP" },
                   ],
-                  envFrom: [
-                    { configMapRef: { name: configMap.metadata.name } },
-                    { secretRef: { name: secret.metadata.name } },
-                  ],
+                  envFrom,
                   // Through Caddy, like the Service, so they cover it and Next.js.
                   livenessProbe: { httpGet: { path: "/", port: "caddy-http" } },
                   readinessProbe: { httpGet: { path: "/", port: "caddy-http" } },
@@ -125,6 +127,55 @@ export class AppStack {
       },
       opts,
     );
+
+    if (cfg.promptOfTheDayEmail) {
+      const jobName = `${name}-prompt-of-the-day`;
+      // Not the app's labels: the Service would send web requests to its pods.
+      const jobLabels = {
+        "app.kubernetes.io/name": "prompt-of-the-day",
+        "app.kubernetes.io/instance": name,
+      };
+      new k8s.batch.v1.CronJob(
+        jobName,
+        {
+          metadata: { name: jobName, namespace, labels: jobLabels },
+          spec: {
+            schedule: "0 5 * * *",
+            timeZone: "America/Los_Angeles",
+            concurrencyPolicy: "Forbid",
+            // If the cluster is down at 5 AM, still send it up to an hour late.
+            startingDeadlineSeconds: 60 * 60,
+            jobTemplate: {
+              spec: {
+                // Never retried: that would email everyone again.
+                backoffLimit: 0,
+                // A run that hangs would block the next day's.
+                activeDeadlineSeconds: 60 * 60,
+                template: {
+                  metadata: { labels: jobLabels },
+                  spec: {
+                    automountServiceAccountToken: false,
+                    restartPolicy: "Never",
+                    containers: [
+                      {
+                        name: "prompt-of-the-day",
+                        image,
+                        imagePullPolicy: "IfNotPresent",
+                        workingDir: "/app/apps/prompt-of-the-day",
+                        command: ["node", "dist/index.js"],
+                        envFrom,
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+        // The new version has to be running first: it updates the database schema.
+        { ...opts, dependsOn: [deployment] },
+      );
+    }
 
     const service = new k8s.core.v1.Service(
       name,
@@ -216,6 +267,8 @@ export class AppStack {
       emailSecret: config.requireSecret("emailSecret"),
       emailServer: config.requireSecret("emailServer"),
       testUserEmail: config.require("testUserEmail"),
+      /** Emails the prompt of the day to the users who subscribed to it. */
+      promptOfTheDayEmail: config.getBoolean("promptOfTheDayEmail") ?? true,
       /** Matches the image: built for arm64 against OpenSSL 3. */
       prismaQueryEngineLibrary:
         config.get("prismaQueryEngineLibrary") ??

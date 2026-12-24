@@ -27,6 +27,7 @@ One stack per environment (`staging`, `production`). Every object is named
 | `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
 | `Service` `jp-<stack>` | ClusterIP, 8080 to Caddy |
 | `ConfigMap` `jp-<stack>-config`, `Secret` `jp-<stack>-secrets` | The app's environment |
+| `CronJob` `jp-<stack>-prompt-of-the-day` | Emails the prompt of the day to its subscribers at 5 AM Pacific, from the same image. Skipped when `promptOfTheDayEmail` is `false`, as in `staging` |
 | `Ingress` `<domain>` | `ingressClassName: cloudflare-tunnel`. Skipped when `ingressEnabled` is `false`. With `ingressClassName: tailscale` it is `jp-<stack>` instead, and puts the app on the tailnet as the first label of `domain` ([example](#a-whole-environment)) |
 
 Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
@@ -318,6 +319,7 @@ The app's:
 | `emailSecret` | `EMAIL_SECRET` | yes (secret) | — | |
 | `emailServer` | `EMAIL_SERVER` | yes (secret) | — | SMTP connection string |
 | `testUserEmail` | `TEST_USER_EMAIL` | yes | — | |
+| `promptOfTheDayEmail` | `PROMPT_OF_THE_DAY_EMAIL` | no | `true` | `false` leaves out the CronJob that sends the daily prompt |
 | `prismaQueryEngineLibrary` | `PRISMA_QUERY_ENGINE_LIBRARY` | no | arm64 / OpenSSL 3 engine path | |
 | `kubeconfig` | `KUBECONFIG` | no (secret) | ambient | Kubeconfig contents |
 | `kubeContext` | `KUBE_CONTEXT` | no | current | Context within the kubeconfig |
