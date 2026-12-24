@@ -141,18 +141,29 @@ cluster. Today both environments' databases are on chartreuse
 Redeploy the last good commit. That restores its image together with the config
 it was deployed with, because each commit pins a `pulumi/stacks` commit.
 
-1. Find the version to return to. A version label ends in its commit, and
-   `/api/info` reports the live one. For earlier ones, list the past deploys:
+1. Find the version to return to. The workflow tags each production deploy that
+   passes its e2e tests as `production-<UTC date>-<time>-<short sha>`. List them,
+   newest first:
+
+   ```bash
+   git fetch --tags
+   git tag --list 'production-*' --sort=-refname
+   ```
+
+   `/api/info` reports the live version, whose label ends in its commit. For a
+   deploy from before the workflow added tags, find its commit and tag it:
 
    ```bash
    gh run list --workflow k8s-deploy.yaml --status success --json displayTitle,headBranch,headSha,createdAt
+   git tag rollback-<short sha> <sha>
+   git push origin rollback-<short sha>
    ```
 
 2. Check whether the config changed since then. If this prints nothing, it is
    the same:
 
    ```bash
-   git diff <sha> origin/main -- pulumi/stacks
+   git diff <tag> origin/main -- pulumi/stacks
    ```
 
    ⚠️ If a secret was changed in between, such as the password in `mongoUri`, the
@@ -160,14 +171,11 @@ it was deployed with, because each commit pins a `pulumi/stacks` commit.
    from the old commit, pin the current `pulumi/stacks` commit there, and deploy
    that branch in step 3.
 
-3. Tag the commit, because the workflow runs only from a branch or tag, and
-   deploy the tag. The build is skipped if that version's image is still on
-   Docker Hub:
+3. Deploy the tag, and approve the run on GitHub. The build is skipped if that
+   version's image is still on Docker Hub:
 
    ```bash
-   git tag rollback-<short sha> <sha>
-   git push origin rollback-<short sha>
-   gh workflow run k8s-deploy.yaml --ref rollback-<short sha> -f environment=production -f cluster=chartreuse
+   gh workflow run k8s-deploy.yaml --ref <tag> -f environment=production -f cluster=chartreuse
    ```
 
 4. Revert the bad change on `main`. Otherwise the next deploy brings it back.
