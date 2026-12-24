@@ -31,7 +31,9 @@ Run from the repo root unless noted.
 - The index starts empty: call `index_repository` with the repo's absolute path once per checkout (about a second). It then refreshes itself while the MCP session is open.
 - Take the `project` argument from `list_projects`; it's derived from the checkout path.
 - claude.ai project threads don't load `.mcp.json`. There, run the same tools from the shell: `npx -y codebase-memory-mcp@0.13.0 cli index_repository --repo-path "$PWD"`, then e.g. `... cli trace_path --project <project> --function-name processJournal --direction inbound`. CLI indexes don't refresh themselves, so re-index after edits.
-- The version is pinned in `.mcp.json` and above; bump both together. Don't run the tool's own `install` command for this repo: it adds hooks, skills and agents to your home directory, and a second copy of the server.
+- `pnpm run graph:start` starts a permanent daemon and opens the graph UI at http://127.0.0.1:9749; `graph:status` and `graph:stop` check and stop it. If an MCP session already runs a daemon, `graph:start` reuses that one, which stops with its last session; run `graph:stop` first for a permanent one. `graph:stop` also cuts off any session using the daemon.
+- `pnpm run graph:index` re-indexes the repo from the shell. `pnpm run graph <args>` runs any other command of the pinned version, e.g. `pnpm run graph cli list_projects`.
+- The version is pinned in `.mcp.json`, in the `graph` script in `package.json` and above; bump them together. Don't run the tool's own `install` command for this repo: it adds hooks, skills and agents to your home directory, and a second copy of the server.
 
 ## Architecture
 
