@@ -16,6 +16,7 @@
     "graph:stop": "pnpm run graph daemon stop",
     "gha:promote": "./scripts/github/run-workflow.js promote.yaml",
     "start": "./scripts/start.sh",
+    "send-potd": "pnpm --filter prompt-of-the-day run send",
     "e2e:test": "dotenvx run -f test.env -- pnpm --filter e2e run test",
     "e2e:report": "turbo run report --filter=e2e",
     "jest": "turbo run jest --filter=trpc-server",

@@ -46,6 +46,7 @@ const MAPPING = [
   { env: "EMAIL_SERVER", key: "jp:emailServer", secret: true },
   { env: "TEST_USER_EMAIL", key: "jp:testUserEmail" },
   { env: "FOLLOW_UP_QUESTIONS", key: "jp:followUpQuestions" },
+  { env: "PROMPT_OF_THE_DAY_EMAIL", key: "jp:promptOfTheDayEmail" },
   { env: "PRISMA_QUERY_ENGINE_LIBRARY", key: "jp:prismaQueryEngineLibrary" },
 ];
 

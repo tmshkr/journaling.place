@@ -18,7 +18,6 @@ const ecosystem: Ecosystem = {
   apps: [
     devScript("web"),
     devScript("trpc-server"),
-    devScript("agenda-worker"),
     {
       // Puts web and trpc-server on one port, 8080.
       name: "caddy",

@@ -10,7 +10,7 @@ services:
       MONGO_URI: mongodb://root:${MONGO_PASSWORD:-local-password}@jpdb/jp-dev?authSource=admin&tls=false
     volumes:
       - /app/node_modules
-      - /app/apps/agenda-worker/node_modules
+      - /app/apps/prompt-of-the-day/node_modules
       - /app/apps/trpc-server/node_modules
       - /app/apps/web/node_modules
       # Not on the mounted source: under rootless Docker the container can't write there.
