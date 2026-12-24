@@ -1,0 +1,155 @@
+import { test, expect, Page } from "@playwright/test";
+import { MongoClient, ObjectId } from "mongodb";
+import { enterJournalPassword } from "../utils/enterJournalPassword";
+import { typeInEditor } from "../utils/typeInEditor";
+const { CF_SKIP_TOKEN, MONGO_URI } = process.env;
+
+// Slows down the server's replies, so that a test can act during a save.
+async function delayReplies(page: Page, delay: number) {
+  await page.addInitScript((delay) => {
+    const addEventListener = WebSocket.prototype.addEventListener;
+    WebSocket.prototype.addEventListener = function (type, listener, options) {
+      const isReply = type === "message" && typeof listener === "function";
+      const delayed = (event) => setTimeout(() => listener(event), delay);
+      addEventListener.call(this, type, isReply ? delayed : listener, options);
+    };
+  }, delay);
+}
+
+async function openEditor(page: Page) {
+  await page.goto("/new");
+  await enterJournalPassword(page);
+  await page.waitForSelector('[data-test="network-succeeded"]');
+}
+
+// Reloads the page, so the entries come from the server.
+async function expectOneSavedEntry(page: Page, id: string, text: string) {
+  await page.goto("/journal");
+  const entries = page.locator('[data-test="JournalList-entry"]');
+  await expect(entries.filter({ hasText: id })).toHaveCount(1);
+  await expect(entries.filter({ hasText: id })).toContainText(text);
+}
+
+async function createEntry(page: Page, text: string) {
+  await page.goto("/new");
+  await page.waitForSelector('[data-test="network-succeeded"]');
+  await typeInEditor(page, text);
+  await page.waitForTimeout(2000);
+
+  await page.goto("/journal");
+  const entry = page.locator('[data-test="JournalList-entry"]', {
+    hasText: text,
+  });
+  return (await entry.getAttribute("href")) as string;
+}
+
+async function openEntry(page: Page, path: string, text: string) {
+  await page.goto(path);
+  await expect(page.locator(".ql-editor")).toContainText(text);
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**", (route) => {
+    route.continue({
+      headers: {
+        ...route.request().headers(),
+        "x-cf-skip-token": CF_SKIP_TOKEN,
+      },
+    });
+  });
+});
+
+test("an edit made during a save is saved", async ({ page }) => {
+  await delayReplies(page, 500);
+  await openEditor(page);
+  const id = `during-save-${Date.now()}`;
+
+  await typeInEditor(page, `${id} first`);
+  await page.waitForSelector('[data-test="network-pending"]');
+  await page.keyboard.type(" second");
+  await page.waitForTimeout(3000);
+
+  await expectOneSavedEntry(page, id, `${id} first second`);
+});
+
+test("a slow first save doesn't create a second entry", async ({ page }) => {
+  test.setTimeout(30 * 1000);
+  await delayReplies(page, 2000);
+  await openEditor(page);
+  const id = `slow-save-${Date.now()}`;
+
+  await typeInEditor(page, `${id} first`);
+  await page.waitForSelector('[data-test="network-pending"]');
+  await page.keyboard.type(" second");
+  await page.waitForTimeout(5000);
+
+  await expectOneSavedEntry(page, id, `${id} first second`);
+});
+
+test("an edit made just before leaving the entry is saved", async ({
+  page,
+}) => {
+  await openEditor(page);
+  const id = `before-leaving-${Date.now()}`;
+
+  await typeInEditor(page, id);
+  await page.locator('a[href="/journal"]').first().click();
+  await page.waitForURL("**/journal");
+
+  // Without a reload, the list has to pick up the late save by itself.
+  await expect(
+    page.locator('[data-test="JournalList-entry"]').filter({ hasText: id }),
+  ).toHaveCount(1);
+  await expectOneSavedEntry(page, id, id);
+});
+
+test("a late save goes to the entry it was made in", async ({ page }) => {
+  test.setTimeout(30 * 1000);
+  const id = `${Date.now()}`;
+  await openEditor(page);
+  const paths: string[] = [];
+  for (const name of ["one", "two"]) {
+    paths.push(await createEntry(page, `${name}-${id}`));
+  }
+
+  await openEntry(page, paths[0], `one-${id}`);
+  await typeInEditor(page, "edited ");
+  // Within the app, so the editor stays and switches to the other entry.
+  await page.evaluate(
+    (path) => (window as any).next.router.push(path),
+    paths[1],
+  );
+  await expect(page.locator(".ql-editor")).toContainText(`two-${id}`);
+  await page.waitForTimeout(2000);
+
+  await expectOneSavedEntry(page, `one-${id}`, "edited");
+  await expectOneSavedEntry(page, `two-${id}`, `two-${id}`);
+  await expect(
+    page.locator('[data-test="JournalList-entry"]', { hasText: `two-${id}` }),
+  ).not.toContainText("edited");
+});
+
+test("deleting an entry drops its unsaved edits", async ({ page }) => {
+  test.setTimeout(30 * 1000);
+  const text = `deleted-${Date.now()}`;
+  await openEditor(page);
+  const path = await createEntry(page, text);
+
+  await openEntry(page, path, text);
+  await page.locator('[data-tooltip-html="Send to Trash"]').click();
+  const deleteButton = page.locator('[data-tooltip-html="Permanently Delete"]');
+  await deleteButton.waitFor();
+  await typeInEditor(page, "edited ");
+  await deleteButton.click();
+  await page.waitForURL("**/journal");
+  await page.waitForTimeout(2000);
+
+  const mongoClient = await new MongoClient(MONGO_URI as string).connect();
+  const entry = await mongoClient
+    .db()
+    .collection("Journal")
+    .findOne({ _id: new ObjectId(path.split("/").pop()) });
+  await mongoClient.close();
+  expect(entry?.status).toBe("DELETED");
+  expect(entry?.ciphertext).toBeNull();
+});
