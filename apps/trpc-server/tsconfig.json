@@ -2,7 +2,8 @@
   "compilerOptions": {
     "noImplicitAny": false,
     "outDir": "dist",
-    "baseUrl": "src"
+    "module": "node16",
+    "moduleResolution": "node16"
   },
   "extends": "tsconfig/base.json",
   "include": ["next-env.d.ts", "src/**/*.ts"],
