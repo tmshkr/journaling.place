@@ -105,6 +105,11 @@ export async function loadModel(
   return { modelId, wasCached };
 }
 
+export async function countTokens(text: string): Promise<number> {
+  if (!engine) throw new Error("Load a model first");
+  return (await engine.tokenize(text)).length;
+}
+
 // Cuts text to the model's last `limit` tokens.
 export async function keepLastTokens(
   text: string,

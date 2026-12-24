@@ -102,13 +102,15 @@ export default function WebLLMSpike() {
       const start = performance.now();
       let firstTokenAt = 0;
       const stream = asksFollowUp
-        ? askFollowUpQuestion(prompt, {
-            // SmolLM2 has no instructions of its own.
-            model: isModelLoaded("Llama 3.2 3B")
-              ? "Llama 3.2 3B"
-              : "Llama 3.2 1B",
-            previousQuestions: [],
-          })
+        ? askFollowUpQuestion(
+            { opening: prompt, exchanges: [] },
+            {
+              // SmolLM2 has no instructions of its own.
+              model: isModelLoaded("Llama 3.2 3B")
+                ? "Llama 3.2 3B"
+                : "Llama 3.2 1B",
+            },
+          )
         : generate([{ role: "user", content: prompt }]);
       let next = await stream.next();
       while (!next.done) {

@@ -24,6 +24,7 @@ import { JournalStatus } from "@prisma/client";
 
 import { OtherEntries } from "./OtherEntries";
 import { FollowUpQuestion } from "./FollowUpQuestion";
+import { parseConversation } from "src/services/entryConversation";
 
 export default function QuillEditor(props) {
   const queryClient = useQueryClient();
@@ -168,6 +169,9 @@ export default function QuillEditor(props) {
           prompt={prompt}
           editorRef={editorRef}
           getEntryText={() => quillRef.current.getText()}
+          getConversation={() =>
+            parseConversation(quillRef.current.getContents().ops)
+          }
           onQuestion={(question) => appendQuestion(quillRef.current, question)}
         />
       )}

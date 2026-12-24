@@ -43,12 +43,13 @@ export function FollowUpQuestion({
   prompt,
   editorRef,
   getEntryText,
+  getConversation,
   onQuestion,
 }) {
   const [status, setStatus] = useState<Status>("idle");
   const [model, setModel] = useState<FollowUpModel>(getSavedModel);
   const [progress, setProgress] = useState(0);
-  const [previousQuestions, setPreviousQuestions] = useState<string[]>([]);
+  const [hasAsked, setHasAsked] = useState(false);
   const [message, setMessage] = useState("");
   const [showSupport, setShowSupport] = useState(false);
 
@@ -102,10 +103,9 @@ export function FollowUpQuestion({
 
       setStatus("thinking");
       let question = "";
-      for await (const text of askFollowUpQuestion(entryText, {
+      for await (const text of askFollowUpQuestion(getConversation(), {
         model,
         journalPrompt: prompt?.text,
-        previousQuestions,
       })) {
         question += text;
       }
@@ -113,7 +113,7 @@ export function FollowUpQuestion({
       if (!isMounted.current) return;
       if (question) {
         onQuestion(question);
-        setPreviousQuestions([...previousQuestions, question]);
+        setHasAsked(true);
       }
     } catch (err) {
       if (err instanceof LoadingCancelledError) return;
@@ -209,7 +209,7 @@ export function FollowUpQuestion({
             <SparklesIcon className="mr-1.5 w-5" aria-hidden="true" />
             {status === "thinking"
               ? "Reading your entry…"
-              : previousQuestions.length > 0
+              : hasAsked
                 ? "Ask me another question"
                 : "Ask me a follow-up question"}
             <kbd aria-hidden="true" className="ml-2 font-sans text-gray-400">
