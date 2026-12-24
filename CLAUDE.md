@@ -11,11 +11,12 @@ Journaling Place is an end-to-end encrypted journaling app (https://journaling.p
 Run from the repo root unless noted.
 
 - `pnpm install` — installs every workspace in `pnpm-workspace.yaml`. A workspace can only import what it or the root `package.json` declares, so declare new imports there. A dependency's install scripts run only if `allowBuilds` in `pnpm-workspace.yaml` permits it. `pulumi/` and `packages/aws/cdk` are separate npm projects with their own `package-lock.json`
-- `pnpm run dev` — `prisma db push` + seed prompts, then `turbo run dev` for all apps (web on :3000, tRPC WebSocket server on :3333, agenda worker)
+- `pnpm run dev` — `prisma db push` + seed prompts, then `turbo run dev` for all apps (web on :3000, tRPC WebSocket server on :3333)
 - `pnpm run dev:web` — only `web` and `trpc-server`
 - `pnpm run docker:dev` — full dev stack in Docker (app + Mongo replica set) on http://localhost:8080; needs a `docker.env`. All mail goes to Mailpit (http://localhost:8025), except sign-in links for `TEST_USER_EMAIL`, if set
 - `pnpm run docker:test` — the production image (`Dockerfile`) on http://localhost:8080 with a local Mongo replica set. It needs no env file or secrets: `docker-compose.test.yml` and its base set every app variable, with test-only signing keys, and sends all mail to Mailpit (http://localhost:8025). Both Docker stacks are layered on `docker-compose.yml` (`-f docker-compose.yml -f docker-compose.<dev|test>.yml`), which holds the shared Mongo (built from `mongo/`), Mailpit and app settings and doesn't run by itself. Mongo's root password is `MONGO_PASSWORD`, or `local-password` if that is unset; Mongo sets it only when it creates its data
-- `pnpm run build` — builds `apps/*` (Next.js standalone output; `trpc-server` and `agenda-worker` are bundled with `ncc`)
+- `pnpm run send-potd` — sends the prompt of the day to every subscriber in the database right away. Nothing sends it on a schedule in development. It needs the app's environment; in the Docker dev stack, run `docker compose exec app pnpm run send-potd`
+- `pnpm run build` — builds `apps/*` (Next.js standalone output; `trpc-server` and `prompt-of-the-day` are bundled with `ncc`)
 - `pnpm run lint` — `next lint` in `apps/web`
 - `pnpm run jest` — Jest unit tests (only `trpc-server` has tests)
 - Single test: `cd apps/trpc-server && pnpm exec jest src/journal/updateJournalStatus.test.ts` (or `-t "<name>"`)
@@ -29,13 +30,13 @@ Run from the repo root unless noted.
 ### Apps and packages
 - `apps/web` — Next.js 14 (pages router) UI plus a few API routes (`/api/auth` via NextAuth, `/api/prompt`, `/api/info`, `/api/email/unsubscribe`). Redux store in `src/store`, react-query, Tailwind, Quill editor. Imports use the `src/...` path alias.
 - `apps/trpc-server` — standalone tRPC server served **over WebSockets** on port 3333 (`src/server.ts`). Routers: `journal` and `user`. The web app imports the `AppRouter` type directly from `trpc-server/src/router`.
-- `apps/agenda-worker` — Agenda (Mongo-backed) job runner; sends the daily "prompt of the day" email.
+- `apps/prompt-of-the-day` — a script that sends the "prompt of the day" email to every subscriber and exits. In deployments a Kubernetes CronJob runs it daily from the app's image (`pulumi/app/stack.ts`), unless `jp:promptOfTheDayEmail` is `false`, as in `staging`. A run is never retried, because that would email everyone again.
 - `packages/common` — shared Prisma and Mongo clients, plus Jest mocks (`common/prisma/mock.ts` replaces the Prisma client with an in-memory fake via `jest-mock-extended`; it's wired in as `setupFilesAfterEnv`, so extend its mock implementations when a new test needs another Prisma call).
 - `packages/mailer` — Nodemailer + `email-templates` (Pug) for welcome and POTD emails.
 - `scripts/seed.mjs` — upserts journaling prompts from `data/prompts.json`.
 
 ### Request routing
-In the browser, the tRPC client (`apps/web/src/services/trpc.ts`) connects by WebSocket to the page origin, swapping `:3000` for `:3333` locally. In deployments, Caddy routes `/trpc` to `localhost:3333` and everything else to Next.js on 3000 (`caddy/Caddyfile`), serving both on 8080. Caddy and both processes run in the same container, with the agenda worker, under `pm2-runtime` (`ecosystem.config.ts`, started by `scripts/start.sh`, the image's `CMD`). `Dockerfile.dev` does the same with each app's `dev` script (`ecosystem.dev.config.ts`, `scripts/start-dev.sh`). The ecosystem files are TypeScript, typed by `ecosystem.types.ts`; pm2 reads only JS or JSON configs, so each has a `.js` shim that `require`s it, and Node strips the types as it loads (no build step); it doesn't use `pm2-dev`, which would restart `next dev` on every change.
+In the browser, the tRPC client (`apps/web/src/services/trpc.ts`) connects by WebSocket to the page origin, swapping `:3000` for `:3333` locally. In deployments, Caddy routes `/trpc` to `localhost:3333` and everything else to Next.js on 3000 (`caddy/Caddyfile`), serving both on 8080. Caddy and both processes run in the same container, under `pm2-runtime` (`ecosystem.config.ts`, started by `scripts/start.sh`, the image's `CMD`). `Dockerfile.dev` does the same with each app's `dev` script (`ecosystem.dev.config.ts`, `scripts/start-dev.sh`). The ecosystem files are TypeScript, typed by `ecosystem.types.ts`; pm2 reads only JS or JSON configs, so each has a `.js` shim that `require`s it, and Node strips the types as it loads (no build step); it doesn't use `pm2-dev`, which would restart `next dev` on every change.
 
 ### Auth
 NextAuth with the email (magic link) provider and **JWT sessions**. The `jwt` callback reloads the user from the DB and embeds it (including `salt`) in the token. The tRPC context decodes the same NextAuth cookie (`getToken`), and `authorizedProcedure` (`apps/trpc-server/src/index.ts`) — like `withUser` for Next API routes — rejects tokens whose embedded salt differs from the DB salt. This is how a password change invalidates other sessions; after changing salt, the client must call `authSession.update()` and reconnect tRPC (`resetTRPC`).

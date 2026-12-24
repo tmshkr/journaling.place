@@ -45,6 +45,7 @@ export async function sendWelcomeEmail(emailTo: string) {
     .catch(console.error);
 }
 
+// Fails if the email can't be sent.
 export async function sendPromptOfTheDay(emailTo: string, prompt) {
   const token = await encode({
     token: { email: emailTo },
@@ -77,20 +78,16 @@ export async function sendPromptOfTheDay(emailTo: string, prompt) {
     },
   });
 
-  email
-    .send({
-      template: "potd",
-      message: {
-        to: emailTo,
-      },
-      locals: {
-        prompt,
-        token,
-        url: process.env.NEXTAUTH_URL,
-      },
-    })
-    .then(({ response, envelope, messageId }) => {
-      console.log({ response, envelope, messageId });
-    })
-    .catch(console.error);
+  const { response, envelope, messageId } = await email.send({
+    template: "potd",
+    message: {
+      to: emailTo,
+    },
+    locals: {
+      prompt,
+      token,
+      url: process.env.NEXTAUTH_URL,
+    },
+  });
+  console.log({ response, envelope, messageId });
 }
