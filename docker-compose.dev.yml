@@ -1,6 +1,7 @@
 # The apps' dev servers on the mounted source, layered on docker-compose.yml.
 # Run with `pnpm run docker:dev:up`, which fills in the ${...} values below from
-# .env.docker. The app gets only the variables named here, so add new ones here too.
+# .env.docker, or from .env.example if there isn't one. The app gets only the
+# variables named here, so add new ones here too.
 services:
   app:
     build:
