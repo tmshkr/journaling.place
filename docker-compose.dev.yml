@@ -1,13 +1,30 @@
 # The apps' dev servers on the mounted source, layered on docker-compose.yml.
-# Run with `pnpm run docker:dev`; needs a docker.env.
+# Run with `pnpm run docker:dev`, which fills in the ${...} values below from
+# .env.docker. The app gets only the variables named here, so add new ones here too.
 services:
   app:
     build:
       dockerfile: Dockerfile.dev
     image: app:dev
-    env_file: docker.env
+    # docker-compose.yml sets EMAIL_SERVER and BETTER_AUTH_URL.
     environment:
+      # Signing keys for sessions and unsubscribe links.
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set it in .env.docker}
+      EMAIL_SECRET: ${EMAIL_SECRET:?set it in .env.docker}
+      EMAIL_FROM: ${EMAIL_FROM:?set it in .env.docker}
       MONGO_URI: mongodb://root:${MONGO_PASSWORD:-local-password}@jpdb/jp-dev?authSource=admin&tls=false
+      # Where the image keeps the app; the mailer finds its templates here.
+      ROOT_DIR: /app
+      # Optional. Sign-in links for this user go to the `testing` collection.
+      TEST_USER_EMAIL: ${TEST_USER_EMAIL:-}
+      # Optional. Reported by /api/info.
+      VERSION_LABEL: ${VERSION_LABEL:-}
+      # Optional. 1 shows the follow-up question button in the editor.
+      FOLLOW_UP_QUESTIONS: ${FOLLOW_UP_QUESTIONS:-}
+      # Optional. 1 serves the /dev/webllm page.
+      WEBLLM_SPIKE: ${WEBLLM_SPIKE:-}
+      # Optional. Where Next.js loads its assets from.
+      CDN_PREFIX: ${CDN_PREFIX:-}
     volumes:
       - /app/node_modules
       - /app/apps/prompt-of-the-day/node_modules
@@ -17,3 +34,6 @@ services:
       - /app/apps/web/.next
       - /app/packages/eslint-config-custom/node_modules
       - ./:/app
+      # Hides the root .env, which Prisma and trpc-server would load from the
+      # mounted source, adding variables that aren't named above.
+      - /dev/null:/app/.env:ro
