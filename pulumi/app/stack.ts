@@ -52,7 +52,7 @@ export class AppStack {
       // Served by /api/info; the e2e setup polls it to know the rollout is done.
       VERSION_LABEL: cfg.versionLabel,
       // Left out when off, so stacks without the setting keep their checksum.
-      ...(cfg.followUpQuestions ? { FOLLOW_UP_QUESTIONS: "1" } : {}),
+      ...(cfg.followUpQuestions ? { USE_WEBLLM: "1" } : {}),
     };
     const secretEnv = {
       EMAIL_SECRET: cfg.emailSecret,
@@ -109,7 +109,7 @@ export class AppStack {
                   image,
                   imagePullPolicy: "IfNotPresent",
                   // The image's CMD: `prisma db push`, `prisma db seed`, then
-                  // pm2-runtime runs the apps and Caddy (ecosystem.config.js) as PID 1,
+                  // pm2-runtime runs the apps and Caddy (pm2/ecosystem.config.js) as PID 1,
                   // so it gets the pod's SIGTERM.
                   command: ["./scripts/start.sh"],
                   ports: [

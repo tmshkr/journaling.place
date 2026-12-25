@@ -1,3 +1,5 @@
+const { env } = require("@repo/env");
+
 module.exports = {
   webpack(config) {
     // Grab the existing rule that handles SVG imports
@@ -26,8 +28,19 @@ module.exports = {
 
     return config;
   },
-  assetPrefix: process.env.CDN_PREFIX,
+  assetPrefix: env.CDN_PREFIX,
   output: "standalone",
+  async headers() {
+    return [
+      {
+        // Large files that never change: their version is in the path.
+        source: "/webllm/:path*",
+        headers: [
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
+    ];
+  },
   reactStrictMode: true,
-  transpilePackages: ["ui", "common", "mailer"],
+  transpilePackages: ["ui", "common", "@repo/env", "mailer"],
 };

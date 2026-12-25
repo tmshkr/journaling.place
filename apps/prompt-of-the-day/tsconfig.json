@@ -2,9 +2,11 @@
   "compilerOptions": {
     "noImplicitAny": false,
     "outDir": "dist",
-    "module": "node16",
-    "moduleResolution": "node16"
+    "module": "commonjs",
+    "moduleResolution": "node"
   },
+  // `pnpm run send` compiles everything to CommonJS, including this ES module.
+  "ts-node": { "moduleTypes": { "../../packages/env/**": "cjs" } },
   "extends": "tsconfig/base.json",
   "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx"],
   "exclude": ["node_modules", "dist"]

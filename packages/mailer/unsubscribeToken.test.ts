@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createUnsubscribeToken,
   readUnsubscribeToken,
@@ -10,7 +10,11 @@ const NEXTAUTH_TOKEN =
   "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..q4xAOxosP_efZgzu.4kicwhVKFIypbMZ2vidFUWoJKg9SXOUWfgRZFkk70ySkgr5wY-TNqnBpLn-ni152l6JTpu12tCRaNyTHwu88sRFpuRSMgeQRh8yMwT9-eo6WiFII5IJyCYYn-uM3Vv14ztmDXF42yLdDfqW7Hw.I1GFm24cSQ3A3G9TKJFIFw";
 
 beforeEach(() => {
-  process.env.EMAIL_SECRET = "test-email-secret";
+  vi.stubEnv("EMAIL_SECRET", "test-email-secret");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("unsubscribe token", () => {
@@ -28,7 +32,7 @@ describe("unsubscribe token", () => {
   });
 
   it("is rejected when it was made with another secret", async () => {
-    process.env.EMAIL_SECRET = "another-secret";
+    vi.stubEnv("EMAIL_SECRET", "another-secret");
     await expect(readUnsubscribeToken(NEXTAUTH_TOKEN)).rejects.toThrow();
   });
 });

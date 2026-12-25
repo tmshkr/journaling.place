@@ -1,8 +1,9 @@
+import { env } from "@repo/env";
 import { test, expect, Page } from "@playwright/test";
 import { MongoClient, ObjectId } from "mongodb";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { typeInEditor } from "../utils/typeInEditor";
-const { CF_SKIP_TOKEN, MONGO_URI } = process.env;
+const { CF_SKIP_TOKEN, MONGO_URI } = env;
 
 // Slows down the server's replies, so that a test can act during a save.
 async function delayReplies(page: Page, delay: number) {
@@ -144,7 +145,7 @@ test("deleting an entry drops its unsaved edits", async ({ page }) => {
   await page.waitForURL("**/journal");
   await page.waitForTimeout(2000);
 
-  const mongoClient = await new MongoClient(MONGO_URI as string).connect();
+  const mongoClient = await new MongoClient(MONGO_URI).connect();
   const entry = await mongoClient
     .db()
     .collection("Journal")

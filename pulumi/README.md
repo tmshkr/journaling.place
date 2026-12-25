@@ -24,7 +24,7 @@ One stack per environment (`staging`, `production`). Every object is named
 
 | Resource | Notes |
 | --- | --- |
-| `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
+| `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`pm2/ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
 | `Service` `jp-<stack>` | ClusterIP, 8080 to Caddy |
 | `ConfigMap` `jp-<stack>-config`, `Secret` `jp-<stack>-secrets` | The app's environment |
 | `CronJob` `jp-<stack>-prompt-of-the-day` | Emails the prompt of the day to its subscribers at 5 AM Pacific, from the same image. Skipped when `promptOfTheDayEmail` is `false`, as in `staging` |
@@ -326,7 +326,7 @@ The app's:
 | `emailSecret` | `EMAIL_SECRET` | yes (secret) | — | |
 | `emailServer` | `EMAIL_SERVER` | yes (secret) | — | SMTP connection string |
 | `testUserEmail` | `TEST_USER_EMAIL` | yes | — | |
-| `followUpQuestions` | `FOLLOW_UP_QUESTIONS` | no | `false` | `true` shows the follow-up question button in the editor. With `set-config.mjs`, use `true`, not the `1` the app itself reads |
+| `followUpQuestions` | `USE_WEBLLM` | no | `false` | `true` shows the follow-up question button in the editor. With `set-config.mjs`, use `true`, not the `1` the app itself reads |
 | `promptOfTheDayEmail` | `PROMPT_OF_THE_DAY_EMAIL` | no | `true` | `false` leaves out the CronJob that sends the daily prompt |
 | `prismaQueryEngineLibrary` | `PRISMA_QUERY_ENGINE_LIBRARY` | no | arm64 / OpenSSL 3 engine path | |
 | `kubeconfig` | `KUBECONFIG` | no (secret) | ambient | Kubeconfig contents |

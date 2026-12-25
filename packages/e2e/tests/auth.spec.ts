@@ -1,15 +1,15 @@
+import { env } from "@repo/env";
 import { test, expect } from "@playwright/test";
 import { MongoClient } from "mongodb";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { requestMagicLink } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MONGO_URI, TEST_USER_EMAIL } = process.env;
+const { MONGO_URI, TEST_USER_EMAIL } = env;
 
 let mongoClient: MongoClient;
 
 test.beforeAll(async () => {
-  if (!MONGO_URI) throw new Error("MONGO_URI is not defined");
   mongoClient = new MongoClient(MONGO_URI);
   await mongoClient.connect();
 });

@@ -1,13 +1,13 @@
 import Email from "email-templates";
+import { env } from "@repo/env";
 import { resolve } from "path";
 import { createTransport } from "nodemailer";
 import { createUnsubscribeToken } from "./unsubscribeToken";
-const transport = createTransport(process.env.EMAIL_SERVER);
 
-const rootDir = process.env.ROOT_DIR!;
-if (!rootDir) throw new Error("ROOT_DIR env var not set");
-const emailDir = resolve(rootDir, "packages", "mailer", "emails");
-const assetsDir = resolve(rootDir, "packages", "mailer", "assets");
+// Read when an email is sent, so that importing this needs no environment.
+const getTransport = () => createTransport(env.EMAIL_SERVER);
+const getDir = (name: string) =>
+  resolve(env.ROOT_DIR, "packages", "mailer", name);
 
 export async function sendWelcomeEmail(emailTo: string) {
   const email = new Email({
@@ -15,11 +15,11 @@ export async function sendWelcomeEmail(emailTo: string) {
       from: "Journaling Place <hi@journaling.place>",
     },
     send: true,
-    transport,
+    transport: getTransport(),
     preview: {
       openSimulator: false,
     },
-    views: { root: emailDir },
+    views: { root: getDir("emails") },
     juice: true,
     juiceSettings: {
       tableElements: ["TABLE"],
@@ -27,7 +27,7 @@ export async function sendWelcomeEmail(emailTo: string) {
     juiceResources: {
       applyStyleTags: true,
       webResources: {
-        relativeTo: assetsDir,
+        relativeTo: getDir("assets"),
       },
     },
   });
@@ -53,16 +53,16 @@ export async function sendPromptOfTheDay(emailTo: string, prompt) {
     message: {
       from: "Journaling Place <hi@journaling.place>",
       headers: {
-        "List-Unsubscribe": `<${process.env.BETTER_AUTH_URL}/api/email/unsubscribe?topic=prompt_of_the_day&token=${token}>`,
+        "List-Unsubscribe": `<${env.BETTER_AUTH_URL}/api/email/unsubscribe?topic=prompt_of_the_day&token=${token}>`,
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
       },
     },
     send: true,
-    transport,
+    transport: getTransport(),
     preview: {
       openSimulator: false,
     },
-    views: { root: emailDir },
+    views: { root: getDir("emails") },
     juice: true,
     juiceSettings: {
       tableElements: ["TABLE"],
@@ -70,7 +70,7 @@ export async function sendPromptOfTheDay(emailTo: string, prompt) {
     juiceResources: {
       applyStyleTags: true,
       webResources: {
-        relativeTo: assetsDir,
+        relativeTo: getDir("assets"),
       },
     },
   });
@@ -83,7 +83,7 @@ export async function sendPromptOfTheDay(emailTo: string, prompt) {
     locals: {
       prompt,
       token,
-      url: process.env.BETTER_AUTH_URL,
+      url: env.BETTER_AUTH_URL,
     },
   });
   console.log({ response, envelope, messageId });

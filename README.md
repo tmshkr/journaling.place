@@ -11,27 +11,24 @@ You can use it at https://journaling.place or self-host.
 Install Docker with Compose and [pnpm](https://pnpm.io/installation).
 Docker starts the app, a MongoDB replica set, and Mailpit.
 
-1. From the repository root, copy the example environment file.
-
-   ```bash
-   cp .env.example .env.docker
-   ```
-
-2. In `.env.docker`, fill in `EMAIL_SECRET`, `MONGO_PASSWORD`, and
-   `BETTER_AUTH_SECRET`. Run `openssl rand -hex 32` separately for each one.
-   Leave the other settings as they are.
-
-   If you already have a MongoDB data volume, use its existing root password
-   for `MONGO_PASSWORD`. MongoDB only sets it when it initializes the volume.
-
-3. Start the stack.
+1. Start the stack from the repository root.
 
    ```bash
    pnpm run docker:dev:up
    ```
 
-4. Open http://localhost:8080 and request a sign-in link.
+2. Open http://localhost:8080 and request a sign-in link.
    Find it in Mailpit at http://localhost:8025, which captures outgoing email.
+
+The settings come from `.env.example`. To change them, copy it to `.env.docker`,
+which is used instead when it exists:
+
+```bash
+cp .env.example .env.docker
+```
+
+If you already have a MongoDB data volume, set `MONGO_PASSWORD` there to its
+existing root password. MongoDB only sets it when it initializes the volume.
 
 > [!NOTE]
 > If you set `TEST_USER_EMAIL`, sign-in links for that address go to MongoDB’s
