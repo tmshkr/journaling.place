@@ -4,7 +4,7 @@
     {
       "name": "dev",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["run", "docker:dev"],
+      "runtimeArgs": ["run", "docker:dev:up"],
       "port": 8080
     }
   ]

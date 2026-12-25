@@ -1,8 +1,8 @@
 # What the dev and test stacks share: the app on http://localhost:8080, a local
 # Mongo replica set and Mailpit. It doesn't run by itself, because each stack
 # brings its own app image. Layer one on top, as these do:
-#   pnpm run docker:dev   (docker-compose.dev.yml)
-#   pnpm run docker:test  (docker-compose.test.yml)
+#   pnpm run docker:dev:up (docker-compose.dev.yml)
+#   pnpm run docker:test   (docker-compose.test.yml)
 services:
   app:
     container_name: app
