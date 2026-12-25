@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 import { CheckCircleIcon } from "@heroicons/react/20/solid";
 import { useForm } from "react-hook-form";
 import { clsx } from "clsx";
+import { Appearance } from "src/components/settings/Appearance";
 import { Toggle } from "src/components/settings/Toggle";
 import { useRouter } from "next/router";
 import { useSession } from "src/services/authClient";
@@ -99,6 +100,7 @@ export default function SettingsPage() {
 
   return (
     <div className="m-12">
+      <Appearance />
       <h2 className="font-print text-xl mb-4">Email Notifications</h2>
       {Object.keys(NotificationTopic).map((key) => {
         const topic = {
