@@ -75,6 +75,15 @@ A journal that fails to decrypt doesn't block the app: `processJournal` flags it
 ### Journal grid (`apps/web/src/components/JournalGrid`)
 The Journal and Trash pages show their entries in a TanStack Table **V9** grid. V9's API differs from V8's: use the docs in `node_modules/@tanstack/react-table/skills` (under `apps/web`), which match the installed version. `features.ts` registers only the features, row models and sort functions the grid uses. All rows are sorted and paged in the browser, because the server can't read them. The sort order and page are atoms owned by `urlState.ts`, which keeps them in the URL; never put search text or anything else from an entry there. `useJournals` depends on `dataUpdatedAt` because a sync changes the cached entries in place.
 
+### Design (`apps/web/src/styles`)
+The app looks like a black pocket notebook: navigation is on the cover, and content is on ivory paper (charcoal in dark mode).
+
+- **Every colour is a token.** `_themes.scss` holds a light and a dark map, which `notebook.scss` turns into CSS variables, with the dark ones under `.dark` on `<html>`. Tailwind's colours point at them (`bg-paper`, `text-ink-muted`), so components need no `dark:` variants. Don't use Tailwind's own palette (`gray-500`) or opacity modifiers (`bg-ink/50`), which don't work with variables. A new token needs a value in both maps; `themes.test.ts` checks this and the text contrast.
+- **SCSS draws the notebook, Tailwind does layout.** `notebook.scss` has the shared classes (`page`, `sheet`, `ribbon`, `btn-primary`, `field`, …). They win over Tailwind utilities that set the same property. `entry.scss` restyles Quill, whose own stylesheet loads later, so its selectors have to be more specific.
+- **Three voices.** `font-print` (Neuton) is for prompts, titles and the model's questions, `font-write` (Literata) for what the user wrote, and the system sans for controls. The ribbon's blue is only for the ribbon and the elastic band, and red only for errors.
+- **Lines in the editor are 32px apart** whatever is in them, so give any new kind of block that `line-height` and no vertical margin.
+- **Appearance** (System, Light or Dark) is kept in localStorage by `services/theme.ts`. A small inline script in `_document.tsx` applies it before the first paint, so the page doesn't flash.
+
 ### Autosave (`apps/web/src/services/autosave.ts`)
 `QuillEditor` saves an entry a second after its last edit, and right away when the user leaves it within the app. Saves run one at a time, in order, so an edit made during a save is saved after it, and a slow first save can't create a second entry. Each opened entry has its own autosave, which keeps writing to that entry even if it finishes after another one is opened. Deleting an entry cancels its waiting save first, because a later one would put the deleted text back. An edit made less than a second before the tab is closed can still be lost.
 
