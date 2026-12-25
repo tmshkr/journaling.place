@@ -3,6 +3,7 @@ import { test, expect, Page } from "@playwright/test";
 import { MongoClient } from "mongodb";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
+import { typeInEditor } from "../utils/typeInEditor";
 
 let mongoClient: MongoClient;
 test.beforeAll(async () => {
@@ -68,4 +69,46 @@ test("works when localStorage can't be read", async ({ browser }) => {
   await expect(page.getByLabel("Email")).toBeEnabled();
   expect(await isDark(page)).toBe(true);
   await context.close();
+});
+
+test("nothing scrolls sideways on a small phone", async ({ browser }) => {
+  const page = await newSignedInPage(browser, mongoClient);
+  await page.setViewportSize({ width: 320, height: 700 });
+  const pageWidth = () =>
+    page.evaluate(() => document.documentElement.scrollWidth);
+
+  const prompt = await mongoClient
+    .db()
+    .collection("Prompt")
+    .aggregate([
+      { $addFields: { length: { $strLenCP: "$text" } } },
+      { $sort: { length: -1 } },
+      { $limit: 1 },
+    ])
+    .next();
+  await page.goto(`/prompt/${prompt!._id}`);
+  await page.waitForSelector('[data-test="network-pending"]');
+  await page.waitForSelector('[data-test="network-succeeded"]');
+  const word = "a".repeat(200);
+  await typeInEditor(page, word);
+  await page.waitForSelector('[data-test="network-pending"]');
+  await page.waitForSelector('[data-test="network-succeeded"]');
+  expect(await pageWidth()).toBeLessThanOrEqual(320);
+
+  await page.goto("/journal");
+  const entry = page
+    .locator('[data-test="JournalList-entry"]')
+    .filter({ hasText: word });
+  await expect(entry).toBeVisible();
+  expect(await pageWidth()).toBeLessThanOrEqual(320);
+  // Its date isn't cut off by the page's edge.
+  const date = page.locator("tbody time:visible").first();
+  const { x, width } = (await date.boundingBox())!;
+  expect(x + width).toBeLessThanOrEqual(320);
+
+  await entry.click();
+  await page.waitForURL("**/journal/*");
+  await expect(page.locator(".ql-editor")).toContainText(word);
+  expect(await pageWidth()).toBeLessThanOrEqual(320);
+  await page.context().close();
 });

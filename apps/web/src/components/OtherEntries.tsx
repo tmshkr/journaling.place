@@ -2,6 +2,7 @@ import Link from "next/link";
 import { useQueryClient } from "react-query";
 import { JournalCache, CachedJournal } from "src/services/journal";
 
+import { UndecryptableLabel } from "./UndecryptableLabel";
 import dayjs from "src/lib/dayjs";
 
 export function OtherEntries({ prompt, journal }) {
@@ -24,9 +25,9 @@ export function OtherEntries({ prompt, journal }) {
   if (relatedJournals.length === 0) return null;
 
   return (
-    <div className="my-12">
-      <h3 className="font-print text-center my-3 text-lg">More Responses</h3>
-      <ul role="list" className="divide-y divide-gray-200">
+    <div className="my-10">
+      <h3 className="mb-2 font-print text-[28px] leading-8">More Responses</h3>
+      <ul role="list" className="divide-y border-y">
         {relatedJournals
           .sort((a, b) => {
             return (
@@ -38,22 +39,20 @@ export function OtherEntries({ prompt, journal }) {
               <li key={journal.id}>
                 <Link
                   href={`/journal/${journal.id}`}
-                  className="block hover:bg-gray-50"
+                  className="flex h-[68px] items-center justify-between gap-4 hover:bg-paper-shade"
                 >
-                  <div className="p-5">
+                  <div className="min-w-0">
                     {journal.decryptionFailed ? (
-                      <p className="truncate text-sm italic text-red-500">
-                        Unable to decrypt this entry
-                      </p>
+                      <UndecryptableLabel />
                     ) : (
-                      <p className="truncate text-sm text-gray-600">
+                      <p className="truncate font-write text-base">
                         {journal.plaintext}
                       </p>
                     )}
-                    <p className="text-sm text-gray-500 mt-2">
-                      {dayjs(journal.updatedAt).format("MMM D h:mm A")}
-                    </p>
                   </div>
+                  <p className="flex-none text-[13px] tabular-nums text-ink-muted sm:text-sm">
+                    {dayjs(journal.updatedAt).format("MMM D h:mm A")}
+                  </p>
                 </Link>
               </li>
             ) : null;

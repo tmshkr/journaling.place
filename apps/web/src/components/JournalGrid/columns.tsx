@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { clsx } from "clsx";
 import { createColumnHelper } from "@tanstack/react-table";
 
 import dayjs from "src/lib/dayjs";
+import { UndecryptableLabel } from "src/components/UndecryptableLabel";
 import type { CachedJournal } from "src/services/journal";
 import { features } from "./features";
 
@@ -20,7 +22,7 @@ export const columns = helper.columns([
     sortFn: "datetime",
     sortDescFirst: true,
     cell: ({ getValue }) => <Timestamp date={getValue()} />,
-    meta: { className: "hidden w-44 sm:table-cell" },
+    meta: { className: "hidden w-40 sm:table-cell" },
   }),
   helper.accessor((journal) => new Date(journal.updatedAt), {
     id: "updated",
@@ -28,7 +30,7 @@ export const columns = helper.columns([
     sortFn: "datetime",
     sortDescFirst: true,
     cell: ({ getValue }) => <Timestamp date={getValue()} />,
-    meta: { className: "w-36 sm:w-44" },
+    meta: { className: "w-28 sm:w-40" },
   }),
 ]);
 
@@ -37,19 +39,22 @@ function EntryLink({ journal }: { journal: CachedJournal }) {
     <Link
       href={`/journal/${journal.id}`}
       data-test="JournalList-entry"
-      className="block px-4 py-4 font-medium sm:px-6"
+      className="flex h-[68px] flex-col justify-center pl-[18px] pr-4 -outline-offset-2 md:pl-10"
     >
       {journal.prompt && (
-        <span className="block truncate text-indigo-600">
+        <span className="block truncate font-print text-xl leading-[26px]">
           {journal.prompt.text}
         </span>
       )}
       {journal.decryptionFailed ? (
-        <span className="block truncate italic text-red-500">
-          Unable to decrypt this entry
-        </span>
+        <UndecryptableLabel />
       ) : (
-        <span className="block truncate text-gray-600">
+        <span
+          className={clsx(
+            "block truncate font-write leading-6",
+            journal.prompt ? "text-[15px] text-ink-muted" : "text-base",
+          )}
+        >
           {journal.plaintext?.trim() || "Empty entry"}
         </span>
       )}
@@ -61,7 +66,7 @@ function Timestamp({ date }: { date: Date }) {
   return (
     <time
       dateTime={date.toISOString()}
-      className="block whitespace-nowrap px-4 py-4 text-gray-500"
+      className="block whitespace-nowrap text-[13px] tabular-nums text-ink-muted sm:text-sm"
     >
       {dayjs(date).format("MMM D h:mm A")}
     </time>
