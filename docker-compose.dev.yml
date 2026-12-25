@@ -19,10 +19,9 @@ services:
       TEST_USER_EMAIL: ${TEST_USER_EMAIL:-}
       # Optional. Reported by /api/info.
       VERSION_LABEL: ${VERSION_LABEL:-}
-      # Optional. 1 or true shows the follow-up question button in the editor.
-      FOLLOW_UP_QUESTIONS: ${FOLLOW_UP_QUESTIONS:-}
-      # Optional. 1 or true serves the /dev/webllm page.
-      WEBLLM_SPIKE: ${WEBLLM_SPIKE:-}
+      # Optional. 1 or true shows the follow-up question button in the editor,
+      # and serves the /dev/webllm page, which production builds never do.
+      USE_WEBLLM: ${USE_WEBLLM:-}
       # Optional. Where Next.js loads its assets from.
       CDN_PREFIX: ${CDN_PREFIX:-}
     volumes:

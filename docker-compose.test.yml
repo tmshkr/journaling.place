@@ -22,7 +22,7 @@ services:
       TEST_USER_EMAIL: test@journaling.place
       EMAIL_FROM: test@journaling.place
       # Shows the follow-up question button in the editor.
-      FOLLOW_UP_QUESTIONS: "1"
+      USE_WEBLLM: "1"
     restart: always
   jpdb:
     # Its own data, so clearing it leaves the dev stack's alone.

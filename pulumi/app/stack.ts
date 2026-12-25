@@ -52,7 +52,7 @@ export class AppStack {
       // Served by /api/info; the e2e setup polls it to know the rollout is done.
       VERSION_LABEL: cfg.versionLabel,
       // Left out when off, so stacks without the setting keep their checksum.
-      ...(cfg.followUpQuestions ? { FOLLOW_UP_QUESTIONS: "1" } : {}),
+      ...(cfg.followUpQuestions ? { USE_WEBLLM: "1" } : {}),
     };
     const secretEnv = {
       EMAIL_SECRET: cfg.emailSecret,

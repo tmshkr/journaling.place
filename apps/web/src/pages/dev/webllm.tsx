@@ -1,5 +1,5 @@
 // Throwaway spike page for measuring WebLLM. It returns a 404 unless the
-// server runs with WEBLLM_SPIKE=1.
+// server runs with USE_WEBLLM=1, and always in production builds.
 import { env } from "@repo/env";
 import { useEffect, useState } from "react";
 import type { GetServerSideProps } from "next";
@@ -15,7 +15,9 @@ import type { ModelName } from "src/services/webllm";
 import { askFollowUpQuestion } from "src/services/followUpQuestion";
 
 export const getServerSideProps: GetServerSideProps = async () =>
-  env.WEBLLM_SPIKE ? { props: {} } : { notFound: true };
+  env.USE_WEBLLM && env.NODE_ENV !== "production"
+    ? { props: {} }
+    : { notFound: true };
 
 const LOG_KEY = "webllm-spike-log";
 const STEP_KEY = "webllm-spike-step";

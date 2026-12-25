@@ -7,6 +7,6 @@ export default async function handler(
 ) {
   res.status(200).json({
     version: env.VERSION_LABEL || null,
-    followUpQuestions: env.FOLLOW_UP_QUESTIONS,
+    followUpQuestions: env.USE_WEBLLM,
   });
 }

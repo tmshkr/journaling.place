@@ -57,13 +57,13 @@ describe("env", () => {
     ["1", true],
     ["true", true],
   ])("reads a flag set to %j as %j", (value, expected) => {
-    vi.stubEnv("FOLLOW_UP_QUESTIONS", value);
-    expect(env.FOLLOW_UP_QUESTIONS).toBe(expected);
+    vi.stubEnv("USE_WEBLLM", value);
+    expect(env.USE_WEBLLM).toBe(expected);
   });
 
   it("rejects a flag that is neither on nor off", () => {
-    vi.stubEnv("FOLLOW_UP_QUESTIONS", "yes");
-    expect(() => env.FOLLOW_UP_QUESTIONS).toThrow(/FOLLOW_UP_QUESTIONS/);
+    vi.stubEnv("USE_WEBLLM", "yes");
+    expect(() => env.USE_WEBLLM).toThrow(/USE_WEBLLM/);
   });
 
   it("rejects a variable that isn't declared", () => {
@@ -75,14 +75,14 @@ describe("appEnv", () => {
   it("returns the app's variables as strings, and no others", () => {
     const source = {
       ...webEnv,
-      FOLLOW_UP_QUESTIONS: "1",
+      USE_WEBLLM: "1",
       TEST_USER_EMAIL: "",
       CF_SKIP_TOKEN: "for e2e only",
       SOMETHING_ELSE: "x",
     };
     expect(appEnv("web", source)).toEqual({
       ...webEnv,
-      FOLLOW_UP_QUESTIONS: "1",
+      USE_WEBLLM: "1",
     });
   });
 

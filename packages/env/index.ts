@@ -61,11 +61,8 @@ export const variables = {
     .describe(
       "The deployed version, which /api/info reports. The e2e tests wait until the app reports theirs, or test any version if it's unset.",
     ),
-  FOLLOW_UP_QUESTIONS: flag().describe(
-    "1 shows the follow-up question button in the editor.",
-  ),
-  WEBLLM_SPIKE: flag().describe(
-    "1 serves /dev/webllm, a page for measuring WebLLM.",
+  USE_WEBLLM: flag().describe(
+    "1 turns on what runs WebLLM in the browser: the follow-up question button in the editor, and, in development only, /dev/webllm, a page for measuring it.",
   ),
   CDN_PREFIX: text()
     .optional()
@@ -141,8 +138,7 @@ export const apps = {
     "ROOT_DIR",
     "TEST_USER_EMAIL",
     "VERSION_LABEL",
-    "FOLLOW_UP_QUESTIONS",
-    "WEBLLM_SPIKE",
+    "USE_WEBLLM",
     "CDN_PREFIX",
     "NODE_ENV",
     "PRISMA_QUERY_ENGINE_LIBRARY",

@@ -26,7 +26,7 @@ test("a follow-up question asks before downloading the model", async ({
 }) => {
   test.setTimeout(60 * 1000);
   const info = await (await request.get("/api/info")).json();
-  test.skip(!info.followUpQuestions, "FOLLOW_UP_QUESTIONS is off");
+  test.skip(!info.followUpQuestions, "USE_WEBLLM is off");
 
   // A new context, because a password change in another spec leaves the
   // session saved in storageState.json with a stale salt.
