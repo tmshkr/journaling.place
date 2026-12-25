@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-Journaling Place is an end-to-end encrypted journaling app (https://journaling.place). It's a pnpm-workspaces + Turborepo monorepo (Node >= 22.18, which runs TypeScript directly; `package.json` pins the pnpm version) backed by MongoDB via Prisma. Required env vars are listed in `.env.example`; the root `.env` is loaded by the apps in development.
+Journaling Place is an end-to-end encrypted journaling app (https://journaling.place). It's a pnpm-workspaces + Turborepo monorepo (Node >= 22.18, which runs TypeScript directly; `package.json` pins the pnpm version) backed by MongoDB via Prisma. Required env vars are listed in `.env.example`; the root `.env` is loaded by the apps in development. It can be a symlink to one of several `.env.*` files, such as `.env.local`; git and Docker builds ignore them all except `.env.example`.
 
 ## Commands
 
