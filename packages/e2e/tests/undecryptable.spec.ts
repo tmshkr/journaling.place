@@ -1,10 +1,9 @@
 import { randomBytes } from "crypto";
-import { test, expect, Browser } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 import { Binary, MongoClient, ObjectId } from "mongodb";
-import { enterJournalPassword } from "../utils/enterJournalPassword";
-import { signIn } from "../utils/signIn";
+import { newSignedInPage } from "../utils/newSignedInPage";
 import { typeInEditor } from "../utils/typeInEditor";
-const { CF_SKIP_TOKEN, MONGO_URI, TEST_USER_EMAIL } = process.env;
+const { MONGO_URI, TEST_USER_EMAIL } = process.env;
 
 // A journal that can't be decrypted (corrupt, or encrypted with an older
 // key) must be reported, not block login or the rest of the journal.
@@ -32,31 +31,6 @@ test.afterAll(async () => {
   await mongoClient?.close();
 });
 
-// Signs in and enters the journal password in a new browser context. Its
-// IndexedDB holds no key, so the password is checked against the server's
-// journals. It doesn't reuse storageState.json: a password change in
-// another spec leaves the session saved there with a stale salt.
-async function newSignedInPage(browser: Browser) {
-  const context = await browser.newContext({
-    storageState: { cookies: [], origins: [] },
-    baseURL: test.info().project.use.baseURL,
-  });
-  await context.route("**", (route) => {
-    route.continue({
-      headers: {
-        ...route.request().headers(),
-        "x-cf-skip-token": CF_SKIP_TOKEN,
-      },
-    });
-  });
-  const page = await context.newPage();
-  await signIn(page, mongoClient);
-  // Waits for the password modal to close, so it fails if the password
-  // is rejected.
-  await enterJournalPassword(page);
-  return page;
-}
-
 async function insertUndecryptableJournal() {
   const db = mongoClient.db();
   const user = await db.collection("User").findOne({ email: TEST_USER_EMAIL });
@@ -81,7 +55,7 @@ test("an undecryptable journal is reported instead of breaking login", async ({
 
   // Sign in and write an entry that decrypts, so the key is shown to be right
   // and only the inserted journal fails.
-  const page = await newSignedInPage(browser);
+  const page = await newSignedInPage(browser, mongoClient);
   await page.waitForSelector('[data-test="editor"]');
   await page.waitForSelector('[data-test="network-succeeded"]');
   const text = `decryptable entry ${Date.now()}`;
@@ -99,7 +73,7 @@ test("an undecryptable journal is reported instead of breaking login", async ({
 
   // Log in again: the inserted journal is now the newest, so it is the first
   // one the password check tries.
-  const freshPage = await newSignedInPage(browser);
+  const freshPage = await newSignedInPage(browser, mongoClient);
 
   // The failure is reported in a notice the user can dismiss...
   const notice = freshPage.locator('[data-test="UndecryptableJournals"]');
