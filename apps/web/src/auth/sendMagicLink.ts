@@ -1,6 +1,6 @@
 import { createTransport } from "nodemailer";
 import { mongoClient } from "common/mongo/client";
-import { env } from "env";
+import { env } from "@repo/env";
 
 /**
  * Emails a sign-in link. The link for TEST_USER_EMAIL is written to the

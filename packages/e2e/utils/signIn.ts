@@ -1,5 +1,5 @@
 import { Page } from "@playwright/test";
-import { env } from "env";
+import { env } from "@repo/env";
 import { MongoClient } from "mongodb";
 
 /** Signs the test user in with a magic link. */

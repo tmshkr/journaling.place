@@ -1,6 +1,6 @@
 import type { PlaywrightTestConfig } from "@playwright/test";
 import { devices } from "@playwright/test";
-import { env } from "env";
+import { env } from "@repo/env";
 
 /**
  * See https://playwright.dev/docs/test-configuration.

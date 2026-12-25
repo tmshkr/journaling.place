@@ -1,4 +1,4 @@
-import { env } from "env";
+import { env } from "@repo/env";
 import { MongoClient } from "mongodb";
 // In development mode, use a global variable so that the value
 // is preserved across module reloads caused by HMR (Hot Module Replacement).

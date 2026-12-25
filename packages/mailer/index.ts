@@ -1,5 +1,5 @@
 import Email from "email-templates";
-import { env } from "env";
+import { env } from "@repo/env";
 import { resolve } from "path";
 import { createTransport } from "nodemailer";
 import { createUnsubscribeToken } from "./unsubscribeToken";

@@ -1,4 +1,4 @@
-import { env } from "env";
+import { env } from "@repo/env";
 import { MongoClient } from "mongodb";
 export const mongoClient = new MongoClient(env.MONGO_URI);
 mongoClient.connect().then(() => {

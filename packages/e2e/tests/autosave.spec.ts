@@ -1,4 +1,4 @@
-import { env } from "env";
+import { env } from "@repo/env";
 import { test, expect, Page } from "@playwright/test";
 import { MongoClient, ObjectId } from "mongodb";
 import { enterJournalPassword } from "../utils/enterJournalPassword";

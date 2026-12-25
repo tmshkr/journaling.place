@@ -1,5 +1,5 @@
 import { hkdfSync, randomUUID } from "crypto";
-import { env } from "env";
+import { env } from "@repo/env";
 import { EncryptJWT, jwtDecrypt } from "jose";
 
 // The token in unsubscribe links: the subscriber's email address, encrypted

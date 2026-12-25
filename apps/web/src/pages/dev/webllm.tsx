@@ -1,6 +1,6 @@
 // Throwaway spike page for measuring WebLLM. It returns a 404 unless the
 // server runs with WEBLLM_SPIKE=1.
-import { env } from "env";
+import { env } from "@repo/env";
 import { useEffect, useState } from "react";
 import type { GetServerSideProps } from "next";
 import {

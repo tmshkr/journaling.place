@@ -1,5 +1,5 @@
 {
-  "name": "env",
+  "name": "@repo/env",
   "version": "1.0.0",
   "private": true,
   "type": "module",

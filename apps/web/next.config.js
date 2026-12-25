@@ -1,4 +1,4 @@
-const { env } = require("env");
+const { env } = require("@repo/env");
 
 module.exports = {
   webpack(config) {
@@ -31,5 +31,5 @@ module.exports = {
   assetPrefix: env.CDN_PREFIX,
   output: "standalone",
   reactStrictMode: true,
-  transpilePackages: ["ui", "common", "env", "mailer"],
+  transpilePackages: ["ui", "common", "@repo/env", "mailer"],
 };

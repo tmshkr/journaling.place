@@ -1,4 +1,4 @@
-import { env } from "env";
+import { env } from "@repo/env";
 import { test, Browser } from "@playwright/test";
 const { CF_SKIP_TOKEN } = env;
 

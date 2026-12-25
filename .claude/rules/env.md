@@ -4,12 +4,12 @@ All code reads environment variables through `packages/env`. Never use `process.
 `import.meta.env`, or `dotenv`) anywhere else, including in tests and config files.
 
 ```ts
-import { env } from "env";
+import { env } from "@repo/env";
 
 createTransport(env.EMAIL_SERVER);
 ```
 
-- Declare `"env": "workspace:*"` in the workspace's `package.json`. Files at the repo root, such as
+- Declare `"@repo/env": "workspace:*"` in the workspace's `package.json`. Files at the repo root, such as
   `ecosystem.config.ts`, import `./packages/env/index.ts` instead.
 - `env` is already validated and typed. Don't add fallbacks, casts or "is it set?" checks where it's
   read. Put defaults and rules in the variable's schema.

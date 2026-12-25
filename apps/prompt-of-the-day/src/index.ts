@@ -1,7 +1,7 @@
 // Sends the prompt of the day to everyone who subscribed to it, then exits.
 // Kubernetes runs it once a day: see the CronJob in pulumi/app/stack.ts.
 import { PrismaClient, NotificationTopic } from "@prisma/client";
-import { appEnv } from "env";
+import { appEnv } from "@repo/env";
 import { sendPromptOfTheDay } from "mailer";
 
 // pm2 doesn't start this app, so it checks its own environment.

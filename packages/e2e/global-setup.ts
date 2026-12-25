@@ -1,5 +1,5 @@
 import { chromium, FullConfig } from "@playwright/test";
-import { appEnv, env } from "env";
+import { appEnv, env } from "@repo/env";
 import { MongoClient } from "mongodb";
 import { enterJournalPassword } from "./utils/enterJournalPassword";
 import { signIn } from "./utils/signIn";
