@@ -34,3 +34,6 @@ services:
       - /app/apps/web/.next
       - /app/packages/eslint-config-custom/node_modules
       - ./:/app
+      # Hides the root .env, which Prisma and trpc-server would load from the
+      # mounted source, adding variables that aren't named above.
+      - /dev/null:/app/.env:ro
