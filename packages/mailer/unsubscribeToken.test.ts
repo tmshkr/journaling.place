@@ -1,7 +1,8 @@
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   createUnsubscribeToken,
   readUnsubscribeToken,
-} from "mailer/unsubscribeToken";
+} from "./unsubscribeToken";
 
 // Made by next-auth 4.24.7's `encode`, for reader@example.com. It expires in
 // about 100 years.
@@ -12,7 +13,6 @@ beforeEach(() => {
   process.env.EMAIL_SECRET = "test-email-secret";
 });
 
-// Tested here because the mailer has no tests of its own.
 describe("unsubscribe token", () => {
   it("can be read back", async () => {
     const token = await createUnsubscribeToken("reader@example.com");

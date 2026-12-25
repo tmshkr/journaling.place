@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { MongoClient } from "mongodb";
 import { newSignedInPage } from "../utils/newSignedInPage";
+import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { requestMagicLink } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
 const { MONGO_URI, TEST_USER_EMAIL } = process.env;
@@ -23,9 +24,8 @@ async function countJournals() {
   return db.collection("Journal").countDocuments({ authorId: user?._id });
 }
 
-test("a magic link works only once", async ({ browser, baseURL }) => {
-  const signedOut = { baseURL, storageState: { cookies: [], origins: [] } };
-  const context = await browser.newContext(signedOut);
+test("a magic link works only once", async ({ browser }) => {
+  const context = await newSignedOutContext(browser);
   const page = await context.newPage();
   const link = await requestMagicLink(page, mongoClient);
   await expect(page.locator('[data-test="sign-in-sent"]')).toBeVisible();
@@ -33,7 +33,7 @@ test("a magic link works only once", async ({ browser, baseURL }) => {
   await page.goto(link);
   await expect(page.locator('[data-test="app-shell"]')).toBeVisible();
 
-  const otherContext = await browser.newContext(signedOut);
+  const otherContext = await newSignedOutContext(browser);
   const otherPage = await otherContext.newPage();
   await otherPage.goto(link);
   await expect(otherPage.locator('[data-test="sign-in-error"]')).toBeVisible();

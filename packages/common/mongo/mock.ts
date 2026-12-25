@@ -1,9 +1,9 @@
-import { mockDeep } from "jest-mock-extended";
-import { MongoClient } from "mongodb";
+import { vi } from "vitest";
+import { mockDeep } from "vitest-mock-extended";
+import type { MongoClient } from "mongodb";
 
 export const mongoMock = mockDeep<MongoClient>();
 
-jest.mock("common/mongo/client", () => ({
-  __esModule: true,
+vi.mock("./client.ts", () => ({
   mongoClient: mongoMock,
 }));

@@ -1,9 +1,10 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { JournalStatus } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { User } from "@prisma/client";
-import { appRouter } from "../router";
-import { prismaMock, db as mockDB } from "common/prisma/mock";
-import { mongoMock } from "common/mongo/mock";
+import type { User } from "@prisma/client";
+import { appRouter } from "../router.ts";
+import { prismaMock, db as mockDB } from "common/prisma/mock.ts";
+import { mongoMock } from "common/mongo/mock.ts";
 
 let testUser: User;
 let caller;

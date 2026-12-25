@@ -1,0 +1,23 @@
+import { defineConfig } from "vitest/config";
+
+// The unit tests of every workspace. The browser tests in packages/e2e run
+// with Playwright instead.
+export default defineConfig({
+  test: {
+    projects: [
+      {
+        test: {
+          name: "trpc-server",
+          root: "apps/trpc-server",
+          include: ["src/**/*.test.ts"],
+          setupFiles: ["common/prisma/mock.ts"],
+          // Prisma reads the root .env by itself. If a test ever got the real
+          // client, this keeps it away from the database named there.
+          env: { MONGO_URI: "mongodb://unit-tests.invalid/none" },
+        },
+      },
+      { test: { name: "web", root: "apps/web", include: ["src/**/*.test.ts"] } },
+      { test: { name: "mailer", root: "packages/mailer" } },
+    ],
+  },
+});

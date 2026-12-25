@@ -1,16 +1,17 @@
-import { User } from "@prisma/client";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { User } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
-import { ClientSession, ObjectId } from "mongodb";
-import { mockDeep } from "jest-mock-extended";
-import { appRouter } from "../router";
-import { prismaMock } from "common/prisma/mock";
-import { mongoMock } from "common/mongo/mock";
+import { type ClientSession, ObjectId } from "mongodb";
+import { mockDeep } from "vitest-mock-extended";
+import { appRouter } from "../router.ts";
+import { prismaMock } from "common/prisma/mock.ts";
+import { mongoMock } from "common/mongo/mock.ts";
 
 let testUser: User;
 let caller;
 const session = mockDeep<ClientSession>();
-const userCollection = { updateOne: jest.fn() };
-const journalCollection = { bulkWrite: jest.fn() };
+const userCollection = { updateOne: vi.fn() };
+const journalCollection = { bulkWrite: vi.fn() };
 
 const buffer = (data: number[]) => ({ type: "Buffer", data });
 const input = {
@@ -36,7 +37,7 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
-  jest.clearAllMocks();
+  vi.clearAllMocks();
   mongoMock.startSession.mockReturnValue(session);
   session.withTransaction.mockImplementation(async (fn: any) => fn(session));
   mongoMock.db.mockReturnValue({
@@ -64,7 +65,7 @@ describe("updatePassword", () => {
 
   it("fails, rather than reporting success, when a write fails", async () => {
     journalCollection.bulkWrite.mockRejectedValueOnce(new Error("write failed"));
-    jest.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
 
     await expect(caller.user.updatePassword(input)).rejects.toBeInstanceOf(
       TRPCError

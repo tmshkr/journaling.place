@@ -6,14 +6,11 @@
     "build": "next build && sh postbuild.sh",
     "dev": "next dev",
     "start": "PORT=3000 HOSTNAME=0.0.0.0 node .next/standalone/apps/web/server.js",
-    "lint": "next lint",
-    "jest": "jest",
-    "jest:watch": "jest --watch"
+    "lint": "next lint"
   },
   "devDependencies": {
     "common": "workspace:*",
     "eslint-config-custom": "workspace:*",
-    "jest": "^29.7.0",
     "trpc-server": "workspace:*",
     "tsconfig": "workspace:*"
   },

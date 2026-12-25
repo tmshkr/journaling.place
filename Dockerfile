@@ -37,7 +37,7 @@ RUN pnpm exec prisma generate
 
 ARG CDN_PREFIX
 
-RUN pnpm run jest
+RUN pnpm run test
 RUN pnpm run build
 RUN ./scripts/copy-build-output.sh
 RUN mkdir -p build_output/.turbo/cache

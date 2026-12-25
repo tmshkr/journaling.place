@@ -1,11 +1,16 @@
-import { PrismaClient, Journal, User, JournalStatus } from "@prisma/client";
-import { mockDeep } from "jest-mock-extended";
+import { vi } from "vitest";
+import {
+  type Journal,
+  JournalStatus,
+  type PrismaClient,
+  type User,
+} from "@prisma/client";
+import { mockDeep } from "vitest-mock-extended";
 import { ObjectId } from "mongodb";
 
 export const prismaMock = mockDeep<PrismaClient>();
 
-jest.mock("common/prisma/client", () => ({
-  __esModule: true,
+vi.mock("./client.ts", () => ({
   prisma: prismaMock,
 }));
 

@@ -1,7 +1,7 @@
 import { applyWSSHandler } from "@trpc/server/adapters/ws";
 import { WebSocketServer } from "ws";
-import { appRouter, AppRouter } from "./router";
-import { createContext } from "./context";
+import { appRouter, type AppRouter } from "./router.ts";
+import { createContext } from "./context.ts";
 
 const port = 3333;
 

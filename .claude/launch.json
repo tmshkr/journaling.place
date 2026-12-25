@@ -6,20 +6,6 @@
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["run", "docker:dev"],
       "port": 8080
-    },
-    {
-      "name": "webllm-spike",
-      "runtimeExecutable": "env",
-      "runtimeArgs": [
-        "WEBLLM_SPIKE=1",
-        "PORT=3100",
-        "HOSTNAME=127.0.0.1",
-        "NEXTAUTH_URL=http://localhost:3100",
-        "NEXTAUTH_SECRET=webllm-spike-local-only",
-        "node",
-        "apps/web/.next/standalone/apps/web/server.js"
-      ],
-      "port": 3100
     }
   ]
 }

@@ -1,7 +1,7 @@
 import { ObjectId } from "mongodb";
 import { NotificationTopic } from "@prisma/client";
 import { z } from "zod";
-import { authorizedProcedure } from "..";
+import { authorizedProcedure } from "../index.ts";
 
 export const updateNotifications = authorizedProcedure
   .input(

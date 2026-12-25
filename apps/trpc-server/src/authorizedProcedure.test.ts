@@ -1,7 +1,8 @@
-import { User } from "@prisma/client";
-import { appRouter } from "./router";
-import { prismaMock } from "common/prisma/mock";
-import { mongoMock } from "common/mongo/mock";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { User } from "@prisma/client";
+import { appRouter } from "./router.ts";
+import { prismaMock } from "common/prisma/mock.ts";
+import { mongoMock } from "common/mongo/mock.ts";
 
 let testUser: User;
 
@@ -11,7 +12,7 @@ const getTestJournals = (session: any) =>
     .journal.getTestJournals();
 
 beforeEach(async () => {
-  jest.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
   prismaMock.journal.findMany.mockResolvedValue([]);
   testUser = await prismaMock.user.create({
     data: { email: "test@journaling.place" },

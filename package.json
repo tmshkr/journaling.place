@@ -19,14 +19,14 @@
     "send-potd": "pnpm --filter prompt-of-the-day run send",
     "e2e:test": "dotenvx run -f test.env -- pnpm --filter e2e run test",
     "e2e:report": "turbo run report --filter=e2e",
-    "jest": "turbo run jest --filter=trpc-server",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "update-dockerfiles": "./scripts/update-dockerfiles.mjs Dockerfile Dockerfile.dev"
   },
   "packageManager": "pnpm@12.30.1",
   "dependencies": {
     "@prisma/client": "^5.5.2",
-    "@types/jest": "^29.5.7",
-    "@types/node": "20.8.10",
+    "@types/node": "^22.20.8",
     "@vercel/ncc": "^0.38.1",
     "axios": "^1.6.0",
     "dayjs": "^1.11.10",
@@ -36,26 +36,25 @@
     "eslint-config-next": "14.0.1",
     "express": "^4.18.2",
     "http-errors": "^2.0.0",
-    "jest-mock-extended": "^3.0.5",
     "jose": "^4.15.9",
     "mongodb": "^6.2.0",
     "nodemailer": "^6.9.7",
-    "nodemon": "^3.0.1",
     "prettier": "latest",
     "prisma": "^5.5.2",
     "pug": "^3.0.2",
-    "ts-jest": "^29.1.1",
     "turbo": "^2.11.17",
     "typescript": "5.2.2",
     "zod": "^3.22.4"
   },
   "engines": {
-    "node": ">=20.0.0"
+    "node": ">=22.18.0"
   },
   "prisma": {
     "seed": "node scripts/seed.mjs"
   },
   "devDependencies": {
-    "dotenv": "^16.4.7"
+    "dotenv": "^16.4.7",
+    "vitest": "^5.1.2",
+    "vitest-mock-extended": "^6.0.1"
   }
 }

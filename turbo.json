@@ -30,12 +30,6 @@
       "cache": false,
       "persistent": true
     },
-    "jest": {
-      "cache": false
-    },
-    "jest:watch": {
-      "cache": false
-    },
     "report": {
       "cache": false
     }
