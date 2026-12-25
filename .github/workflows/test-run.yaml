@@ -71,7 +71,7 @@ jobs:
       - name: Install e2e deps
         # Skips the Chromium download when it was cached; the system packages
         # it needs are installed every time.
-        run: pnpm install --frozen-lockfile --filter e2e && pnpm --filter e2e run install:playwright
+        run: pnpm install --frozen-lockfile --filter e2e... && pnpm --filter e2e run install:playwright
       - name: Wait for the test stack
         run: |
           for attempt in $(seq 1 60); do

@@ -9,6 +9,7 @@
     "send": "ts-node src/index.ts"
   },
   "dependencies": {
+    "env": "workspace:*",
     "eslint-config-custom": "workspace:*",
     "mailer": "workspace:*",
     "tsconfig": "workspace:*"

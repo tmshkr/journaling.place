@@ -1,5 +1,6 @@
 import { createTransport } from "nodemailer";
 import { mongoClient } from "common/mongo/client";
+import { env } from "env";
 
 /**
  * Emails a sign-in link. The link for TEST_USER_EMAIL is written to the
@@ -13,7 +14,7 @@ export async function sendMagicLink({
   url: string;
 }) {
   const { host } = new URL(url);
-  if (email === process.env.TEST_USER_EMAIL) {
+  if (email === env.TEST_USER_EMAIL) {
     await mongoClient
       .db()
       .collection("testing")
@@ -21,10 +22,10 @@ export async function sendMagicLink({
     return;
   }
 
-  const transport = createTransport(process.env.EMAIL_SERVER);
+  const transport = createTransport(env.EMAIL_SERVER);
   const result = await transport.sendMail({
     to: email,
-    from: process.env.EMAIL_FROM,
+    from: env.EMAIL_FROM,
     subject: `Sign in to ${host}`,
     text: text({ url, host }),
     html: html({ url, host }),

@@ -1,5 +1,6 @@
 // Throwaway spike page for measuring WebLLM. It returns a 404 unless the
 // server runs with WEBLLM_SPIKE=1.
+import { env } from "env";
 import { useEffect, useState } from "react";
 import type { GetServerSideProps } from "next";
 import {
@@ -14,7 +15,7 @@ import type { ModelName } from "src/services/webllm";
 import { askFollowUpQuestion } from "src/services/followUpQuestion";
 
 export const getServerSideProps: GetServerSideProps = async () =>
-  process.env.WEBLLM_SPIKE === "1" ? { props: {} } : { notFound: true };
+  env.WEBLLM_SPIKE ? { props: {} } : { notFound: true };
 
 const LOG_KEY = "webllm-spike-log";
 const STEP_KEY = "webllm-spike-step";

@@ -1,3 +1,5 @@
+const { env } = require("env");
+
 module.exports = {
   webpack(config) {
     // Grab the existing rule that handles SVG imports
@@ -26,8 +28,8 @@ module.exports = {
 
     return config;
   },
-  assetPrefix: process.env.CDN_PREFIX,
+  assetPrefix: env.CDN_PREFIX,
   output: "standalone",
   reactStrictMode: true,
-  transpilePackages: ["ui", "common", "mailer"],
+  transpilePackages: ["ui", "common", "env", "mailer"],
 };

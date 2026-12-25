@@ -11,6 +11,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "better-auth": "^1.7.32"
+    "better-auth": "^1.7.32",
+    "env": "workspace:*"
   }
 }

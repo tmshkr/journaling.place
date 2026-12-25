@@ -17,6 +17,7 @@ copy_build_output() {
     mkdir -p build_output/apps/prompt-of-the-day/
     mkdir -p build_output/apps/trpc-server/
     mkdir -p build_output/apps/web/.next/
+    mkdir -p build_output/packages/env/
     mkdir -p build_output/packages/mailer/
 
     print_heading "*" "Copying package.json"
@@ -32,6 +33,7 @@ copy_build_output() {
     cp -vR apps/trpc-server/dist build_output/apps/trpc-server/
     cp -vR apps/web/.next build_output/apps/web/
     cp -vR packages/mailer build_output/packages/
+    cp -v packages/env/package.json packages/env/index.ts build_output/packages/env/
 
     print_heading "*" "Copying node_modules"
 
@@ -40,6 +42,8 @@ copy_build_output() {
     # symlinks, so copy those directories into one flat node_modules.
     cp -RL "$(dirname "$(realpath node_modules/prisma)")"/. build_output/node_modules/
     cp -RL "$(dirname "$(dirname "$(realpath node_modules/@prisma/client)")")"/. build_output/node_modules/
+    # ecosystem.config.ts validates the environment with packages/env, which uses Zod.
+    cp -RL node_modules/zod build_output/node_modules/
     ln -sfv ../prisma/build/index.js build_output/node_modules/.bin/prisma
 
     print_heading "*" "Copying other files"

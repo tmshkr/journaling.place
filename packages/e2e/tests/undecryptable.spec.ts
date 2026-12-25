@@ -1,9 +1,10 @@
+import { env } from "env";
 import { randomBytes } from "crypto";
 import { test, expect } from "@playwright/test";
 import { Binary, MongoClient, ObjectId } from "mongodb";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MONGO_URI, TEST_USER_EMAIL } = process.env;
+const { MONGO_URI, TEST_USER_EMAIL } = env;
 
 // A journal that can't be decrypted (corrupt, or encrypted with an older
 // key) must be reported, not block login or the rest of the journal.
@@ -16,7 +17,6 @@ let mongoClient: MongoClient;
 let badJournalId: ObjectId | null = null;
 
 test.beforeAll(async () => {
-  if (!MONGO_URI) throw new Error("MONGO_URI is not defined");
   mongoClient = new MongoClient(MONGO_URI);
   await mongoClient.connect();
 });

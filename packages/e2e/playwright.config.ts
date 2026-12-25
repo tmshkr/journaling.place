@@ -1,5 +1,6 @@
 import type { PlaywrightTestConfig } from "@playwright/test";
 import { devices } from "@playwright/test";
+import { env } from "env";
 
 /**
  * See https://playwright.dev/docs/test-configuration.
@@ -18,7 +19,7 @@ const config: PlaywrightTestConfig = {
   /* Run tests in files in parallel */
   fullyParallel: true,
   /* Fail the build on CI if you accidentally left test.only in the source code. */
-  forbidOnly: !!process.env.CI,
+  forbidOnly: !!env.CI,
   /* Retry on CI only */
   retries: 1,
   /* Opt out of parallel tests on CI. */
@@ -33,18 +34,18 @@ const config: PlaywrightTestConfig = {
     actionTimeout: 0,
     /* Base URL to use in actions like `await page.goto('/')`. */
     baseURL:
-      process.env.NGROK_URL ||
-      process.env.BASE_URL ||
-      process.env.BETTER_AUTH_URL,
+      env.NGROK_URL ||
+      env.BASE_URL ||
+      env.BETTER_AUTH_URL,
     storageState: "storageState.json",
     ignoreHTTPSErrors: true,
     /* Use a preinstalled Chromium instead of Playwright's own download, if set. */
     launchOptions: {
-      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+      executablePath: env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
     },
     /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
     trace: "on-first-retry",
-    video: (process.env.PLAYWRIGHT_VIDEO as "on" | "off") || "on",
+    video: env.PLAYWRIGHT_VIDEO as "on" | "off",
   },
 
   /* Configure projects for major browsers */

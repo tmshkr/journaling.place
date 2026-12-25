@@ -8,6 +8,10 @@ set -e
 cd "$(dirname "$0")/.."
 PATH="$PWD/node_modules/.bin:$PATH"
 
+# Loading the config validates the environment (packages/env). Do it before the
+# database is changed, and because pm2-runtime exits with 0 if it fails there.
+node ecosystem.config.js
+
 prisma db push
 prisma db seed
 # --formatted prefixes each log line with its app, as turbo did.

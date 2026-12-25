@@ -1,0 +1,12 @@
+{
+  "name": "env",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Every environment variable the repo uses: what it does, and its validation",
+  "main": "index.ts",
+  "types": "index.ts",
+  "dependencies": {
+    "zod": "^3.22.4"
+  }
+}

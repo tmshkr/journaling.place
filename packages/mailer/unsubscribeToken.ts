@@ -1,4 +1,5 @@
 import { hkdfSync, randomUUID } from "crypto";
+import { env } from "env";
 import { EncryptJWT, jwtDecrypt } from "jose";
 
 // The token in unsubscribe links: the subscriber's email address, encrypted
@@ -9,9 +10,7 @@ const KEY_INFO = "NextAuth.js Generated Encryption Key";
 const MAX_AGE = "30d";
 
 function getKey() {
-  const secret = process.env.EMAIL_SECRET;
-  if (!secret) throw new Error("EMAIL_SECRET env var not set");
-  return new Uint8Array(hkdfSync("sha256", secret, "", KEY_INFO, 32));
+  return new Uint8Array(hkdfSync("sha256", env.EMAIL_SECRET, "", KEY_INFO, 32));
 }
 
 export async function createUnsubscribeToken(email: string) {

@@ -1,4 +1,5 @@
 import { Page } from "@playwright/test";
+import { env } from "env";
 import { MongoClient } from "mongodb";
 
 /** Signs the test user in with a magic link. */
@@ -15,7 +16,7 @@ export async function requestMagicLink(
   page: Page,
   mongoClient: MongoClient
 ): Promise<string> {
-  const { TEST_USER_EMAIL } = process.env;
+  const { TEST_USER_EMAIL } = env;
   if (!TEST_USER_EMAIL) throw new Error("TEST_USER_EMAIL is not defined");
 
   const links = mongoClient.db().collection("testing");

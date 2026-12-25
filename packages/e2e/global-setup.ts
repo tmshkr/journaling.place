@@ -1,10 +1,11 @@
 import { chromium, FullConfig } from "@playwright/test";
+import { appEnv, env } from "env";
 import { MongoClient } from "mongodb";
 import { enterJournalPassword } from "./utils/enterJournalPassword";
 import { signIn } from "./utils/signIn";
 
-const { TEST_USER_EMAIL } = process.env;
-const baseURL = new URL(process.env.BASE_URL || process.env.BETTER_AUTH_URL);
+const { TEST_USER_EMAIL } = env;
+const baseURL = new URL(env.BASE_URL || env.BETTER_AUTH_URL);
 
 async function checkVersion(baseURL: URL) {
   const maxAttempts = 100;
@@ -15,13 +16,13 @@ async function checkVersion(baseURL: URL) {
       attempts++;
       const { version } = await fetch(url).then((res) => res.json());
       // Without VERSION_LABEL, test whatever version is deployed.
-      if (!process.env.VERSION_LABEL) {
+      if (!env.VERSION_LABEL) {
         console.log(`Testing deployed version ${version}`);
         return version;
       }
-      if (version !== process.env.VERSION_LABEL) {
+      if (version !== env.VERSION_LABEL) {
         throw new Error(
-          `Version mismatch: ${version} (server) !== ${process.env.VERSION_LABEL} (client)`
+          `Version mismatch: ${version} (server) !== ${env.VERSION_LABEL} (client)`
         );
       }
       return version;
@@ -38,11 +39,7 @@ async function checkVersion(baseURL: URL) {
 }
 
 async function getMongoClient() {
-  if (!process.env.MONGO_URI) {
-    throw new Error("MONGO_URI is not defined");
-  }
-
-  const mongoClient = new MongoClient(process.env.MONGO_URI as string);
+  const mongoClient = new MongoClient(env.MONGO_URI);
   await mongoClient.connect().then(() => {
     console.log("Connected to MongoDB");
   });
@@ -71,12 +68,13 @@ async function resetTestUser(mongoClient: MongoClient) {
 }
 
 async function globalSetup(config: FullConfig) {
+  appEnv("e2e");
   await checkVersion(baseURL);
   const mongoClient = await getMongoClient();
   await resetTestUser(mongoClient);
 
   const browser = await chromium.launch({
-    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
+    executablePath: env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH,
   });
   const page = await browser.newPage({ baseURL: baseURL.toString() });
   await signIn(page, mongoClient);

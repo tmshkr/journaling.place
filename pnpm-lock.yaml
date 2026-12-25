@@ -258,6 +258,9 @@ importers:
 
   apps/prompt-of-the-day:
     dependencies:
+      env:
+        specifier: workspace:*
+        version: link:../../packages/env
       eslint-config-custom:
         specifier: workspace:*
         version: link:../../packages/eslint-config-custom
@@ -286,6 +289,9 @@ importers:
       common:
         specifier: workspace:*
         version: link:../../packages/common
+      env:
+        specifier: workspace:*
+        version: link:../../packages/env
       eslint-config-custom:
         specifier: workspace:*
         version: link:../../packages/eslint-config-custom
@@ -362,6 +368,9 @@ importers:
       clsx:
         specifier: ^2.0.0
         version: 2.0.0
+      env:
+        specifier: workspace:*
+        version: link:../../packages/env
       flexsearch:
         specifier: ^0.7.31
         version: 0.7.31
@@ -456,12 +465,18 @@ importers:
       better-auth:
         specifier: ^1.7.32
         version: 1.7.32(@prisma/client@5.5.2(prisma@5.5.2))(@types/react@18.2.34)(mongodb@6.2.0)(next@14.2.5(@babel/core@7.23.3(supports-color@5.5.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))(prisma@5.5.2)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(vitest@5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.0)(sass@1.69.5)))
+      env:
+        specifier: workspace:*
+        version: link:../env
 
   packages/e2e:
     dependencies:
       '@aws-sdk/client-ssm':
         specifier: ^3.461.0
         version: 3.629.0
+      env:
+        specifier: workspace:*
+        version: link:../env
       mongodb:
         specifier: ^6.2.0
         version: 6.2.0
@@ -472,6 +487,12 @@ importers:
       '@types/node':
         specifier: ^20.8.10
         version: 20.8.10
+
+  packages/env:
+    dependencies:
+      zod:
+        specifier: ^3.22.4
+        version: 3.22.4
 
   packages/eslint-config-custom:
     dependencies:
@@ -491,7 +512,11 @@ importers:
         specifier: 7.31.8
         version: 7.31.8(eslint@7.32.0(supports-color@7.2.0))
 
-  packages/mailer: {}
+  packages/mailer:
+    dependencies:
+      env:
+        specifier: workspace:*
+        version: link:../env
 
   packages/tsconfig: {}
 

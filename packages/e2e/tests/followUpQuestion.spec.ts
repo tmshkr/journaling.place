@@ -1,9 +1,10 @@
+import { env } from "env";
 import { test, expect } from "@playwright/test";
 import { MongoClient } from "mongodb";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { signIn } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-const { CF_SKIP_TOKEN, MONGO_URI } = process.env;
+const { CF_SKIP_TOKEN, MONGO_URI } = env;
 
 // Covers the steps up to the model download. The model itself is hundreds of
 // megabytes and needs a GPU, so the test fakes one and never downloads it.
@@ -11,7 +12,6 @@ const { CF_SKIP_TOKEN, MONGO_URI } = process.env;
 let mongoClient: MongoClient;
 
 test.beforeAll(async () => {
-  if (!MONGO_URI) throw new Error("MONGO_URI is not defined");
   mongoClient = new MongoClient(MONGO_URI);
   await mongoClient.connect();
 });

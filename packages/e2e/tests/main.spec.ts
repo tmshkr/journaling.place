@@ -1,7 +1,8 @@
+import { env } from "env";
 import { test, expect } from "@playwright/test";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { typeInEditor } from "../utils/typeInEditor";
-const { CF_SKIP_TOKEN } = process.env;
+const { CF_SKIP_TOKEN } = env;
 
 test.describe.configure({ mode: "serial" });
 test.beforeEach(async ({ page }) => {
