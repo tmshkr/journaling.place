@@ -6,11 +6,9 @@ import { useAppDispatch, useAppSelector } from "src/store";
 import { selectLoadingState } from "src/store/loading";
 import { useSession } from "src/services/authClient";
 import { selectModal } from "src/store/modal";
+import { DemoEditor } from "src/components/landing/DemoEditor";
 
 const QuillEditor = dynamic(() => import("src/components/QuillEditor"), {
-  ssr: false,
-});
-const DemoEditor = dynamic(() => import("src/components/landing/DemoEditor"), {
   ssr: false,
 });
 
@@ -46,7 +44,7 @@ export function JournalView({ prompt, journal }) {
           {...{ user, prompt, router, loading, dispatch, journal, modal }}
         />
       ) : (
-        <DemoEditor {...{ loading, dispatch }} />
+        <DemoEditor dispatch={dispatch} />
       )}
     </div>
   );
