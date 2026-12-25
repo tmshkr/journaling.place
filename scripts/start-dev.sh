@@ -11,4 +11,11 @@ node pm2/ecosystem.dev.config.js
 
 prisma db push
 prisma db seed
+
+# Prints the site's address once it answers, after the apps' own startup logs.
+(
+  until curl -fs -o /dev/null http://localhost:8080/api/info; do sleep 1; done
+  printf '\n🚀  Ready at %s\n\n' "$BETTER_AUTH_URL"
+) &
+
 exec pm2-runtime start pm2/ecosystem.dev.config.js --formatted
