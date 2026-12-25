@@ -4,7 +4,8 @@ import { cryptoStore, journalStore } from "src/services/localForage";
 import { sync } from "src/services/journal";
 import { trpc, resetTRPC } from "src/services/trpc";
 import { toArrayBuffer } from "src/utils/buffer";
-import { authSession, queryClient } from "src/pages/_app";
+import { queryClient } from "src/pages/_app";
+import { getSessionUser, refreshSession } from "src/services/authClient";
 
 let key: CryptoKey | null;
 let salt: Uint8Array | null;
@@ -22,7 +23,7 @@ export function clearKey() {
 }
 
 export async function setKey() {
-  const user: any = authSession.data?.user;
+  const user = getSessionUser();
   if (!user) {
     throw new Error("No user session available");
   }
@@ -59,7 +60,7 @@ export async function setKey() {
 }
 
 export async function createKey(password: string) {
-  const user: any = authSession.data?.user;
+  const user = getSessionUser();
   if (!user) {
     throw new Error("No user session available");
   }
@@ -120,7 +121,7 @@ async function updateSession() {
   key = null;
   salt = null;
   // Update session
-  await authSession.update();
+  await refreshSession();
   // Reconnect with new session
   await resetTRPC();
 }

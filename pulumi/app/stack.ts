@@ -46,7 +46,7 @@ export class AppStack {
 
     const env = {
       EMAIL_FROM: cfg.emailFrom,
-      NEXTAUTH_URL: cfg.nextauthUrl,
+      BETTER_AUTH_URL: cfg.betterAuthUrl,
       PRISMA_QUERY_ENGINE_LIBRARY: cfg.prismaQueryEngineLibrary,
       TEST_USER_EMAIL: cfg.testUserEmail,
       // Served by /api/info; the e2e setup polls it to know the rollout is done.
@@ -58,7 +58,7 @@ export class AppStack {
       EMAIL_SECRET: cfg.emailSecret,
       EMAIL_SERVER: cfg.emailServer,
       MONGO_URI: cfg.mongoUri,
-      NEXTAUTH_SECRET: cfg.nextauthSecret,
+      BETTER_AUTH_SECRET: cfg.betterAuthSecret,
     };
 
     const configMap = new k8s.core.v1.ConfigMap(
@@ -237,7 +237,7 @@ export class AppStack {
       deploymentName: deployment.metadata.name,
       serviceName: service.metadata.name,
       host: pulumi.output(cfg.domain),
-      url: pulumi.output(cfg.nextauthUrl),
+      url: pulumi.output(cfg.betterAuthUrl),
       ingressName: ingress ? ingress.metadata.name : pulumi.output(null),
     };
   }
@@ -262,8 +262,8 @@ export class AppStack {
       ingressClassName: config.get("ingressClassName") ?? "cloudflare-tunnel",
 
       // --- app ---
-      nextauthUrl: config.get("nextauthUrl") ?? `https://${domain}`,
-      nextauthSecret: config.requireSecret("nextauthSecret"),
+      betterAuthUrl: config.get("betterAuthUrl") ?? `https://${domain}`,
+      betterAuthSecret: config.requireSecret("betterAuthSecret"),
       mongoUri: config.requireSecret("mongoUri"),
       emailFrom: config.require("emailFrom"),
       emailSecret: config.requireSecret("emailSecret"),

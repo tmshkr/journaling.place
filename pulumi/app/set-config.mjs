@@ -38,8 +38,8 @@ const MAPPING = [
   { env: "INGRESS_CLASS_NAME", key: "jp:ingressClassName" },
 
   // --- app ---
-  { env: "NEXTAUTH_URL", key: "jp:nextauthUrl" },
-  { env: "NEXTAUTH_SECRET", key: "jp:nextauthSecret", secret: true },
+  { env: "BETTER_AUTH_URL", key: "jp:betterAuthUrl" },
+  { env: "BETTER_AUTH_SECRET", key: "jp:betterAuthSecret", secret: true },
   { env: "MONGO_URI", key: "jp:mongoUri", secret: true },
   { env: "EMAIL_FROM", key: "jp:emailFrom" },
   { env: "EMAIL_SECRET", key: "jp:emailSecret", secret: true },

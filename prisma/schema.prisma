@@ -19,11 +19,18 @@ model User {
   id            String    @id @default(auto()) @map("_id") @db.ObjectId
   name          String?
   email         String    @unique
-  emailVerified DateTime?
   image         String?
+
+  // Better Auth's `emailVerified`, set at the user's next sign-in.
+  isEmailVerified Boolean?
+  // When NextAuth verified the address. Unused, but kept because its type
+  // differs from Better Auth's field of the same name.
+  emailVerified   DateTime?
 
   salt Bytes?
 
+  sessions           Session[]
+  accounts           Account[]
   journals           Journal[]
   emailNotifications NotificationTopic[] @default([prompt_of_the_day])
 
@@ -35,6 +42,62 @@ enum NotificationTopic {
   prompt_of_the_day
 }
 
+// Session, Account and Verification belong to Better Auth, which sets their
+// fields: https://www.better-auth.com/docs/concepts/database#core-schema
+model Session {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index(userId)
+}
+
+// Required by Better Auth, but empty: magic links don't create accounts.
+model Account {
+  id                    String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId                String    @db.ObjectId
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  idToken               String?
+  password              String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index(userId)
+}
+
+// Pending magic links, and a short lock Better Auth takes when a user from
+// before the switch from NextAuth first signs in. The lock's id is a hash, so
+// unlike the other models this one can't use ObjectIds.
+model Verification {
+  id         String   @id @default(cuid()) @map("_id")
+  identifier String
+  value      String
+  expiresAt  DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  @@index(identifier)
+}
+
+// NextAuth's magic links. Unused, but kept so a rollback still works.
 model VerificationToken {
   id         String   @id @default(auto()) @map("_id") @db.ObjectId
   identifier String

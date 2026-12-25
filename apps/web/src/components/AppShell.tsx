@@ -15,7 +15,7 @@ import { ArrowPathIcon } from "@heroicons/react/20/solid";
 import { clsx } from "clsx";
 
 import { useAppSelector } from "src/store";
-import { useSession } from "next-auth/react";
+import { useSession } from "src/services/authClient";
 import { getPathRoot } from "src/utils/path";
 import { selectNetworkStatus, NetworkStatus } from "src/store/network";
 
@@ -42,7 +42,7 @@ export function AppShell({ children }) {
   const [search, setSearch] = useState("");
 
   const router = useRouter();
-  const user = useSession().data?.user;
+  const { user } = useSession();
   const networkStatus = useAppSelector(selectNetworkStatus);
 
   useEffect(() => {

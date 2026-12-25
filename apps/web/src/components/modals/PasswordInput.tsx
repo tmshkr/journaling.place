@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@headlessui/react";
-import { useSession } from "next-auth/react";
+import { useSession } from "src/services/authClient";
 import { createKey } from "src/services/crypto";
 import { useForm } from "react-hook-form";
 
@@ -17,9 +17,9 @@ enum PasswordInputState {
 }
 
 export function PasswordInput() {
-  const user: any = useSession().data?.user;
+  const { user } = useSession();
   const [passwordInputState, setPasswordInputState] = useState(
-    user.salt
+    user?.salt
       ? PasswordInputState.EnterPassword
       : PasswordInputState.CreatePassword
   );

@@ -1,12 +1,6 @@
 import { User } from "@prisma/client";
-import { Session } from "next-auth";
 
-export enum ColorScheme {
-  light = "light",
-  auto = "auto",
-  dark = "dark",
-}
-
-export interface CustomSession extends Session {
-  user: User;
-}
+/** The signed-in user, as /api/auth/get-session returns it. */
+export type SessionUser = Omit<User, "salt"> & {
+  salt: { type: "Buffer"; data: number[] } | null;
+};

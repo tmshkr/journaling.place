@@ -27,7 +27,7 @@ export default async function handler(
   response.text = prompt.text;
   response.tags = prompt.tags;
   response.formattedTags = response.tags.map((tag) => `#${tag}`).join(" ");
-  response.url = `${process.env.NEXTAUTH_URL}/prompt/${prompt.id}`;
+  response.url = `${process.env.BETTER_AUTH_URL}/prompt/${prompt.id}`;
 
   res.status(200).json(response);
 }

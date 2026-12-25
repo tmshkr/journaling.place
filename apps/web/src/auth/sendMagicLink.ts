@@ -1,27 +1,39 @@
 import { createTransport } from "nodemailer";
 import { mongoClient } from "common/mongo/client";
-import { Theme } from "next-auth";
 
-export async function sendVerificationRequest(params) {
-  const { identifier, url, provider, theme } = params;
+/**
+ * Emails a sign-in link. The link for TEST_USER_EMAIL is written to the
+ * `testing` collection instead, where the e2e tests read it.
+ */
+export async function sendMagicLink({
+  email,
+  url,
+}: {
+  email: string;
+  url: string;
+}) {
   const { host } = new URL(url);
-  if (identifier === process.env.TEST_USER_EMAIL) {
+  if (email === process.env.TEST_USER_EMAIL) {
     await mongoClient
       .db()
       .collection("testing")
-      .updateOne({ _id: identifier }, { $set: { url } }, { upsert: true });
+      .updateOne({ _id: email as any }, { $set: { url } }, { upsert: true });
     return;
   }
 
-  const transport = createTransport(provider.server);
+  const transport = createTransport(process.env.EMAIL_SERVER);
   const result = await transport.sendMail({
-    to: identifier,
-    from: provider.from,
+    to: email,
+    from: process.env.EMAIL_FROM,
     subject: `Sign in to ${host}`,
     text: text({ url, host }),
-    html: html({ url, host, theme }),
+    html: html({ url, host }),
   });
-  const failed = result.rejected.concat(result.pending).filter(Boolean);
+  // `pending` is there at runtime, but not in every transport's type.
+  const { rejected, pending = [] } = result as typeof result & {
+    pending?: typeof result.rejected;
+  };
+  const failed = rejected.concat(pending).filter(Boolean);
   if (failed.length) {
     throw new Error(`Email(s) (${failed.join(", ")}) could not be sent`);
   }
@@ -35,19 +47,17 @@ export async function sendVerificationRequest(params) {
  *
  * @note We don't add the email address to avoid needing to escape it, if you do, remember to sanitize it!
  */
-function html(params: { url: string; host: string; theme: Theme }) {
-  const { url, host, theme } = params;
-
+function html({ url, host }: { url: string; host: string }) {
   const escapedHost = host.replace(/\./g, "&#8203;.");
 
-  const brandColor = theme.brandColor || "#346df1";
+  const brandColor = "#346df1";
   const color = {
     background: "#f9f9f9",
     text: "#444",
     mainBackground: "#fff",
     buttonBackground: brandColor,
     buttonBorder: brandColor,
-    buttonText: theme.buttonText || "#fff",
+    buttonText: "#fff",
   };
 
   return `

@@ -1,7 +1,7 @@
 import "src/styles/globals.css";
 import type { AppProps } from "next/app";
 import { useEffect } from "react";
-import { SessionProvider, useSession } from "next-auth/react";
+import { useSession } from "src/services/authClient";
 import { useRouter } from "next/router";
 import { sync } from "src/services/journal";
 import { Provider as ReduxProvider } from "react-redux";
@@ -33,29 +33,26 @@ export const queryClient = new QueryClient({
 
 function App({ Component, pageProps: { ...pageProps } }: AppProps) {
   return (
-    <SessionProvider>
+    <>
       <DefaultSeo {...SEO} />
       <QueryClientProvider client={queryClient}>
         <ReduxProvider store={store}>
           <PageAuth {...{ Component, pageProps }} />
         </ReduxProvider>
       </QueryClientProvider>
-    </SessionProvider>
+    </>
   );
 }
 
 export default App;
 
-export let authSession: ReturnType<typeof useSession>;
 function PageAuth({ Component, pageProps }) {
-  authSession = useSession();
-
-  const user = authSession.data?.user;
+  const { user, status } = useSession();
   const dispatch = useAppDispatch();
   const router = useRouter();
 
   const handleSession = async () => {
-    switch (authSession.status) {
+    switch (status) {
       case "authenticated":
         dispatch(setLoading({ user: false }));
         await setKey();
@@ -73,7 +70,7 @@ function PageAuth({ Component, pageProps }) {
 
   useEffect(() => {
     handleSession();
-  }, [authSession.status]);
+  }, [status]);
 
   useEffect(() => {
     const { requestInterceptor, responseInterceptor } =

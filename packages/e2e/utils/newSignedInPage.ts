@@ -6,8 +6,8 @@ const { CF_SKIP_TOKEN } = process.env;
 
 // Signs in and enters the journal password in a new browser context. Its
 // IndexedDB holds no key, so the password is checked against the server's
-// journals. It doesn't reuse storageState.json: a password change in
-// another spec leaves the session saved there with a stale salt.
+// journals. It has a session of its own, so a test can sign out without
+// ending the one saved in storageState.json.
 export async function newSignedInPage(
   browser: Browser,
   mongoClient: MongoClient,
