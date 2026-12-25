@@ -163,3 +163,15 @@ body {
     background: var(--paper-shade);
   }
 }
+
+// The width of an entry's text, for what goes above and below it.
+.column {
+  width: 100%;
+  max-width: 680px;
+  margin-inline: auto;
+  padding-inline: 22px;
+
+  @include desktop {
+    padding-inline: 24px;
+  }
+}

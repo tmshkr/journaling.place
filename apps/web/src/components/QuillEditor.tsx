@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import Quill, { Parchment } from "quill";
 import QuillMarkdown from "quilljs-markdown";
 import { useQueryClient } from "react-query";
-import { CalendarIcon } from "@heroicons/react/20/solid";
 import {
+  CalendarIcon,
   TrashIcon,
   ArchiveBoxIcon,
   ArchiveBoxXMarkIcon,
@@ -160,101 +160,107 @@ export default function QuillEditor(props) {
 
   return (
     <>
-      <Tooltip id="tooltip" />
+      <Tooltip id="tooltip" className="entry-tooltip" />
       {undecryptable && (
-        <p
-          data-test="editor-decryption-error"
-          className="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700"
-        >
-          This entry couldn&apos;t be decrypted with your current password, so
-          it can&apos;t be shown or edited. It may have been encrypted with an
-          earlier password.
-        </p>
-      )}
-      <div
-        id="editor"
-        ref={editorRef}
-        data-test="editor"
-        style={{ fontSize: "15px" }}
-        className="min-h-[60vh]"
-      />
-      {journal && (
-        <div className="flex mt-3 justify-between">
-          <div
-            className="inline-flex items-center w-fit"
-            data-tooltip-id="tooltip"
-            data-tooltip-html={`Created: ${dayjs(journal.createdAt).format(
-              "MMM D h:mm A",
-            )}<br/>Updated: ${dayjs(journal.updatedAt).format("MMM D h:mm A")}`}
-            data-tooltip-place="bottom"
-            data-tooltip-variant="info"
+        <div className="column mb-3">
+          <p
+            data-test="editor-decryption-error"
+            className="rounded-page bg-paper-shade p-4 text-sm text-error"
           >
-            <CalendarIcon
-              className="mr-1.5 w-5 flex-shrink-0 text-gray-400 inline"
-              aria-hidden="true"
-            />
-            <p className="text-sm inline text-gray-500">
-              {dayjs(journal.updatedAt).format("MMM D h:mm A")}
-            </p>
-          </div>
-          {journal.status === JournalStatus.TRASHED ? (
-            <div className="flex justify-end">
+            This entry couldn&apos;t be decrypted with your current password, so
+            it can&apos;t be shown or edited. It may have been encrypted with an
+            earlier password.
+          </p>
+        </div>
+      )}
+      {/* Quill adds its toolbar next to the editor. */}
+      <div className="entry">
+        <div
+          id="editor"
+          ref={editorRef}
+          data-test="editor"
+          className="min-h-[60vh]"
+        />
+      </div>
+      {/* The space at the bottom is for the new-entry button. */}
+      <div className="column flex flex-col gap-2.5 pb-24 pt-2">
+        {journal && (
+          <div className="flex items-center justify-between text-ink-muted">
+            <div
+              className="inline-flex w-fit items-center gap-2"
+              data-tooltip-id="tooltip"
+              data-tooltip-html={`Created: ${dayjs(journal.createdAt).format(
+                "MMM D h:mm A",
+              )}<br/>Updated: ${dayjs(journal.updatedAt).format("MMM D h:mm A")}`}
+              data-tooltip-place="bottom"
+              data-tooltip-variant="info"
+            >
+              <CalendarIcon className="w-[18px] flex-none" aria-hidden="true" />
+              <p className="text-sm tabular-nums">
+                {dayjs(journal.updatedAt).format("MMM D h:mm A")}
+              </p>
+            </div>
+            {journal.status === JournalStatus.TRASHED ? (
+              <div className="flex justify-end">
+                <button
+                  className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
+                  data-tooltip-id="tooltip"
+                  data-tooltip-html="Permanently Delete"
+                  data-tooltip-place="bottom"
+                  data-tooltip-variant="info"
+                  onClick={() => {
+                    deleteEntry(journal, autosaveRef.current, router, dispatch);
+                  }}
+                >
+                  <TrashIcon className="w-5" />
+                </button>
+                <button
+                  className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
+                  data-tooltip-id="tooltip"
+                  data-tooltip-html="Remove from Trash"
+                  data-tooltip-place="bottom"
+                  data-tooltip-variant="info"
+                  onClick={(e) => {
+                    removeFromTrash(journal, setJournal, dispatch);
+                  }}
+                >
+                  <ArchiveBoxIcon className="w-5" />
+                </button>
+              </div>
+            ) : (
               <button
-                className="inline-flex items-center mr-1"
+                className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
                 data-tooltip-id="tooltip"
-                data-tooltip-html="Permanently Delete"
-                data-tooltip-place="bottom"
-                data-tooltip-variant="info"
-                onClick={() => {
-                  deleteEntry(journal, autosaveRef.current, router, dispatch);
-                }}
-              >
-                <TrashIcon className="w-5 stroke-gray-500" />
-              </button>
-              <button
-                className="inline-flex items-center"
-                data-tooltip-id="tooltip"
-                data-tooltip-html="Remove from Trash"
+                data-tooltip-html="Send to Trash"
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
                 onClick={(e) => {
-                  removeFromTrash(journal, setJournal, dispatch);
+                  sendToTrash(journal, setJournal, dispatch);
                 }}
               >
-                <ArchiveBoxIcon className="w-5 stroke-gray-500" />
+                <ArchiveBoxXMarkIcon className="w-5" />
               </button>
-            </div>
-          ) : (
-            <button
-              className="inline-flex items-center"
-              data-tooltip-id="tooltip"
-              data-tooltip-html="Send to Trash"
-              data-tooltip-place="bottom"
-              data-tooltip-variant="info"
-              onClick={(e) => {
-                sendToTrash(journal, setJournal, dispatch);
-              }}
-            >
-              <ArchiveBoxXMarkIcon className="w-5 stroke-gray-500" />
-            </button>
-          )}
-        </div>
-      )}
+            )}
+          </div>
+        )}
 
-      {!undecryptable && (
-        // A new key for each page, so a question never outlives its entry.
-        <FollowUpQuestion
-          key={router.asPath}
-          prompt={prompt}
-          editorRef={editorRef}
-          getConversation={() =>
-            parseConversation(quillRef.current.getContents().ops)
-          }
-          onQuestion={(question) => appendQuestion(quillRef.current, question)}
-        />
-      )}
+        {!undecryptable && (
+          // A new key for each page, so a question never outlives its entry.
+          <FollowUpQuestion
+            key={router.asPath}
+            prompt={prompt}
+            editorRef={editorRef}
+            getConversation={() =>
+              parseConversation(quillRef.current.getContents().ops)
+            }
+            onQuestion={(question) =>
+              appendQuestion(quillRef.current, question)
+            }
+          />
+        )}
 
-      <OtherEntries {...{ journal, prompt }} />
+        <OtherEntries {...{ journal, prompt }} />
+      </div>
     </>
   );
 }

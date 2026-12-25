@@ -1,0 +1,217 @@
+// The editor, on ruled paper. Quill's own markup can't take Tailwind classes.
+//
+// Quill's stylesheet loads after this one, so these selectors have to be more
+// specific than its own. That's why .entry is doubled.
+@use "mixins" as *;
+
+$text-width: 632px;
+
+.entry.entry {
+  // Centres the text on the ruling, which runs from edge to edge.
+  --entry-inset: max(22px, calc((100% - #{$text-width}) / 2));
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+
+  @include desktop {
+    --entry-inset: max(24px, calc((100% - #{$text-width}) / 2));
+  }
+
+  .ql-container.ql-snow {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    height: auto;
+    border: 0;
+    border-top: 1px solid var(--rule);
+    font: inherit;
+  }
+
+  .ql-editor {
+    @include ruled;
+    flex: 1;
+    height: auto;
+    overflow-y: visible;
+    padding: 0 var(--entry-inset);
+    font-family: Literata, serif;
+    font-size: 17px;
+    // A long word or link would make the page scroll sideways.
+    overflow-wrap: anywhere;
+
+    @include desktop {
+      font-size: 18px;
+    }
+
+    // Each block has to be a whole number of lines tall, or everything after
+    // it leaves the ruling.
+    > * {
+      margin-top: 0;
+      margin-bottom: 0;
+      padding-top: 0;
+      padding-bottom: 0;
+      line-height: $line;
+    }
+
+    &.ql-blank::before {
+      right: var(--entry-inset);
+      left: var(--entry-inset);
+      color: var(--ink-muted);
+    }
+
+    a {
+      color: var(--pen);
+    }
+
+    h1,
+    h2 {
+      font-family: Neuton, serif;
+    }
+
+    h1 {
+      font-size: 28px;
+    }
+
+    h2 {
+      font-size: 23px;
+    }
+
+    code {
+      padding: 2px 4px;
+      background: var(--paper-shade);
+      font-size: 14px;
+      line-height: 1; // a taller one would push its line apart
+    }
+
+    .ql-code-block-container {
+      padding: 0 10px;
+      background: var(--paper-shade);
+      color: var(--ink);
+      font-size: 14px;
+    }
+
+    blockquote {
+      padding-left: 32px;
+      border: 0;
+    }
+
+    // A follow-up question from the AI model.
+    blockquote[data-author="model"] {
+      position: relative;
+      color: var(--pen);
+      font-family: Neuton, serif;
+      font-size: 22px;
+      font-style: italic;
+
+      @include desktop {
+        font-size: 23px;
+      }
+
+      // Heroicons' sparkles
+      &::before {
+        content: "";
+        position: absolute;
+        top: 6px;
+        left: 0;
+        width: 20px;
+        height: 20px;
+        background: currentColor;
+        mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 24 24' stroke-width='1.5' stroke='%23000'%3E%3Cpath stroke-linecap='round' stroke-linejoin='round' d='M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z'/%3E%3C/svg%3E")
+          center / contain no-repeat;
+      }
+    }
+  }
+
+  .ql-toolbar.ql-snow {
+    display: flex;
+    // Its first item has 10px of padding, so its text lines up with the entry.
+    padding: 0 var(--entry-inset) 0 calc(var(--entry-inset) - 10px);
+    border: 0;
+    font: inherit;
+
+    &::after {
+      content: none;
+    }
+
+    .ql-formats {
+      display: flex;
+      margin-right: 0;
+    }
+
+    button {
+      width: 44px;
+      height: 44px;
+      padding: 13px;
+      border-radius: 6px;
+    }
+
+    .ql-picker.ql-header {
+      width: 112px;
+      height: 44px;
+      font-size: 15px;
+      font-weight: 400;
+    }
+
+    .ql-picker-label {
+      padding-left: 10px;
+      border: 0;
+      border-radius: 6px;
+
+      &::before {
+        line-height: 44px;
+      }
+    }
+
+    .ql-picker-options {
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      background: var(--paper);
+      color: var(--ink);
+    }
+
+    // Icons take the colour of the button around them.
+    :is(button, .ql-picker-label) {
+      color: var(--ink-muted);
+
+      :is(.ql-stroke, .ql-stroke-miter) {
+        stroke: currentColor;
+      }
+
+      :is(.ql-fill, .ql-stroke.ql-fill) {
+        fill: currentColor;
+      }
+    }
+
+    :is(button, .ql-picker-label).ql-active,
+    .ql-picker.ql-expanded .ql-picker-label,
+    .ql-picker-item.ql-selected {
+      color: var(--pen);
+    }
+
+    // On a touch screen, the last button tapped would stay highlighted.
+    @media (hover: hover) {
+      :is(button, .ql-picker-label, .ql-picker-item):hover {
+        color: var(--pen);
+      }
+    }
+  }
+
+  .ql-tooltip {
+    z-index: 1;
+    border-color: var(--rule);
+    background: var(--paper);
+    box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+    color: var(--ink);
+
+    input[type="text"] {
+      border-color: var(--ink-muted);
+      background: transparent;
+    }
+  }
+}
+
+.entry-tooltip.react-tooltip {
+  --rt-color-info: var(--cover);
+  --rt-color-white: var(--cover-ink);
+  --rt-opacity: 1;
+  z-index: 15;
+}

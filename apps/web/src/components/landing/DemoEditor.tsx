@@ -34,16 +34,18 @@ export default function DemoEditor({ dispatch, loading }) {
 
   return (
     <>
-      <div id="editor" style={{ fontSize: "15px" }} className="min-h-[60vh]" />
-      <div className="text-center my-3">
+      <div className="entry">
+        <div id="editor" className="min-h-[60vh]" />
+      </div>
+      <div className="column flex flex-col items-start gap-3 pb-8 pt-6">
         <Link
-          className="btn-primary my-3"
+          className="btn-primary"
           data-test="sign-in-button"
           href={{ pathname: "/signin", query: { callbackURL: asPath } }}
         >
           Sign In
         </Link>
-        <p>
+        <p className="text-[15px] leading-6">
           Sign in to save your journal to the cloud <br />
           with end-to-end encryption.
         </p>

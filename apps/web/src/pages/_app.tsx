@@ -1,5 +1,6 @@
 import "src/styles/globals.css";
 import "src/styles/notebook.scss";
+import "src/styles/entry.scss";
 import type { AppProps } from "next/app";
 import { useEffect } from "react";
 import { useSession } from "src/services/authClient";
