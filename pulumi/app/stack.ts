@@ -109,7 +109,7 @@ export class AppStack {
                   image,
                   imagePullPolicy: "IfNotPresent",
                   // The image's CMD: `prisma db push`, `prisma db seed`, then
-                  // pm2-runtime runs the apps and Caddy (ecosystem.config.js) as PID 1,
+                  // pm2-runtime runs the apps and Caddy (pm2/ecosystem.config.js) as PID 1,
                   // so it gets the pod's SIGTERM.
                   command: ["./scripts/start.sh"],
                   ports: [

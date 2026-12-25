@@ -31,7 +31,7 @@ COPY pnpm-workspace.yaml pnpm-workspace.yaml
 RUN PUPPETEER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile
 
 FROM base AS dev
-# pm2-runtime runs the apps' dev scripts (ecosystem.dev.config.js) as PID 1.
+# pm2-runtime runs the apps' dev scripts (pm2/ecosystem.dev.config.js) as PID 1.
 # https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
 RUN npm install -g pm2@7
 COPY --from=caddy /caddy /usr/local/bin/caddy

@@ -3,8 +3,9 @@
 // `start` script used, so paths resolve as they did under `turbo run start`.
 // appEnv validates each app's variables, so a bad one stops the container here.
 // With filter_env, an app gets only the variables listed for it.
+// Paths are relative to the repo root, where the start script runs pm2.
 import type { Ecosystem } from "./ecosystem.types.ts";
-import { appEnv } from "./packages/env/index.ts";
+import { appEnv } from "../packages/env/index.ts";
 
 const ecosystem: Ecosystem = {
   apps: [

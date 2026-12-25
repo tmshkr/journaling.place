@@ -48,7 +48,7 @@ FROM scratch AS turbo-cache
 COPY --from=builder /app/.turbo /
 
 FROM base AS runner
-# pm2-runtime runs the apps (ecosystem.config.js) as PID 1.
+# pm2-runtime runs the apps (pm2/ecosystem.config.js) as PID 1.
 # https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
 RUN npm install -g pm2@7
 COPY --from=caddy /caddy /usr/local/bin/caddy

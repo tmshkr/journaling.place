@@ -1,4 +1,4 @@
-# Caddy inside the app image, run by pm2 with the apps (ecosystem.config.ts):
+# Caddy inside the app image, run by pm2 with the apps (pm2/ecosystem.config.ts):
 # /trpc (WebSocket) goes to the tRPC server, the rest to Next.js. Serves plain
 # HTTP on :8080, so HTTPS for a public domain has to end at a proxy in front.
 :8080 {

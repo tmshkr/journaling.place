@@ -24,7 +24,7 @@ One stack per environment (`staging`, `production`). Every object is named
 
 | Resource | Notes |
 | --- | --- |
-| `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
+| `Deployment` `jp-<stack>` | One container, `nextjs`: Caddy on 8080 in front of Next.js on 3000 and tRPC on 3333, all run by pm2 (`pm2/ecosystem.config.ts`). Runs `tmshkr/journaling.place:<versionLabel>` |
 | `Service` `jp-<stack>` | ClusterIP, 8080 to Caddy |
 | `ConfigMap` `jp-<stack>-config`, `Secret` `jp-<stack>-secrets` | The app's environment |
 | `CronJob` `jp-<stack>-prompt-of-the-day` | Emails the prompt of the day to its subscribers at 5 AM Pacific, from the same image. Skipped when `promptOfTheDayEmail` is `false`, as in `staging` |

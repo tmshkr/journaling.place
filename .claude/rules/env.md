@@ -9,8 +9,8 @@ import { env } from "@repo/env";
 createTransport(env.EMAIL_SERVER);
 ```
 
-- Declare `"@repo/env": "workspace:*"` in the workspace's `package.json`. Files at the repo root, such as
-  `ecosystem.config.ts`, import `./packages/env/index.ts` instead.
+- Declare `"@repo/env": "workspace:*"` in the workspace's `package.json`. Files outside a
+  workspace, such as `pm2/ecosystem.config.ts`, import `packages/env/index.ts` by its relative path.
 - `env` is already validated and typed. Don't add fallbacks, casts or "is it set?" checks where it's
   read. Put defaults and rules in the variable's schema.
 - `env` checks a variable each time it's read, and throws if it's missing or invalid. Read it when
