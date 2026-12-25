@@ -4,7 +4,8 @@ FROM caddy:2 AS caddy
 RUN cp /usr/bin/caddy /caddy
 
 FROM node:22-slim AS base
-RUN apt-get update -y && apt-get install -y openssl curl jq git
+# pm2 needs ps, from procps, to stop an app's child processes too.
+RUN apt-get update -y && apt-get install -y openssl curl jq git procps
 RUN groupadd -r docker && useradd -m -r -g docker docker
 WORKDIR /app
 

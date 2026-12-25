@@ -4,7 +4,8 @@ FROM caddy:2 AS caddy
 RUN cp /usr/bin/caddy /caddy
 
 FROM node:22-slim AS base
-RUN apt-get update -y && apt-get install -y openssl curl jq git htop
+# pm2 needs ps, from procps, to stop an app's child processes too.
+RUN apt-get update -y && apt-get install -y openssl curl jq git htop procps
 RUN groupadd -r docker && useradd -m -r -g docker docker
 WORKDIR /app
 # pnpm switches to the version package.json pins. Only some workspaces are
@@ -31,7 +32,8 @@ COPY pnpm-workspace.yaml pnpm-workspace.yaml
 RUN PUPPETEER_SKIP_DOWNLOAD=true pnpm install --frozen-lockfile
 
 FROM base AS dev
-# pm2-runtime runs the apps' dev scripts (pm2/ecosystem.dev.config.js) as PID 1.
+# pm2-runtime runs the apps' dev scripts (pm2/ecosystem.dev.config.js),
+# under the tini that docker-compose.dev.yml adds as PID 1.
 # https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
 RUN npm install -g pm2@7
 COPY --from=caddy /caddy /usr/local/bin/caddy

@@ -7,6 +7,9 @@ services:
     build:
       dockerfile: Dockerfile.dev
     image: app:dev
+    # Runs tini as PID 1. Each app's `pnpm run dev` leaves child processes behind
+    # when it stops, and pm2 waits forever for them unless PID 1 cleans them up.
+    init: true
     # docker-compose.yml sets EMAIL_SERVER and BETTER_AUTH_URL.
     environment:
       # Signing keys for sessions and unsubscribe links.
