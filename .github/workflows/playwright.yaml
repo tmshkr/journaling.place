@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-node@v3
         with:
           cache: "pnpm"
-          node-version: 21
+          node-version: 22
       - name: Install e2e deps
         run: pnpm install --frozen-lockfile --filter e2e
       - name: Run e2e tests

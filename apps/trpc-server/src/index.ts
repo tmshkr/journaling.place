@@ -1,6 +1,6 @@
 import { initTRPC, TRPCError } from "@trpc/server";
-import { Context } from "./context";
-import { hasCurrentSalt } from "./session";
+import type { Context } from "./context.ts";
+import { hasCurrentSalt } from "./session.ts";
 
 const t = initTRPC.context<Context>().create();
 

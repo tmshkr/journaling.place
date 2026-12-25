@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { authorizedProcedure } from "..";
+import { authorizedProcedure } from "../index.ts";
 import { JournalStatus } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 

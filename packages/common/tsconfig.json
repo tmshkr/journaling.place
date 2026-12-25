@@ -1,6 +1,9 @@
 {
   "compilerOptions": {
     "noImplicitAny": false,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
     "module": "node16",
     "moduleResolution": "node16"
   },

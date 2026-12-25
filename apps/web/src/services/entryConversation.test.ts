@@ -1,10 +1,10 @@
-import { test, expect } from "@playwright/test";
+import { expect, test } from "vitest";
 import {
   getUserText,
   modelQuote,
   parseConversation,
-} from "../../../apps/web/src/services/entryConversation";
-import { mayBeAtRisk } from "../../../apps/web/src/services/riskCheck";
+} from "./entryConversation";
+import { mayBeAtRisk } from "./riskCheck";
 
 const ownQuote = { blockquote: true };
 

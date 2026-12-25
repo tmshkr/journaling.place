@@ -1,4 +1,4 @@
-import { authorizedProcedure } from "..";
+import { authorizedProcedure } from "../index.ts";
 
 // How many journals the client tries when checking a password.
 export const TEST_JOURNAL_COUNT = 5;

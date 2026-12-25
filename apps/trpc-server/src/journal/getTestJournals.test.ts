@@ -1,8 +1,9 @@
-import { User } from "@prisma/client";
-import { appRouter } from "../router";
-import { prismaMock } from "common/prisma/mock";
-import { mongoMock } from "common/mongo/mock";
-import { TEST_JOURNAL_COUNT } from "./getTestJournals";
+import { describe, expect, it } from "vitest";
+import type { User } from "@prisma/client";
+import { appRouter } from "../router.ts";
+import { prismaMock } from "common/prisma/mock.ts";
+import { mongoMock } from "common/mongo/mock.ts";
+import { TEST_JOURNAL_COUNT } from "./getTestJournals.ts";
 
 describe("getTestJournals", () => {
   it("returns the user's most recently updated, non-deleted journals", async () => {

@@ -1,4 +1,4 @@
-import { User } from "@prisma/client";
+import type { User } from "@prisma/client";
 
 // The web app, which runs Better Auth, is in the same container.
 const WEB_URL = "http://localhost:3000";
@@ -10,8 +10,8 @@ export interface Session {
 }
 
 /**
- * Asks the web app whose session the cookie belongs to. Better Auth can't be
- * imported here, because it's only published as ES modules.
+ * Asks the web app whose session the cookie belongs to. Only the web app runs
+ * Better Auth, so its setup is in one place.
  */
 export async function getSession(cookie?: string): Promise<Session | null> {
   if (!cookie) return null;

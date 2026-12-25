@@ -1,6 +1,6 @@
 // The apps pm2-runtime runs in the dev image (Dockerfile.dev), started by
 // scripts/start-dev.sh: each workspace's `dev` script, as `turbo run dev` ran
-// them. `next dev` and nodemon watch for changes themselves, so PM2 doesn't
+// them. `next dev` and `node --watch` watch for changes themselves, so PM2 doesn't
 // (pm2-dev would also restart `next dev` on every edit, losing hot reload).
 import type { App, Ecosystem } from "./ecosystem.types.ts";
 

@@ -12,3 +12,5 @@ allowBuilds:
   # Not needed: a funding message and a banner.
   "@fortawesome/fontawesome-free": false
   core-js: false
+  # Not needed: only checks the binary, which is a package of its own.
+  esbuild: false

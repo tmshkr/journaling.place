@@ -1,11 +1,14 @@
 {
   "compilerOptions": {
     "noImplicitAny": false,
-    "outDir": "dist",
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "target": "es2022",
     "module": "node16",
     "moduleResolution": "node16"
   },
   "extends": "tsconfig/base.json",
-  "include": ["next-env.d.ts", "src/**/*.ts"],
+  "include": ["build.ts", "src/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

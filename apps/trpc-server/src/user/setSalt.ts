@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { authorizedProcedure } from "..";
+import { authorizedProcedure } from "../index.ts";
 
 export const setSalt = authorizedProcedure
   .input(

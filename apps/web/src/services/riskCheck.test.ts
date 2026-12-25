@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { mayBeAtRisk } from "../../../apps/web/src/services/riskCheck";
+import { expect, test } from "vitest";
+import { mayBeAtRisk } from "./riskCheck";
 
 const atRisk = [
   "I keep thinking everyone would be better off without me.",

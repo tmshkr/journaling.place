@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { authorizedProcedure } from "..";
+import { authorizedProcedure } from "../index.ts";
 
 // The next sync starts this long before the current one, so it includes entries
 // that were still being saved while this one read the database. The client can

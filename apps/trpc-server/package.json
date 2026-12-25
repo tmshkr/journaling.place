@@ -1,14 +1,13 @@
 {
   "name": "trpc-server",
   "version": "1.0.0",
+  "type": "module",
   "description": "",
-  "main": "dist/server.js",
+  "main": "dist/index.js",
   "scripts": {
-    "build": "ncc build src/server.ts && mv dist/client/libquery_engine* dist",
+    "build": "node build.ts",
     "start": "node dist/index.js",
-    "dev": "nodemon src/server.ts",
-    "jest": "jest",
-    "jest:watch": "jest --watch"
+    "dev": "node --watch --env-file-if-exists=../../.env src/server.ts"
   },
   "dependencies": {
     "@trpc/client": "^10.43.1",
@@ -26,7 +25,6 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "jest": "^29.7.0",
-    "ts-node": "^10.9.1"
+    "esbuild": "^0.28.2"
   }
 }
