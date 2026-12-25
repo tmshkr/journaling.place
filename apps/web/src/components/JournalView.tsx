@@ -1,6 +1,5 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/router";
-import { clsx } from "clsx";
 
 import { useAppDispatch, useAppSelector } from "src/store";
 import { selectLoadingState } from "src/store/loading";
@@ -21,20 +20,9 @@ export function JournalView({ prompt, journal }) {
 
   const page = (
     <div className="flex flex-1 flex-col">
-      <div
-        className="ribbon absolute right-[26px] top-0 z-[11] h-[84px] md:right-[92px] md:h-32"
-        aria-hidden="true"
-      />
-      {/* Everything stays clear of the ribbon, which has no room beside it on
-          a phone unless a prompt pushes the toolbar down. */}
-      <div
-        className={clsx(
-          "column md:pt-[34px]",
-          prompt?.text ? "pt-[26px]" : "pt-[84px]",
-        )}
-      >
+      <div className="column pt-[26px] md:pt-[34px]">
         {prompt?.text && (
-          <h2 className="mb-1.5 pr-[34px] font-print text-[27px] leading-[30px] [text-wrap:balance] md:mb-3.5 md:pr-[100px] md:text-4xl xl:pr-0">
+          <h2 className="mb-1.5 font-print text-[27px] leading-[30px] [text-wrap:balance] md:mb-3.5 md:text-4xl">
             {prompt.text}
           </h2>
         )}

@@ -174,7 +174,8 @@ export function AppShell({ children }) {
           <div
             className={clsx(
               "shell-header sticky top-0 z-20 flex items-center gap-1 px-1.5 py-2 md:gap-4 md:pb-0 md:pl-10 md:pr-6 md:pt-2.5",
-              // Search results cover the ribbon.
+              // Below the page's inner shadow, until there are search results,
+              // which cover the new-entry button.
               searchResults.length === 0 && "md:z-10",
             )}
           >
@@ -190,8 +191,6 @@ export function AppShell({ children }) {
               />
             </button>
             <SearchBar {...{ search, setSearch, setSearchResults, user }} />
-            {/* Keeps the search field clear of the ribbon. */}
-            <div className="hidden w-24 flex-none md:block" />
             <button
               type="button"
               data-test="network-status"

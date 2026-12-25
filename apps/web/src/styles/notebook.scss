@@ -69,13 +69,7 @@ body {
   @include sheet;
 }
 
-.ribbon {
-  width: 13px;
-  background: var(--ribbon);
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 8px), 0 100%);
-}
-
-// Sticks out of the page next to the current link.
+// A ribbon that sticks out of the page next to the current link.
 .ribbon-tab {
   width: 30px;
   height: 12px;

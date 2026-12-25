@@ -11,6 +11,8 @@
 **Spec:** the Design canvas [Journaling Place notebook redesign](https://claude.ai/artifact/KwoHeEdhEXGBkac9SbrCxL), approved 2026-12-25. It's private to its owner. Each task names its boards (`project/<name>.dc.html`); read them for spacing and copy. Where this plan and a board differ, follow the plan.
 
 > **Changed during the build (2026-12-25):** entries sit on plain paper, without ruled lines, at the user's request. Ignore `.ruled`, the ruling and `ruling.spec.ts` below. The canvas still shows the lines.
+>
+> The `.ribbon` that hung from the top of the page was also removed at the user's request, along with the space kept clear for it. The `.ribbon-tab` beside the current link stays.
 
 ## Global Constraints
 
