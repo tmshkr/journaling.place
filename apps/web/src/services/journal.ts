@@ -35,16 +35,22 @@ export type CachedJournal = {
   } | null;
 };
 
-let quill;
-let cache: {
+export type JournalCache = {
   journalsById: Record<string, CachedJournal>;
   journalsByPromptId: Record<string, Set<string>>;
   ts: number;
-} = { journalsById: {}, journalsByPromptId: {}, ts: 0 };
+};
 
-export type JournalCache = typeof cache;
+function emptyCache(): JournalCache {
+  return { journalsById: {}, journalsByPromptId: {}, ts: 0 };
+}
 
-async function loadCache() {
+let quill;
+// A reset replaces this object. Each sync keeps using the one it started with,
+// so one that is still running during a reset can't change the new cache.
+let currentCache = emptyCache();
+
+async function loadCache(cache: JournalCache) {
   console.log("Loading journals from IndexedDB");
   const savedJournals: CachedJournal[] = [];
   await journalStore.iterate(function (value, key) {
@@ -56,14 +62,14 @@ async function loadCache() {
   });
 
   for (let j of savedJournals) {
-    await processJournal(j).catch((err) => {
+    await processJournal(j, cache).catch((err) => {
       console.error("Error processing journal", err);
     });
   }
   console.log("Done loading journals from IndexedDB");
 }
 
-async function processJournal(j: CachedJournal) {
+async function processJournal(j: CachedJournal, cache: JournalCache) {
   cache.journalsById[j.id] = j;
 
   j.decryptionFailed = false;
@@ -114,16 +120,19 @@ interface SyncParams {
 export async function sync(params?: SyncParams) {
   if (params?.reset) {
     console.log("Resetting journal cache");
+    // Replaced before anything is awaited, so that syncs already running stop
+    // writing to journalStore.
+    currentCache = emptyCache();
     await journalStore.clear();
     await journalStore.setItem("ts", 0);
-    cache = { journalsById: {}, journalsByPromptId: {}, ts: 0 };
   }
+  const cache = currentCache;
 
   console.log("Syncing journals");
   if (!isKeySet()) {
     console.log("No key set, returning empty cache");
     await queryClient.cancelQueries({ queryKey: "journal" });
-    return { journalsById: {}, journalsByPromptId: {}, ts: 0 };
+    return emptyCache();
   }
 
   if (!quill) {
@@ -132,13 +141,16 @@ export async function sync(params?: SyncParams) {
   }
 
   if (cache.ts === 0) {
-    await loadCache();
+    await loadCache(cache);
   }
 
-  return getJournals();
+  return getJournals(cache);
 }
 
-async function getJournals(cursor?: string) {
+async function getJournals(
+  cache: JournalCache,
+  cursor?: string
+): Promise<JournalCache> {
   store.dispatch(setNetworkStatus(NetworkStatus.pending));
   const { journals, ts, nextCursor } = await trpc.journal.getJournals.query({
     cursor,
@@ -150,18 +162,20 @@ async function getJournals(cursor?: string) {
       (j as CachedJournal).ciphertext = toArrayBuffer(j.ciphertext.data);
       (j as CachedJournal).iv = new Uint8Array(j.iv.data);
     }
-    journalStore.setItem(j.id, j);
-    await processJournal(j as CachedJournal);
+    if (cache === currentCache) journalStore.setItem(j.id, j);
+    await processJournal(j as CachedJournal, cache);
   }
 
   if (nextCursor) {
-    return getJournals(nextCursor);
+    return getJournals(cache, nextCursor);
   }
 
   cache.ts = ts;
   store.dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  await journalStore.setItem("ts", ts);
-  reportDecryptionFailures();
+  if (cache === currentCache) {
+    await journalStore.setItem("ts", ts);
+    reportDecryptionFailures();
+  }
   return cache;
 }
 
@@ -170,7 +184,7 @@ async function getJournals(cursor?: string) {
 const reportedFailures = new Set<string>();
 
 function reportDecryptionFailures() {
-  const encrypted = Object.values(cache.journalsById).filter(
+  const encrypted = Object.values(currentCache.journalsById).filter(
     (j) => j.ciphertext && j.iv && j.status !== JournalStatus.DELETED
   );
   const failed = encrypted.filter((j) => j.decryptionFailed);
@@ -200,7 +214,7 @@ function reportDecryptionFailures() {
 }
 
 export function getUndecryptableJournals() {
-  return Object.values(cache.journalsById).filter(
+  return Object.values(currentCache.journalsById).filter(
     (j) => j.decryptionFailed && j.status !== JournalStatus.DELETED
   );
 }

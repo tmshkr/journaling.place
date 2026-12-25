@@ -1,3 +1,4 @@
+import { JournalStatus } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
@@ -37,6 +38,23 @@ export const updatePassword = authorizedProcedure
     const session = mongoClient.startSession();
     try {
       await session.withTransaction(async () => {
+        // An entry the client left out would stay encrypted with the old key,
+        // and nothing could decrypt it once the salt is replaced.
+        const missing = await mongoClient
+          .db()
+          .collection("Journal")
+          .countDocuments(
+            {
+              authorId: userId,
+              status: { $ne: JournalStatus.DELETED },
+              _id: { $nin: journals.map(({ id }) => new ObjectId(id)) },
+            },
+            { session }
+          );
+        if (missing) {
+          throw new Error(`${missing} journals were not re-encrypted`);
+        }
+
         await mongoClient
           .db()
           .collection("User")

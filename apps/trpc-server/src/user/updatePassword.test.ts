@@ -11,7 +11,7 @@ let testUser: User;
 let caller;
 const session = mockDeep<ClientSession>();
 const userCollection = { updateOne: vi.fn() };
-const journalCollection = { bulkWrite: vi.fn() };
+const journalCollection = { bulkWrite: vi.fn(), countDocuments: vi.fn() };
 
 const buffer = (data: number[]) => ({ type: "Buffer", data });
 const input = {
@@ -38,6 +38,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  journalCollection.countDocuments.mockResolvedValue(0);
   mongoMock.startSession.mockReturnValue(session);
   session.withTransaction.mockImplementation(async (fn: any) => fn(session));
   mongoMock.db.mockReturnValue({
@@ -61,6 +62,17 @@ describe("updatePassword", () => {
       { session }
     );
     expect(session.endSession).toHaveBeenCalled();
+  });
+
+  it("saves nothing when an entry was not re-encrypted", async () => {
+    journalCollection.countDocuments.mockResolvedValue(1);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await expect(caller.user.updatePassword(input)).rejects.toBeInstanceOf(
+      TRPCError
+    );
+    expect(userCollection.updateOne).not.toHaveBeenCalled();
+    expect(journalCollection.bulkWrite).not.toHaveBeenCalled();
   });
 
   it("fails, rather than reporting success, when a write fails", async () => {
