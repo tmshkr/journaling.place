@@ -1,7 +1,19 @@
 import type { User } from "@prisma/client";
+import { betterAuth } from "better-auth";
+import { sharedAuthOptions } from "common/auth/options.ts";
+import { prisma } from "common/prisma/client.ts";
 
-// The web app, which runs Better Auth, is in the same container.
-const WEB_URL = "http://localhost:3000";
+// Only reads sessions. The web app signs users in (apps/web/src/auth/auth.ts).
+const options = sharedAuthOptions(prisma);
+const auth = betterAuth({
+  ...options,
+  session: {
+    ...options.session,
+    // A refreshed session needs a new cookie, which couldn't be sent to the
+    // browser from here.
+    disableSessionRefresh: true,
+  },
+});
 
 export interface Session {
   userId: string;
@@ -9,27 +21,20 @@ export interface Session {
   salt: Buffer | null;
 }
 
-/**
- * Asks the web app whose session the cookie belongs to. Only the web app runs
- * Better Auth, so its setup is in one place.
- */
+/** Whose session the cookie belongs to, or null if it isn't a valid one. */
 export async function getSession(cookie?: string): Promise<Session | null> {
   if (!cookie) return null;
 
-  // A refreshed session needs a new cookie, which couldn't be sent to the
-  // browser from here.
-  const res = await fetch(
-    `${WEB_URL}/api/auth/get-session?disableRefresh=true`,
-    { headers: { cookie } }
-  );
-  if (!res.ok) {
-    throw new Error(`Unable to get the session: ${res.status}`);
-  }
+  const result = await auth.api.getSession({
+    headers: new Headers({ cookie }),
+  });
+  if (!result) return null;
 
-  const body = await res.json();
-  if (!body?.user) return null;
-  const { id, salt } = body.user;
-  return { userId: id, salt: salt && Buffer.from(salt.data) };
+  const { userId } = result.session;
+  const { salt } = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+  });
+  return { userId, salt };
 }
 
 /**

@@ -11,6 +11,9 @@ export default defineConfig({
           root: "apps/trpc-server",
           include: ["src/**/*.test.ts"],
           setupFiles: ["common/prisma/mock.ts"],
+          // Prisma reads the root .env by itself. If a test ever got the real
+          // client, this keeps it away from the database named there.
+          env: { MONGO_URI: "mongodb://unit-tests.invalid/none" },
         },
       },
       { test: { name: "web", root: "apps/web", include: ["src/**/*.test.ts"] } },

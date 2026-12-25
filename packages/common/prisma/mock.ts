@@ -10,7 +10,7 @@ import { ObjectId } from "mongodb";
 
 export const prismaMock = mockDeep<PrismaClient>();
 
-vi.mock("common/prisma/client.ts", () => ({
+vi.mock("./client.ts", () => ({
   prisma: prismaMock,
 }));
 

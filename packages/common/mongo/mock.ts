@@ -4,6 +4,6 @@ import type { MongoClient } from "mongodb";
 
 export const mongoMock = mockDeep<MongoClient>();
 
-vi.mock("common/mongo/client.ts", () => ({
+vi.mock("./client.ts", () => ({
   mongoClient: mongoMock,
 }));

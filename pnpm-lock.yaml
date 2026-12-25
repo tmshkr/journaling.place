@@ -280,6 +280,9 @@ importers:
       '@trpc/server':
         specifier: ^10.43.1
         version: 10.43.3
+      better-auth:
+        specifier: ^1.7.32
+        version: 1.7.32(@prisma/client@5.5.2(prisma@5.5.2))(@types/react@18.2.34)(mongodb@6.2.0)(next@14.2.5(@babel/core@7.23.3(supports-color@5.5.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))(prisma@5.5.2)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(vitest@5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.0)(sass@1.69.5)))
       common:
         specifier: workspace:*
         version: link:../../packages/common
@@ -448,7 +451,11 @@ importers:
         specifier: ^2.115.0
         version: 2.115.0(constructs@10.3.0)
 
-  packages/common: {}
+  packages/common:
+    dependencies:
+      better-auth:
+        specifier: ^1.7.32
+        version: 1.7.32(@prisma/client@5.5.2(prisma@5.5.2))(@types/react@18.2.34)(mongodb@6.2.0)(next@14.2.5(@babel/core@7.23.3(supports-color@5.5.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))(prisma@5.5.2)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(vitest@5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.0)(sass@1.69.5)))
 
   packages/e2e:
     dependencies:
@@ -8234,6 +8241,37 @@ snapshots:
 
   balanced-match@1.0.2: {}
 
+  better-auth@1.7.32(@prisma/client@5.5.2(prisma@5.5.2))(@types/react@18.2.34)(mongodb@6.2.0)(next@14.2.5(@babel/core@7.23.3(supports-color@5.5.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))(prisma@5.5.2)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(vitest@5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.0)(sass@1.69.5))):
+    dependencies:
+      '@better-auth/core': 1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5)
+      '@better-auth/drizzle-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)
+      '@better-auth/kysely-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(kysely@0.29.10)
+      '@better-auth/memory-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)
+      '@better-auth/mongo-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(mongodb@6.2.0)
+      '@better-auth/prisma-adapter': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(@prisma/client@5.5.2(prisma@5.5.2))(prisma@5.5.2)
+      '@better-auth/telemetry': 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)
+      '@better-auth/utils': 0.5.3
+      '@better-fetch/fetch': 1.3.3
+      '@noble/ciphers': 2.5.0
+      '@noble/hashes': 2.5.1
+      better-call: 1.4.6(zod@4.6.7)
+      defu: 6.1.7
+      jose: 6.3.1
+      kysely: 0.29.10
+      nanostores: 1.5.5
+      zod: 4.6.7
+    optionalDependencies:
+      '@prisma/client': 5.5.2(prisma@5.5.2)
+      '@types/react': 18.2.34
+      mongodb: 6.2.0
+      next: 14.2.5(@babel/core@7.23.3(supports-color@5.5.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
+      prisma: 5.5.2
+      react: 18.2.0
+      react-dom: 18.2.0(react@18.2.0)
+      vitest: 5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.0)(sass@1.69.5))
+    transitivePeerDependencies:
+      - '@opentelemetry/api'
+
   better-auth@1.7.32(@prisma/client@5.5.2(prisma@5.5.2))(@types/react@18.2.34)(mongodb@6.2.0)(next@14.2.5(@babel/core@7.23.3(supports-color@7.2.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(sass@1.69.5))(prisma@5.5.2)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(vitest@5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.0)(sass@1.69.5))):
     dependencies:
       '@better-auth/core': 1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5)
@@ -10112,6 +10150,33 @@ snapshots:
       react: 18.2.0
       react-dom: 18.2.0(react@18.2.0)
 
+  next@14.2.5(@babel/core@7.23.3(supports-color@5.5.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0):
+    dependencies:
+      '@next/env': 14.2.5
+      '@swc/helpers': 0.5.5
+      busboy: 1.6.0
+      caniuse-lite: 1.0.30001651
+      graceful-fs: 4.2.11
+      postcss: 8.4.31
+      react: 18.2.0
+      react-dom: 18.2.0(react@18.2.0)
+      styled-jsx: 5.1.1(@babel/core@7.23.3(supports-color@5.5.0))(react@18.2.0)
+    optionalDependencies:
+      '@next/swc-darwin-arm64': 14.2.5
+      '@next/swc-darwin-x64': 14.2.5
+      '@next/swc-linux-arm64-gnu': 14.2.5
+      '@next/swc-linux-arm64-musl': 14.2.5
+      '@next/swc-linux-x64-gnu': 14.2.5
+      '@next/swc-linux-x64-musl': 14.2.5
+      '@next/swc-win32-arm64-msvc': 14.2.5
+      '@next/swc-win32-ia32-msvc': 14.2.5
+      '@next/swc-win32-x64-msvc': 14.2.5
+      '@playwright/test': 1.46.0
+    transitivePeerDependencies:
+      - '@babel/core'
+      - babel-plugin-macros
+    optional: true
+
   next@14.2.5(@babel/core@7.23.3(supports-color@7.2.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(sass@1.69.5):
     dependencies:
       '@next/env': 14.2.5
@@ -10889,6 +10954,14 @@ snapshots:
   strip-json-comments@3.1.1: {}
 
   strnum@1.0.5: {}
+
+  styled-jsx@5.1.1(@babel/core@7.23.3(supports-color@5.5.0))(react@18.2.0):
+    dependencies:
+      client-only: 0.0.1
+      react: 18.2.0
+    optionalDependencies:
+      '@babel/core': 7.23.3(supports-color@5.5.0)
+    optional: true
 
   styled-jsx@5.1.1(@babel/core@7.23.3(supports-color@7.2.0))(react@18.2.0):
     dependencies:

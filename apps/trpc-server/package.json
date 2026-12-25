@@ -12,6 +12,7 @@
   "dependencies": {
     "@trpc/client": "^10.43.1",
     "@trpc/server": "^10.43.1",
+    "better-auth": "^1.7.32",
     "common": "workspace:*",
     "eslint-config-custom": "workspace:*",
     "mailer": "workspace:*",
