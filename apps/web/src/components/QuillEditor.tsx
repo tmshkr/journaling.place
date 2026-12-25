@@ -185,7 +185,9 @@ export default function QuillEditor(props) {
       {/* The space at the bottom is for the new-entry button. */}
       <div className="column flex flex-col gap-2.5 pb-24 pt-2">
         {journal && (
-          <div className="flex items-center justify-between text-ink-muted">
+          // Its buttons follow the date, because the new-entry button can cover
+          // the right-hand end of the row.
+          <div className="flex items-center gap-2 text-ink-muted">
             <div
               className="inline-flex w-fit items-center gap-2"
               data-tooltip-id="tooltip"
@@ -201,19 +203,9 @@ export default function QuillEditor(props) {
               </p>
             </div>
             {journal.status === JournalStatus.TRASHED ? (
-              <div className="flex justify-end">
-                <button
-                  className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
-                  data-tooltip-id="tooltip"
-                  data-tooltip-html="Permanently Delete"
-                  data-tooltip-place="bottom"
-                  data-tooltip-variant="info"
-                  onClick={() => {
-                    deleteEntry(journal, autosaveRef.current, router, dispatch);
-                  }}
-                >
-                  <TrashIcon className="w-5" />
-                </button>
+              <div className="flex">
+                {/* First, where "Send to Trash" was, so that a double-click there
+                    can't delete the entry for good. */}
                 <button
                   className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
                   data-tooltip-id="tooltip"
@@ -225,6 +217,18 @@ export default function QuillEditor(props) {
                   }}
                 >
                   <ArchiveBoxIcon className="w-5" />
+                </button>
+                <button
+                  className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
+                  data-tooltip-id="tooltip"
+                  data-tooltip-html="Permanently Delete"
+                  data-tooltip-place="bottom"
+                  data-tooltip-variant="info"
+                  onClick={() => {
+                    deleteEntry(journal, autosaveRef.current, router, dispatch);
+                  }}
+                >
+                  <TrashIcon className="w-5" />
                 </button>
               </div>
             ) : (
