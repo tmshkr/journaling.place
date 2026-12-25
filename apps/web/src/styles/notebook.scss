@@ -1,0 +1,150 @@
+// What makes the app look like a notebook. Tailwind does the layout, with the
+// colours defined here.
+@use "themes" as *;
+@use "mixins" as *;
+
+@mixin theme($tokens) {
+  @each $name, $value in $tokens {
+    --#{$name}: #{$value};
+  }
+}
+
+:root {
+  color-scheme: light;
+  @include theme($light);
+}
+
+.dark {
+  color-scheme: dark;
+  @include theme($dark);
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--pen);
+  outline-offset: 2px;
+}
+
+.cover {
+  @include cover(var(--cover));
+
+  // The pen is too dark to see on the light theme's cover.
+  :focus-visible {
+    outline-color: currentColor;
+  }
+}
+
+.page {
+  @include page;
+}
+
+// The app's page. On phones it runs from edge to edge instead, under the
+// header (see AppShell).
+.page-from-desktop {
+  @include desktop {
+    @include page;
+  }
+}
+
+.sheet {
+  @include sheet;
+}
+
+.ruled {
+  @include ruled;
+}
+
+.ribbon {
+  width: 13px;
+  background: var(--ribbon);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 8px), 0 100%);
+}
+
+// Sticks out of the page next to the current link.
+.ribbon-tab {
+  width: 30px;
+  height: 12px;
+  background: var(--ribbon);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 7px 50%);
+}
+
+// The elastic that keeps the notebook closed.
+.band {
+  width: 14px;
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.5),
+    var(--ribbon) 18% 82%,
+    rgb(0 0 0 / 0.5)
+  );
+  box-shadow: 0 0 4px rgb(0 0 0 / 0.5);
+}
+
+// A line to write on.
+.field {
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ink-muted);
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--ink);
+  font-family: Literata, serif;
+  font-size: 18px;
+
+  &::placeholder {
+    color: var(--ink-muted);
+    opacity: 1;
+  }
+
+  &:focus {
+    border-color: var(--pen);
+    box-shadow: 0 1px 0 var(--pen);
+    outline: none;
+  }
+}
+
+.btn-primary,
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid;
+  border-radius: 6px;
+  font-size: 15px;
+  font-weight: 600;
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+.btn-primary {
+  border-color: var(--button);
+  background: var(--button);
+  color: var(--button-ink);
+
+  &:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+}
+
+.btn-secondary {
+  border-color: var(--ink-muted);
+  background: transparent;
+  color: var(--ink);
+
+  &:hover:not(:disabled) {
+    background: var(--paper-shade);
+  }
+}

@@ -106,7 +106,7 @@ export default function SignInPage() {
 function SignInCard({ title, children }) {
   return (
     <main className="mx-auto max-w-sm px-6 pt-[21vh] text-center">
-      <h1 className="neuton mb-6 text-2xl text-gray-900">{title}</h1>
+      <h1 className="font-print mb-6 text-2xl text-gray-900">{title}</h1>
       {children}
     </main>
   );

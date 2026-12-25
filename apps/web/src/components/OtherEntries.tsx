@@ -25,7 +25,7 @@ export function OtherEntries({ prompt, journal }) {
 
   return (
     <div className="my-12">
-      <h3 className="neuton text-center my-3 text-lg">More Responses</h3>
+      <h3 className="font-print text-center my-3 text-lg">More Responses</h3>
       <ul role="list" className="divide-y divide-gray-200">
         {relatedJournals
           .sort((a, b) => {

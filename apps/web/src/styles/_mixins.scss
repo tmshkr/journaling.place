@@ -1,0 +1,57 @@
+// The distance between ruled lines. Every line of an entry is this tall, so
+// that its text sits on the rules.
+$line: 32px;
+
+$desktop: 768px; // Tailwind's md
+
+@mixin desktop {
+  @media (min-width: $desktop) {
+    @content;
+  }
+}
+
+@mixin ruled {
+  line-height: $line;
+  background: linear-gradient(
+      transparent $line - 1px,
+      var(--rule) $line - 1px
+    )
+    0 -5px / 100% $line;
+}
+
+// The cover's fine grain.
+@mixin cover($color) {
+  background: radial-gradient(
+      rgb(255 255 255 / 0.028) 1px,
+      transparent 1.4px
+    )
+    0 0 / 5px 5px $color;
+  color: var(--cover-ink);
+}
+
+// A sheet of paper: square at the spine and round on the outside.
+@mixin sheet {
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 3px 18px 18px 3px;
+  box-shadow:
+    1px 1px 0 var(--page-edge),
+    3px 3px 0 var(--page-edge-far);
+}
+
+// A sheet bound into the notebook, in the shadow of its spine.
+@mixin page {
+  @include sheet;
+  position: relative;
+  overflow: clip; // hidden would stop the search bar from sticking
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    z-index: 12;
+    width: 26px;
+    background: linear-gradient(to right, rgb(0 0 0 / 0.16), transparent);
+    pointer-events: none;
+  }
+}

@@ -99,7 +99,7 @@ export default function SettingsPage() {
 
   return (
     <div className="m-12">
-      <h2 className="neuton text-xl mb-4">Email Notifications</h2>
+      <h2 className="font-print text-xl mb-4">Email Notifications</h2>
       {Object.keys(NotificationTopic).map((key) => {
         const topic = {
           prompt_of_the_day: {
@@ -132,7 +132,7 @@ export default function SettingsPage() {
       })}
 
       <form onSubmit={handleSubmit(onSubmit)} className="md:w-5/12">
-        <h2 className="neuton text-xl mb-4">Update Journal Password</h2>
+        <h2 className="font-print text-xl mb-4">Update Journal Password</h2>
         <label
           htmlFor="current_password"
           className={clsx("block text-sm font-medium text-gray-700", {
