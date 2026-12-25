@@ -3,8 +3,9 @@
   "private": true,
   "scripts": {
     "build": "turbo run build --filter='./apps/*' --cache-dir=.turbo --env-mode=loose",
-    "dev": "prisma db push && prisma db seed && turbo run dev --env-mode=loose",
-    "dev:web": "turbo run dev --filter=web --filter=trpc-server --env-mode=loose",
+    "dev": "pnpm run download-webllm --optional && prisma db push && prisma db seed && turbo run dev --env-mode=loose",
+    "dev:web": "pnpm run download-webllm --optional && turbo run dev --filter=web --filter=trpc-server --env-mode=loose",
+    "download-webllm": "node scripts/download-webllm-runtime.mjs",
     "docker:dev:up": "./scripts/docker-dev.sh up",
     "docker:dev:down": "./scripts/docker-dev.sh down",
     "docker:test": "docker compose -f docker-compose.yml -f docker-compose.test.yml up",

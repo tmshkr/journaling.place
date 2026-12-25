@@ -10,4 +10,9 @@ if [ ! -f "$env_file" ]; then
   echo "No .env.docker found, so using $env_file" >&2
 fi
 
+if [ "$1" = up ]; then
+  # Here, not in the container, which can't write to the mounted source.
+  node scripts/download-webllm-runtime.mjs --optional
+fi
+
 exec docker compose --env-file "$env_file" -f docker-compose.yml -f docker-compose.dev.yml "$@"
