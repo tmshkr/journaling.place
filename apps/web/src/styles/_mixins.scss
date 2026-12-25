@@ -10,29 +10,36 @@ $desktop: 768px; // Tailwind's md
   }
 }
 
+@mixin phone {
+  @media (max-width: $desktop - 0.02px) {
+    @content;
+  }
+}
+
 @mixin ruled {
   line-height: $line;
-  background: linear-gradient(
-      transparent $line - 1px,
-      var(--rule) $line - 1px
-    )
+  background: linear-gradient(transparent $line - 1px, var(--rule) $line - 1px)
     0 -5px / 100% $line;
 }
 
 // The cover's fine grain.
 @mixin cover($color) {
-  background: radial-gradient(
-      rgb(255 255 255 / 0.028) 1px,
-      transparent 1.4px
-    )
-    0 0 / 5px 5px $color;
+  background: radial-gradient(rgb(255 255 255 / 0.028) 1px, transparent 1.4px) 0
+    0 / 5px 5px $color;
   color: var(--cover-ink);
+  // The pen is too dark to see on the light theme's cover.
+  --focus: var(--cover-ink);
+}
+
+@mixin paper {
+  background: var(--paper);
+  color: var(--ink);
+  --focus: var(--pen);
 }
 
 // A sheet of paper: square at the spine and round on the outside.
 @mixin sheet {
-  background: var(--paper);
-  color: var(--ink);
+  @include paper;
   border-radius: 3px 18px 18px 3px;
   box-shadow:
     1px 1px 0 var(--page-edge),

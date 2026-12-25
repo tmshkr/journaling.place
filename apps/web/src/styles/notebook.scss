@@ -24,29 +24,44 @@ body {
   color: var(--ink);
 }
 
-:focus-visible {
-  outline: 2px solid var(--pen);
+// No specificity, so that utilities can change it.
+:where(:focus-visible) {
+  outline: 2px solid var(--focus, var(--pen));
   outline-offset: 2px;
 }
 
 .cover {
   @include cover(var(--cover));
-
-  // The pen is too dark to see on the light theme's cover.
-  :focus-visible {
-    outline-color: currentColor;
-  }
 }
 
 .page {
   @include page;
 }
 
-// The app's page. On phones it runs from edge to edge instead, under the
-// header (see AppShell).
-.page-from-desktop {
+// The app: on desktop, the page holds the header. On phones the header is part
+// of the cover, and the page starts below it and runs to the screen's edges.
+.shell-page {
   @include desktop {
     @include page;
+  }
+}
+
+.shell-header {
+  @include cover(var(--cover));
+  color: var(--cover-muted);
+
+  @include desktop {
+    @include paper;
+    color: var(--ink-muted);
+  }
+}
+
+.shell-main {
+  @include phone {
+    @include paper;
+    position: relative;
+    margin-right: 6px;
+    border-top-right-radius: 16px;
   }
 }
 

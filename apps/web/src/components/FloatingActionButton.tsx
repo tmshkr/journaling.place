@@ -1,6 +1,6 @@
 import { useAppDispatch } from "src/store";
 import { setModal } from "src/store/modal";
-import { PlusIcon } from "@heroicons/react/20/solid";
+import { PlusIcon } from "@heroicons/react/24/outline";
 
 export function FloatingActionButton() {
   const dispatch = useAppDispatch();
@@ -12,9 +12,10 @@ export function FloatingActionButton() {
     <button
       type="button"
       onClick={handleClick}
-      className="fixed bottom-0 right-0 p-3 m-5 rounded-full bg-indigo-600 text-white shadow-sm hover:bg-indigo-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-600"
+      aria-label="Create New Entry"
+      className="fixed bottom-[18px] right-6 z-10 grid h-14 w-14 place-items-center rounded-full bg-button text-button-ink shadow-lg hover:opacity-90 md:bottom-10 md:right-[42px]"
     >
-      <PlusIcon className="h-7 w-7" aria-hidden="true" />
+      <PlusIcon className="h-6 w-6" aria-hidden="true" />
     </button>
   );
 }

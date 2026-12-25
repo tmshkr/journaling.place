@@ -19,6 +19,7 @@ import { useSession } from "src/services/authClient";
 import { getPathRoot } from "src/utils/path";
 import { selectNetworkStatus, NetworkStatus } from "src/store/network";
 
+import { NotebookIcon } from "./NotebookIcon";
 import { SearchBar } from "./SearchBar";
 import { SearchResults } from "./SearchResults";
 import { FloatingActionButton } from "src/components/FloatingActionButton";
@@ -26,13 +27,8 @@ import { FloatingActionButton } from "src/components/FloatingActionButton";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { logout } from "src/services/auth";
-import journalIcon from "public/favicon-32x32.png";
 
 import styles from "./AppShell.module.css";
-
-function classNames(...classes) {
-  return classes.filter(Boolean).join(" ");
-}
 
 export function AppShell({ children }) {
   const spinnerTimeoutRef: any = useRef(null);
@@ -60,28 +56,28 @@ export function AppShell({ children }) {
     pending: (
       <ArrowPathIcon
         data-test="network-pending"
-        className={clsx("h-6 w-6", styles.spinning)}
+        className={clsx("h-[22px] w-[22px]", styles.spinning)}
         aria-hidden="true"
       />
     ),
     succeeded: (
       <CloudIcon
         data-test="network-succeeded"
-        className="h-6 w-6"
+        className="h-[22px] w-[22px]"
         aria-hidden="true"
       />
     ),
     idle: (
       <CloudIcon
         data-test="network-idle"
-        className="h-6 w-6"
+        className="h-[22px] w-[22px]"
         aria-hidden="true"
       />
     ),
     failed: (
       <ExclamationCircleIcon
         data-test="network-error"
-        className="h-6 w-6"
+        className="h-[22px] w-[22px]"
         aria-hidden="true"
       />
     ),
@@ -117,7 +113,7 @@ export function AppShell({ children }) {
   ];
 
   return (
-    <div data-test="app-shell">
+    <div data-test="app-shell" className="cover min-h-screen">
       <Transition.Root show={sidebarOpen} as={Fragment}>
         <Dialog
           as="div"
@@ -133,7 +129,7 @@ export function AppShell({ children }) {
             leaveFrom="opacity-100"
             leaveTo="opacity-0"
           >
-            <div className="fixed inset-0 bg-gray-600 bg-opacity-75" />
+            <div className="fixed inset-0 bg-scrim" />
           </Transition.Child>
 
           <div className="fixed inset-0 z-40 flex">
@@ -146,155 +142,120 @@ export function AppShell({ children }) {
               leaveFrom="translate-x-0"
               leaveTo="-translate-x-full"
             >
-              <Dialog.Panel className="relative flex w-full max-w-xs flex-1 flex-col bg-white pt-5 pb-4">
-                <Transition.Child
-                  as={Fragment}
-                  enter="ease-in-out duration-300"
-                  enterFrom="opacity-0"
-                  enterTo="opacity-100"
-                  leave="ease-in-out duration-300"
-                  leaveFrom="opacity-100"
-                  leaveTo="opacity-0"
+              <Dialog.Panel className="cover relative flex w-[290px] max-w-[calc(100vw-56px)] flex-col rounded-r-[18px]">
+                <button
+                  type="button"
+                  className="absolute -right-[50px] top-2 grid h-11 w-11 place-items-center rounded-full"
+                  onClick={() => setSidebarOpen(false)}
                 >
-                  <div className="absolute top-0 right-0 -mr-12 pt-2">
-                    <button
-                      type="button"
-                      className="ml-1 flex h-10 w-10 items-center justify-center rounded-full focus:outline-none focus:ring-2 focus:ring-inset focus:ring-white"
-                      onClick={() => setSidebarOpen(false)}
-                    >
-                      <span className="sr-only">Close sidebar</span>
-                      <XMarkIcon
-                        className="h-6 w-6 text-white"
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </div>
-                </Transition.Child>
-                <div className="flex flex-shrink-0 items-center px-4">
-                  {/* <img
-                      className="h-8 w-auto"
-                      src="https://tailwindui.com/img/logos/mark.svg?color=indigo&shade=600"
-                      alt="Your Company"
-                    /> */}
-                  <img className="inline pr-2" alt="" src={journalIcon.src} />
-                  <h1>journaling.place</h1>
-                </div>
-                <div className="mt-5 h-0 flex-1 overflow-y-auto">
-                  <nav className="space-y-1 px-2">
-                    {navigation.map((item) => (
-                      <Link
-                        key={item.name}
-                        href={item.href ? item.href : "#"}
-                        onClick={() => {
-                          if (item.onClick) item.onClick();
-                          setSidebarOpen(false);
-                        }}
-                        className={classNames(
-                          item.current
-                            ? "bg-gray-100 text-gray-900"
-                            : "text-gray-600 hover:bg-gray-50 hover:text-gray-900",
-                          "group flex items-center px-2 py-2 text-base font-medium rounded-md"
-                        )}
-                      >
-                        <item.icon
-                          className={classNames(
-                            item.current
-                              ? "text-gray-500"
-                              : "text-gray-400 group-hover:text-gray-500",
-                            "mr-4 flex-shrink-0 h-6 w-6"
-                          )}
-                          aria-hidden="true"
-                        />
-                        {item.name}
-                      </Link>
-                    ))}
-                  </nav>
+                  <span className="sr-only">Close sidebar</span>
+                  <XMarkIcon className="h-6 w-6" aria-hidden="true" />
+                </button>
+                <div className="flex flex-1 flex-col gap-6 overflow-y-auto pl-5 pt-[22px]">
+                  <Brand />
+                  <Navigation
+                    items={navigation}
+                    onNavigate={() => setSidebarOpen(false)}
+                  />
                 </div>
               </Dialog.Panel>
             </Transition.Child>
-            <div className="w-14 flex-shrink-0" aria-hidden="true">
-              {/* Dummy element to force sidebar to shrink to fit close icon */}
-            </div>
           </div>
         </Dialog>
       </Transition.Root>
 
-      {/* Static sidebar for desktop */}
-      <div className="hidden md:fixed md:inset-y-0 md:flex md:w-64 md:flex-col">
-        {/* Sidebar component, swap this element with another sidebar if you like */}
-        <div className="flex flex-grow flex-col overflow-y-auto border-r border-gray-200 bg-white pt-5">
-          <div className="flex flex-shrink-0 items-center px-4">
-            <Link href="/">
-              <img className="inline pr-2" alt="" src={journalIcon.src} />
-              <h1 className="inline h-8 w-auto">journaling.place</h1>
-            </Link>
-          </div>
-          <div className="mt-5 flex flex-grow flex-col">
-            <nav className="flex-1 space-y-1 px-2 pb-4">
-              {navigation.map((item) => (
-                <Link
-                  key={item.name}
-                  href={item.href ? item.href : "#"}
-                  onClick={() => {
-                    if (item.onClick) item.onClick();
-                  }}
-                  className={classNames(
-                    item.current
-                      ? "bg-gray-100 text-gray-900"
-                      : "text-gray-600 hover:bg-gray-50 hover:text-gray-900",
-                    "group flex items-center px-2 py-2 text-sm font-medium rounded-md"
-                  )}
-                >
-                  <item.icon
-                    className={classNames(
-                      item.current
-                        ? "text-gray-500"
-                        : "text-gray-400 group-hover:text-gray-500",
-                      "mr-3 flex-shrink-0 h-6 w-6"
-                    )}
-                    aria-hidden="true"
-                  />
-                  {item.name}
-                </Link>
-              ))}
-            </nav>
-          </div>
-        </div>
+      <div className="fixed inset-y-0 hidden w-56 flex-col gap-7 overflow-y-auto pb-6 pl-6 pt-[26px] md:flex">
+        <Brand />
+        <Navigation items={navigation} />
       </div>
-      <div className="flex flex-1 flex-col md:pl-64">
-        <div className={"sticky top-0 left-0 right-0 bg-white shadow z-10"}>
-          <div className="flex h-16 flex-shrink-0">
+
+      <div className="md:py-3 md:pl-56 md:pr-3.5">
+        <div className="shell-page flex min-h-screen flex-col md:min-h-[calc(100vh-24px)]">
+          <div
+            className={clsx(
+              "shell-header sticky top-0 z-20 flex items-center gap-1 px-1.5 py-2 md:gap-4 md:pb-0 md:pl-10 md:pr-6 md:pt-2.5",
+              // Search results cover the ribbon.
+              searchResults.length === 0 && "md:z-10",
+            )}
+          >
             <button
               type="button"
-              className="border-r border-gray-200 px-4 text-gray-500 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-indigo-500 md:hidden"
+              className="grid h-11 w-11 flex-none place-items-center rounded-md text-cover-ink md:hidden"
               onClick={() => setSidebarOpen(true)}
             >
               <span className="sr-only">Open sidebar</span>
-              <Bars3BottomLeftIcon className="h-6 w-6" aria-hidden="true" />
+              <Bars3BottomLeftIcon
+                className="h-[22px] w-[22px]"
+                aria-hidden="true"
+              />
             </button>
-            <div className="flex flex-1 justify-between px-4">
-              <SearchBar {...{ search, setSearch, setSearchResults, user }} />
-              <div className="ml-4 flex items-center md:ml-6">
-                <button
-                  type="button"
-                  data-test="network-status"
-                  className="rounded-full bg-white p-1 text-gray-400 hover:text-gray-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-                >
-                  <span className="sr-only">View notifications</span>
-                  {statusIcons[statusIcon]}
-                </button>
-              </div>
-            </div>
+            <SearchBar {...{ search, setSearch, setSearchResults, user }} />
+            {/* Keeps the search field clear of the ribbon. */}
+            <div className="hidden w-24 flex-none md:block" />
+            <button
+              type="button"
+              data-test="network-status"
+              className="grid h-11 w-11 flex-none place-items-center rounded-md"
+            >
+              <span className="sr-only">View notifications</span>
+              {statusIcons[statusIcon]}
+            </button>
+
+            <SearchResults
+              {...{ search, setSearch, searchResults, setSearchResults }}
+            />
           </div>
 
-          <SearchResults
-            {...{ search, setSearch, searchResults, setSearchResults }}
-          />
+          <main className="shell-main flex flex-1 flex-col">{children}</main>
+          <FloatingActionButton />
         </div>
-
-        <main>{children}</main>
-        <FloatingActionButton />
       </div>
     </div>
+  );
+}
+
+function Brand() {
+  return (
+    <Link
+      href="/"
+      className="flex flex-none items-center gap-3 self-start rounded-sm"
+    >
+      <NotebookIcon className="flex-none" />
+      <h1 className="font-print text-2xl leading-7">journaling.place</h1>
+    </Link>
+  );
+}
+
+function Navigation({
+  items,
+  onNavigate,
+}: {
+  items: any[];
+  onNavigate?: () => void;
+}) {
+  return (
+    <nav aria-label="Main" className="flex flex-col gap-0.5">
+      {items.map((item) => (
+        <Link
+          key={item.name}
+          href={item.href ? item.href : "#"}
+          aria-current={item.current ? "page" : undefined}
+          onClick={() => {
+            item.onClick?.();
+            onNavigate?.();
+          }}
+          className={clsx(
+            "flex h-11 items-center gap-3 rounded-l-md text-[15px] -outline-offset-2 hover:text-cover-ink",
+            item.current ? "font-semibold text-cover-ink" : "text-cover-muted",
+          )}
+        >
+          <item.icon className="h-5 w-5 flex-none" aria-hidden="true" />
+          {item.name}
+          {item.current && (
+            <span className="ribbon-tab ml-auto" aria-hidden="true" />
+          )}
+        </Link>
+      ))}
+    </nav>
   );
 }
