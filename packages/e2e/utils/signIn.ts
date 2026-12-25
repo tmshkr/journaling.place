@@ -18,6 +18,11 @@ export async function requestMagicLink(
   const { TEST_USER_EMAIL } = process.env;
   if (!TEST_USER_EMAIL) throw new Error("TEST_USER_EMAIL is not defined");
 
+  const links = mongoClient.db().collection("testing");
+  // An interrupted run can leave a link behind, which would be read below
+  // before the new one is written.
+  await links.deleteOne({ _id: TEST_USER_EMAIL as any });
+
   await page.goto("/signin");
   await page.getByLabel("Email").fill(TEST_USER_EMAIL);
   await page.locator("[type=submit]").click();
@@ -25,10 +30,7 @@ export async function requestMagicLink(
   // The link is written while the request is handled, so it may not be
   // there the moment the click returns.
   for (let attempt = 0; attempt < 20; attempt++) {
-    const doc = await mongoClient
-      .db()
-      .collection("testing")
-      .findOneAndDelete({ _id: TEST_USER_EMAIL as any });
+    const doc = await links.findOneAndDelete({ _id: TEST_USER_EMAIL as any });
     if (doc) return doc.url;
     await new Promise((r) => setTimeout(r, 250));
   }
