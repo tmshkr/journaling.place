@@ -6,38 +6,36 @@ You can use it at https://journaling.place or self-host.
 
 ## Getting Started
 
-See [.env.example](.env.example) for the necessary environment variables.
+### Local development with Docker
 
-### Local MongoDB (macOS)
+Install Docker with Compose and [pnpm](https://pnpm.io/installation).
+Docker starts the app, a MongoDB replica set, and Mailpit.
 
-🔁 Prisma needs MongoDB to run as a replica set, because it uses transactions. A
-single-node replica set is enough:
+1. Create `.env.docker` in the repository root with these three variables.
+   Run `openssl rand -hex 32` twice and use a different result for each secret.
 
-1. Install MongoDB and the shell:
+   ```dotenv
+   BETTER_AUTH_SECRET=<first result>
+   EMAIL_SECRET=<second result>
+   EMAIL_FROM=hello@example.com
+   ```
+
+2. From the repository root, start the stack:
 
    ```bash
-   brew tap mongodb/brew
-   brew trust --formula mongodb/brew/mongodb-community
-   brew trust --formula mongodb/brew/mongodb-database-tools  # a dependency
-   brew install mongodb/brew/mongodb-community mongosh
+   pnpm run docker:dev
    ```
 
-2. Add a replica set name to `$(brew --prefix)/etc/mongod.conf`:
+3. Open [Journaling Place](http://localhost:8080) and request a sign-in link.
+   Find it in [Mailpit](http://localhost:8025), which captures outgoing email.
 
-   ```yaml
-   replication:
-     replSetName: rs0
-   ```
+> [!NOTE]
+> If you set `TEST_USER_EMAIL`, sign-in links for that address go to MongoDB’s
+> `testing` collection instead (used in e2e tests).
 
-3. Start it, then initiate the replica set once:
-
-   ```bash
-   brew services start mongodb-community
-   mongosh --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
-   ```
-
-4. Install [pnpm](https://pnpm.io/installation), then run `pnpm install`.
-
-5. Set `MONGO_URI=mongodb://localhost/jp-dev` in `.env`, then run `pnpm run dev`.
-
-Check it with `mongosh --eval 'rs.status().members[0].stateStr'`, which should print `PRIMARY`.
+> [!TIP]
+> After changing dependencies, rebuild the image and refresh the `node_modules` volumes:
+>
+> ```bash
+> pnpm run docker:dev --build -V
+> ```
