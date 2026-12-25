@@ -9,6 +9,13 @@ RUN apt-get update -y && apt-get install -y openssl curl jq git procps
 RUN groupadd -r docker && useradd -m -r -g docker docker
 WORKDIR /app
 
+# The AI models' runtime files. In a stage of their own, so that a build only
+# downloads them again when they change.
+FROM base AS webllm-runtime
+COPY apps/web/src/services/webllmRuntime.json apps/web/src/services/
+COPY scripts/download-webllm-runtime.mjs scripts/
+RUN node scripts/download-webllm-runtime.mjs
+
 FROM base AS deps
 
 # pnpm switches to the version package.json pins. Only some workspaces are
@@ -53,6 +60,8 @@ FROM base AS runner
 # https://pm2.keymetrics.io/docs/usage/docker-pm2-nodejs/
 RUN npm install -g pm2@7
 COPY --from=caddy /caddy /usr/local/bin/caddy
+# Straight to where the built web app looks, which keeps them out of the turbo cache.
+COPY --from=webllm-runtime --chown=docker:docker /app/apps/web/public/webllm/ apps/web/.next/standalone/apps/web/public/webllm/
 COPY --from=builder --chown=docker:docker /app/build_output/ ./
 USER docker
 ENV ROOT_DIR=/app
