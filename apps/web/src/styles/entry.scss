@@ -82,6 +82,7 @@ $text-width: 632px;
     }
 
     .ql-code-block-container {
+      margin: 0;
       padding: 0 10px;
       background: var(--paper-shade);
       color: var(--ink);
@@ -200,6 +201,10 @@ $text-width: 632px;
     background: var(--paper);
     box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
     color: var(--ink);
+
+    a {
+      color: var(--pen);
+    }
 
     input[type="text"] {
       border-color: var(--ink-muted);

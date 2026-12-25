@@ -152,7 +152,7 @@ export function AppShell({ children }) {
                   <XMarkIcon className="h-6 w-6" aria-hidden="true" />
                 </button>
                 <div className="flex flex-1 flex-col gap-6 overflow-y-auto pl-5 pt-[22px]">
-                  <Brand />
+                  <Brand onNavigate={() => setSidebarOpen(false)} />
                   <Navigation
                     items={navigation}
                     onNavigate={() => setSidebarOpen(false)}
@@ -214,10 +214,11 @@ export function AppShell({ children }) {
   );
 }
 
-function Brand() {
+function Brand({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <Link
       href="/"
+      onClick={onNavigate}
       className="flex flex-none items-center gap-3 self-start rounded-sm"
     >
       <NotebookIcon className="flex-none" />
