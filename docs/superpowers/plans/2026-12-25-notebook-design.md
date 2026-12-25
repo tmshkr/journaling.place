@@ -10,6 +10,8 @@
 
 **Spec:** the Design canvas [Journaling Place notebook redesign](https://claude.ai/artifact/KwoHeEdhEXGBkac9SbrCxL), approved 2026-12-25. It's private to its owner. Each task names its boards (`project/<name>.dc.html`); read them for spacing and copy. Where this plan and a board differ, follow the plan.
 
+> **Changed during the build (2026-12-25):** entries sit on plain paper, without ruled lines, at the user's request. Ignore `.ruled`, the ruling and `ruling.spec.ts` below. The canvas still shows the lines.
+
 ## Global Constraints
 
 - **Look only.** Encryption, sync, autosave, risk check and routing don't change. Keep the app's copy, every `data-test`, `id`, `aria-label` and `data-tooltip-html`: the e2e tests use them.

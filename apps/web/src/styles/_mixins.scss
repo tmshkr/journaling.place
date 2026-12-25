@@ -1,7 +1,3 @@
-// The distance between ruled lines. Every line of an entry is this tall, so
-// that its text sits on the rules.
-$line: 32px;
-
 $desktop: 768px; // Tailwind's md
 
 @mixin desktop {
@@ -14,12 +10,6 @@ $desktop: 768px; // Tailwind's md
   @media (max-width: $desktop - 0.02px) {
     @content;
   }
-}
-
-@mixin ruled {
-  line-height: $line;
-  background: linear-gradient(transparent $line - 1px, var(--rule) $line - 1px)
-    0 -5px / 100% $line;
 }
 
 // The cover's fine grain.

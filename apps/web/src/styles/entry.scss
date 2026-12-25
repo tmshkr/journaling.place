@@ -1,13 +1,14 @@
-// The editor, on ruled paper. Quill's own markup can't take Tailwind classes.
+// The editor. Quill's own markup can't take Tailwind classes.
 //
 // Quill's stylesheet loads after this one, so these selectors have to be more
 // specific than its own. That's why .entry is doubled.
 @use "mixins" as *;
 
+$line: 32px;
 $text-width: 632px;
 
 .entry.entry {
-  // Centres the text on the ruling, which runs from edge to edge.
+  // Centres the text on the page.
   --entry-inset: max(22px, calc((100% - #{$text-width}) / 2));
   display: flex;
   flex: 1;
@@ -23,16 +24,15 @@ $text-width: 632px;
     flex-direction: column;
     height: auto;
     border: 0;
-    border-top: 1px solid var(--rule);
     font: inherit;
   }
 
   .ql-editor {
-    @include ruled;
     flex: 1;
     height: auto;
     overflow-y: visible;
-    padding: 0 var(--entry-inset);
+    padding: 8px var(--entry-inset) 0;
+    line-height: $line;
     font-family: Literata, serif;
     font-size: 17px;
     // A long word or link would make the page scroll sideways.
@@ -42,8 +42,7 @@ $text-width: 632px;
       font-size: 18px;
     }
 
-    // Each block has to be a whole number of lines tall, or everything after
-    // it leaves the ruling.
+    // Evenly spaced lines, whatever is in them.
     > * {
       margin-top: 0;
       margin-bottom: 0;

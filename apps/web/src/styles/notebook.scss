@@ -69,10 +69,6 @@ body {
   @include sheet;
 }
 
-.ruled {
-  @include ruled;
-}
-
 .ribbon {
   width: 13px;
   background: var(--ribbon);
