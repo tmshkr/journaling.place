@@ -33,6 +33,7 @@ yarn-error.log*
 .turbo
 
 *.env
+.env.docker
 
 efs
 tests-examples
