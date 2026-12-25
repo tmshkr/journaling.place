@@ -5,8 +5,7 @@ import { useForm } from "react-hook-form";
 import { clsx } from "clsx";
 import { Toggle } from "src/components/settings/Toggle";
 import { useRouter } from "next/router";
-import { useSession } from "next-auth/react";
-import { CustomSession } from "src/types";
+import { useSession } from "src/services/authClient";
 import { trpc } from "src/services/trpc";
 
 import { changePassword } from "src/services/crypto";
@@ -18,7 +17,7 @@ export enum SettingsStatus {
 }
 
 export default function SettingsPage() {
-  const session = useSession().data as CustomSession;
+  const { user } = useSession();
   const router = useRouter();
   const [status, setStatus] = useState(SettingsStatus.READY);
   const { register, handleSubmit, formState, setError, setFocus, setValue } =
@@ -95,7 +94,7 @@ export default function SettingsPage() {
   }
 
   const emailNotifications = new Set<NotificationTopic>(
-    session.user.emailNotifications
+    user!.emailNotifications
   );
 
   return (
@@ -126,7 +125,7 @@ export default function SettingsPage() {
               } else {
                 emailNotifications.delete(key as NotificationTopic);
               }
-              session.user.emailNotifications = Array.from(emailNotifications);
+              user!.emailNotifications = Array.from(emailNotifications);
             }}
           />
         );

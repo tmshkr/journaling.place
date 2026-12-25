@@ -1,19 +1,25 @@
 import { Page } from "@playwright/test";
 import { MongoClient } from "mongodb";
 
-/**
- * Signs the test user in with a magic link. Outside production,
- * sendVerificationRequest writes the link for TEST_USER_EMAIL to the
- * `testing` collection instead of emailing it.
- */
+/** Signs the test user in with a magic link. */
 export async function signIn(page: Page, mongoClient: MongoClient) {
+  await page.goto(await requestMagicLink(page, mongoClient));
+}
+
+/**
+ * Asks for a magic link on the sign-in page and returns it. The app's
+ * sendMagicLink writes the link for TEST_USER_EMAIL to the `testing`
+ * collection instead of emailing it.
+ */
+export async function requestMagicLink(
+  page: Page,
+  mongoClient: MongoClient
+): Promise<string> {
   const { TEST_USER_EMAIL } = process.env;
   if (!TEST_USER_EMAIL) throw new Error("TEST_USER_EMAIL is not defined");
 
-  await page.goto("/api/auth/signin");
-  await page
-    .locator("[id=input-email-for-email-provider]")
-    .fill(TEST_USER_EMAIL);
+  await page.goto("/signin");
+  await page.getByLabel("Email").fill(TEST_USER_EMAIL);
   await page.locator("[type=submit]").click();
 
   // The link is written while the request is handled, so it may not be
@@ -23,10 +29,7 @@ export async function signIn(page: Page, mongoClient: MongoClient) {
       .db()
       .collection("testing")
       .findOneAndDelete({ _id: TEST_USER_EMAIL as any });
-    if (doc) {
-      await page.goto(doc.url);
-      return;
-    }
+    if (doc) return doc.url;
     await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error(`No magic link found for ${TEST_USER_EMAIL}`);

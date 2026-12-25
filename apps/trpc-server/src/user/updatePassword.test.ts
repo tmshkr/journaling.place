@@ -29,7 +29,7 @@ beforeAll(async () => {
     data: { email: "test@journaling.place" },
   });
   caller = appRouter.createCaller({
-    token: { sub: testUser.id, user: { salt: { data: null } } },
+    session: { userId: testUser.id, salt: null },
     prisma: prismaMock,
     mongoClient: mongoMock,
   });

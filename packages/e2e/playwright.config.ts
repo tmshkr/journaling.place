@@ -33,7 +33,9 @@ const config: PlaywrightTestConfig = {
     actionTimeout: 0,
     /* Base URL to use in actions like `await page.goto('/')`. */
     baseURL:
-      process.env.NGROK_URL || process.env.BASE_URL || process.env.NEXTAUTH_URL,
+      process.env.NGROK_URL ||
+      process.env.BASE_URL ||
+      process.env.BETTER_AUTH_URL,
     storageState: "storageState.json",
     ignoreHTTPSErrors: true,
     /* Use a preinstalled Chromium instead of Playwright's own download, if set. */

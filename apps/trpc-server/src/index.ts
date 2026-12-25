@@ -1,5 +1,6 @@
 import { initTRPC, TRPCError } from "@trpc/server";
 import { Context } from "./context";
+import { hasCurrentSalt } from "./session";
 
 const t = initTRPC.context<Context>().create();
 
@@ -11,22 +12,16 @@ export const authorizedProcedure = publicProcedure.use(
   middleware(async (opts) => {
     try {
       const { ctx } = opts;
-      const { token, prisma } = ctx;
-      if (!token) {
-        throw new TRPCError({ code: "UNAUTHORIZED", message: "No token" });
+      const { session, prisma } = ctx;
+      if (!session) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "No session" });
       }
-      const { sub } = token;
       const user = await prisma.user.findUniqueOrThrow({
-        where: { id: sub },
+        where: { id: session.userId },
       });
 
-      // Check that the token's salt is correct
-      if (user.salt) {
-        for (let i = 0; i < user.salt.length; i++) {
-          if (user.salt[i] !== (token as any).user.salt.data[i]) {
-            throw new TRPCError({ code: "UNAUTHORIZED", message: "Bad salt" });
-          }
-        }
+      if (!hasCurrentSalt(session, user)) {
+        throw new TRPCError({ code: "UNAUTHORIZED", message: "Bad salt" });
       }
 
       return opts.next({

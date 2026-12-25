@@ -5,10 +5,12 @@ import "quill/dist/quill.snow.css";
 
 import { setLoading } from "src/store/loading";
 
-import { signIn } from "next-auth/react";
+import { useRouter } from "next/router";
+import Link from "next/link";
 
 export default function DemoEditor({ dispatch, loading }) {
   const quillRef: any = useRef(null);
+  const { asPath } = useRouter();
 
   useEffect(() => {
     if (!quillRef.current) {
@@ -34,18 +36,13 @@ export default function DemoEditor({ dispatch, loading }) {
     <>
       <div id="editor" style={{ fontSize: "15px" }} className="min-h-[60vh]" />
       <div className="text-center my-3">
-        <a
-          role="button"
+        <Link
           className="btn-primary my-3"
           data-test="sign-in-button"
-          href={`/api/auth/signin`}
-          onClick={(e) => {
-            e.preventDefault();
-            signIn();
-          }}
+          href={{ pathname: "/signin", query: { callbackURL: asPath } }}
         >
           Sign In
-        </a>
+        </Link>
         <p>
           Sign in to save your journal to the cloud <br />
           with end-to-end encryption.

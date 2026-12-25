@@ -14,10 +14,7 @@ beforeAll(async () => {
   });
 
   caller = appRouter.createCaller({
-    token: {
-      sub: testUser.id,
-      user: { salt: { data: testUser.salt || null } },
-    },
+    session: { userId: testUser.id, salt: testUser.salt },
     prisma: prismaMock,
     mongoClient: mongoMock,
   });

@@ -172,6 +172,11 @@ it was deployed with, because each commit pins a `pulumi/stacks` commit.
    from the old commit, pin the current `pulumi/stacks` commit there, and deploy
    that branch in step 3.
 
+   ⚠️ Commits from before the move to Better Auth read `jp:nextauthSecret`, which
+   the current config calls `jp:betterAuthSecret`. If you pin the current config
+   on such a commit, rename the key back first. Everyone has to sign in again
+   after rolling back past that change, but no entries are lost.
+
 3. Deploy the tag, and approve the run on GitHub. The build is skipped if that
    version's image is still on Docker Hub:
 
@@ -314,8 +319,8 @@ The app's:
 | `domain` | `TARGET_DOMAIN` | yes | — | Host served; names the Ingress |
 | `ingressEnabled` | `INGRESS_ENABLED` | no | `true` | |
 | `ingressClassName` | `INGRESS_CLASS_NAME` | no | `cloudflare-tunnel` | |
-| `nextauthUrl` | `NEXTAUTH_URL` | no | `https://<domain>` | |
-| `nextauthSecret` | `NEXTAUTH_SECRET` | yes (secret) | — | |
+| `betterAuthUrl` | `BETTER_AUTH_URL` | no | `https://<domain>` | |
+| `betterAuthSecret` | `BETTER_AUTH_SECRET` | yes (secret) | — | |
 | `mongoUri` | `MONGO_URI` | yes (secret) | — | MongoDB connection string |
 | `emailFrom` | `EMAIL_FROM` | yes | — | |
 | `emailSecret` | `EMAIL_SECRET` | yes (secret) | — | |

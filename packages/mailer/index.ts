@@ -1,7 +1,7 @@
 import Email from "email-templates";
-import { encode } from "next-auth/jwt";
 import { resolve } from "path";
 import { createTransport } from "nodemailer";
+import { createUnsubscribeToken } from "./unsubscribeToken";
 const transport = createTransport(process.env.EMAIL_SERVER);
 
 const rootDir = process.env.ROOT_DIR!;
@@ -47,16 +47,13 @@ export async function sendWelcomeEmail(emailTo: string) {
 
 // Fails if the email can't be sent.
 export async function sendPromptOfTheDay(emailTo: string, prompt) {
-  const token = await encode({
-    token: { email: emailTo },
-    secret: process.env.EMAIL_SECRET!,
-  });
+  const token = await createUnsubscribeToken(emailTo);
 
   const email = new Email({
     message: {
       from: "Journaling Place <hi@journaling.place>",
       headers: {
-        "List-Unsubscribe": `<${process.env.NEXTAUTH_URL}/api/email/unsubscribe?topic=prompt_of_the_day&token=${token}>`,
+        "List-Unsubscribe": `<${process.env.BETTER_AUTH_URL}/api/email/unsubscribe?topic=prompt_of_the_day&token=${token}>`,
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
       },
     },
@@ -86,7 +83,7 @@ export async function sendPromptOfTheDay(emailTo: string, prompt) {
     locals: {
       prompt,
       token,
-      url: process.env.NEXTAUTH_URL,
+      url: process.env.BETTER_AUTH_URL,
     },
   });
   console.log({ response, envelope, messageId });

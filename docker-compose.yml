@@ -18,7 +18,7 @@ services:
       # http://localhost:8025.
       EMAIL_SERVER: smtp://mailpit:1025
       # The URL the browser uses: Caddy on port 8080, not Next.js on 3000.
-      NEXTAUTH_URL: http://localhost:8080
+      BETTER_AUTH_URL: http://localhost:8080
     healthcheck:
       test: "curl -f http://app:3000 || exit 1"
       interval: 30s

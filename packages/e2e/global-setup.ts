@@ -4,7 +4,7 @@ import { enterJournalPassword } from "./utils/enterJournalPassword";
 import { signIn } from "./utils/signIn";
 
 const { TEST_USER_EMAIL } = process.env;
-const baseURL = new URL(process.env.BASE_URL || process.env.NEXTAUTH_URL);
+const baseURL = new URL(process.env.BASE_URL || process.env.BETTER_AUTH_URL);
 
 async function checkVersion(baseURL: URL) {
   const maxAttempts = 100;

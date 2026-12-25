@@ -1,5 +1,5 @@
 import { mongoClient } from "src/lib/mongo";
-import { decode } from "next-auth/jwt";
+import { readUnsubscribeToken } from "mailer/unsubscribeToken";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createRouter } from "next-connect";
 import { z } from "zod";
@@ -16,16 +16,9 @@ async function handleToken(token: string) {
   }
 
   try {
-    const decodedToken = await decode({
-      token: token as string,
-      secret: process.env.EMAIL_SECRET!,
-    });
-    if (!decodedToken) throw new Error("Token is not valid");
-    z.object({
-      email: z.string().email(),
-    }).parse(decodedToken);
-
-    return decodedToken;
+    return z
+      .object({ email: z.string().email() })
+      .parse(await readUnsubscribeToken(token));
   } catch (err) {
     throw createError.BadRequest("Token is not valid");
   }
