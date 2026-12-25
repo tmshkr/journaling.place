@@ -99,6 +99,33 @@ body {
   box-shadow: 0 0 4px rgb(0 0 0 / 0.5);
 }
 
+.closed-notebook {
+  @include cover(var(--cover-closed));
+  overflow: hidden;
+
+  @include desktop {
+    border-radius: 6px 26px 26px 6px;
+    box-shadow: 0 26px 50px -14px rgb(0 0 0 / 0.5);
+  }
+}
+
+// The crease where the cover folds open.
+.spine {
+  width: 5px;
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.55),
+    rgb(255 255 255 / 0.07)
+  );
+}
+
+.notebook-label {
+  @include paper;
+  background: var(--label);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
 // A line to write on.
 .field {
   display: block;
