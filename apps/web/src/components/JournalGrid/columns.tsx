@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { clsx } from "clsx";
 import { createColumnHelper } from "@tanstack/react-table";
+import { TrashIcon } from "@heroicons/react/24/outline";
 
 import dayjs from "src/lib/dayjs";
 import { UndecryptableLabel } from "src/components/UndecryptableLabel";
 import type { CachedJournal } from "src/services/journal";
+import { useAppDispatch } from "src/store";
+import { setModal } from "src/store/modal";
 import { features } from "./features";
 
 const helper = createColumnHelper<typeof features, CachedJournal>();
@@ -34,6 +37,17 @@ export const columns = helper.columns([
   }),
 ]);
 
+// The Trash page is the only place where an entry can be deleted for good.
+export const trashColumns = helper.columns([
+  ...columns,
+  helper.display({
+    id: "delete",
+    header: () => <span className="sr-only">Delete</span>,
+    cell: ({ row }) => <DeleteButton journal={row.original} />,
+    meta: { className: "w-14 md:w-20" },
+  }),
+]);
+
 function EntryLink({ journal }: { journal: CachedJournal }) {
   return (
     <Link
@@ -59,6 +73,30 @@ function EntryLink({ journal }: { journal: CachedJournal }) {
         </span>
       )}
     </Link>
+  );
+}
+
+function DeleteButton({ journal }: { journal: CachedJournal }) {
+  const dispatch = useAppDispatch();
+  return (
+    <button
+      type="button"
+      title="Permanently Delete"
+      aria-label="Permanently Delete"
+      className="grid h-11 w-11 place-items-center rounded-md text-ink-muted hover:text-ink"
+      onClick={() => {
+        dispatch(
+          setModal({
+            name: "DeleteEntryModal",
+            isVisible: true,
+            keepOpen: false,
+            journalId: journal.id,
+          }),
+        );
+      }}
+    >
+      <TrashIcon className="w-5" aria-hidden="true" />
+    </button>
   );
 }
 

@@ -4,7 +4,6 @@ import QuillMarkdown from "quilljs-markdown";
 import { useQueryClient } from "react-query";
 import {
   CalendarIcon,
-  TrashIcon,
   ArchiveBoxIcon,
   ArchiveBoxXMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -16,7 +15,6 @@ import "quill/dist/quill.snow.css";
 
 import { setLoading } from "src/store/loading";
 import { createAutosave } from "src/services/autosave";
-import type { Autosave } from "src/services/autosave";
 import { encrypt, decrypt } from "src/services/crypto";
 import dayjs from "src/lib/dayjs";
 import { trpc } from "src/services/trpc";
@@ -44,7 +42,6 @@ export default function QuillEditor(props) {
 
   const quillRef: any = useRef(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const autosaveRef = useRef<Autosave | null>(null);
   const promptRef = useRef(prompt);
 
   useEffect(() => {
@@ -120,7 +117,6 @@ export default function QuillEditor(props) {
         }
       },
     });
-    autosaveRef.current = autosave;
 
     quill.enable();
     setUndecryptable(false);
@@ -185,7 +181,7 @@ export default function QuillEditor(props) {
       {/* The space at the bottom is for the new-entry button. */}
       <div className="column flex flex-col gap-2.5 pb-24 pt-2">
         {journal && (
-          // Its buttons follow the date, because the new-entry button can cover
+          // Its button follows the date, because the new-entry button can cover
           // the right-hand end of the row.
           <div className="flex items-center gap-2 text-ink-muted">
             <div
@@ -203,34 +199,18 @@ export default function QuillEditor(props) {
               </p>
             </div>
             {journal.status === JournalStatus.TRASHED ? (
-              <div className="flex">
-                {/* First, where "Send to Trash" was, so that a double-click there
-                    can't delete the entry for good. */}
-                <button
-                  className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
-                  data-tooltip-id="tooltip"
-                  data-tooltip-html="Remove from Trash"
-                  data-tooltip-place="bottom"
-                  data-tooltip-variant="info"
-                  onClick={(e) => {
-                    removeFromTrash(journal, setJournal, dispatch);
-                  }}
-                >
-                  <ArchiveBoxIcon className="w-5" />
-                </button>
-                <button
-                  className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
-                  data-tooltip-id="tooltip"
-                  data-tooltip-html="Permanently Delete"
-                  data-tooltip-place="bottom"
-                  data-tooltip-variant="info"
-                  onClick={() => {
-                    deleteEntry(journal, autosaveRef.current, router, dispatch);
-                  }}
-                >
-                  <TrashIcon className="w-5" />
-                </button>
-              </div>
+              <button
+                className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
+                data-tooltip-id="tooltip"
+                data-tooltip-html="Remove from Trash"
+                data-tooltip-place="bottom"
+                data-tooltip-variant="info"
+                onClick={(e) => {
+                  removeFromTrash(journal, setJournal, dispatch);
+                }}
+              >
+                <ArchiveBoxIcon className="w-5" />
+              </button>
             ) : (
               <button
                 className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
@@ -377,15 +357,4 @@ async function removeFromTrash(journal, setJournal, dispatch) {
     updatedAt: new Date(),
     status: JournalStatus.ACTIVE,
   });
-}
-async function deleteEntry(journal, autosave, router, dispatch) {
-  // A later save would put the deleted text back.
-  await autosave.cancel();
-  dispatch(setNetworkStatus(NetworkStatus.pending));
-  await trpc.journal.updateJournalStatus.mutate({
-    id: journal.id,
-    status: JournalStatus.DELETED,
-  });
-  dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  router.push("/journal");
 }

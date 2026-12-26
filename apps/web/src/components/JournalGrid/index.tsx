@@ -1,12 +1,12 @@
 import { useEffect } from "react";
 import { batch } from "@tanstack/react-store";
 import { useTable } from "@tanstack/react-table";
-import type { SortDirection } from "@tanstack/react-table";
+import type { ColumnDef, SortDirection } from "@tanstack/react-table";
 import { ChevronDownIcon, ChevronUpIcon } from "@heroicons/react/20/solid";
 import { clsx } from "clsx";
 
 import type { CachedJournal } from "src/services/journal";
-import { columns } from "./columns";
+import { columns as defaultColumns } from "./columns";
 import { features } from "./features";
 import { useUrlAtoms } from "./urlState";
 
@@ -15,6 +15,8 @@ interface JournalGridProps {
   emptyMessage: string;
   // Has to be the same array until the entries change.
   journals: CachedJournal[];
+  // Has to be the same array on every render.
+  columns?: ColumnDef<typeof features, CachedJournal, any>[];
 }
 
 const ARIA_SORT = { asc: "ascending", desc: "descending" } as const;
@@ -25,6 +27,7 @@ export function JournalGrid({
   caption,
   emptyMessage,
   journals,
+  columns = defaultColumns,
 }: JournalGridProps) {
   const atoms = useUrlAtoms();
   const table = useTable(

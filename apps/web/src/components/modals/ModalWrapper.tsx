@@ -6,12 +6,14 @@ import { useAppDispatch, useAppSelector } from "src/store";
 import { selectModal, setModal } from "src/store/modal";
 import { CreateNewEntryModal } from "./CreateNewEntryModal";
 import { DecryptionError } from "./DecryptionError";
+import { DeleteEntryModal } from "./DeleteEntryModal";
 import { PasswordInput } from "./PasswordInput";
 import { UndecryptableJournals } from "./UndecryptableJournals";
 
 const modals = {
   CreateNewEntryModal,
   DecryptionError,
+  DeleteEntryModal,
   PasswordInput,
   UndecryptableJournals,
 };
