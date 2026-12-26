@@ -7,8 +7,6 @@ interface AutosaveOptions<Contents> {
   save: (contents: Contents) => Promise<void>;
 }
 
-export type Autosave = ReturnType<typeof createAutosave>;
-
 // Saves an entry a second after its last edit. Only one save runs at a time,
 // so an edit made during a save is saved after it.
 export function createAutosave<Contents>({
@@ -32,12 +30,5 @@ export function createAutosave<Contents>({
     lastSave = lastSave.then(() => save(contents));
   }
 
-  // Drops unsaved edits, and waits for saves that have already started.
-  function cancel() {
-    if (timer) clearTimeout(timer);
-    timer = null;
-    return lastSave;
-  }
-
-  return { schedule, saveNow, cancel };
+  return { schedule, saveNow };
 }

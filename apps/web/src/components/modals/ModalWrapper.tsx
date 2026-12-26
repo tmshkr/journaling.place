@@ -1,16 +1,19 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment } from "react";
+import { clsx } from "clsx";
 import { Dialog, Transition } from "@headlessui/react";
 
 import { useAppDispatch, useAppSelector } from "src/store";
 import { selectModal, setModal } from "src/store/modal";
 import { CreateNewEntryModal } from "./CreateNewEntryModal";
 import { DecryptionError } from "./DecryptionError";
+import { DeleteEntryModal } from "./DeleteEntryModal";
 import { PasswordInput } from "./PasswordInput";
 import { UndecryptableJournals } from "./UndecryptableJournals";
 
 const modals = {
   CreateNewEntryModal,
   DecryptionError,
+  DeleteEntryModal,
   PasswordInput,
   UndecryptableJournals,
 };
@@ -24,6 +27,8 @@ export function Modal() {
   // hooks run in the panel's render and switching modals crashes React
   // ("Rendered fewer hooks than expected").
   const ModalContent = modals[modal.name];
+  // On phones it slides up from the bottom, within reach of the thumb.
+  const isSheet = modal.name === "CreateNewEntryModal";
 
   return (
     <Transition.Root show={modal.isVisible} as={Fragment}>
@@ -44,11 +49,16 @@ export function Modal() {
           leaveFrom="opacity-100"
           leaveTo="opacity-0"
         >
-          <div className="fixed inset-0 bg-gray-500 bg-opacity-75 transition-opacity" />
+          <div className="fixed inset-0 bg-scrim transition-opacity" />
         </Transition.Child>
 
         <div className="fixed inset-0 z-10 overflow-y-auto">
-          <div className="flex min-h-full items-end justify-center p-4 text-center sm:items-center sm:p-0">
+          <div
+            className={clsx(
+              "flex min-h-full justify-center sm:items-center sm:p-4",
+              isSheet ? "items-end pr-1.5 pt-4" : "items-center p-4",
+            )}
+          >
             <Transition.Child
               as={Fragment}
               enter="ease-out duration-300"
@@ -58,7 +68,14 @@ export function Modal() {
               leaveFrom="opacity-100 translate-y-0 sm:scale-100"
               leaveTo="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
             >
-              <Dialog.Panel className="relative transform overflow-hidden rounded-lg bg-white px-4 pt-5 pb-4 text-left shadow-xl transition-all sm:my-8 w-full max-w-lg sm:p-6">
+              <Dialog.Panel
+                className={clsx(
+                  "sheet relative w-full max-w-[480px] overflow-hidden transition-all",
+                  isSheet
+                    ? "pb-[26px] max-sm:!rounded-[0_18px_0_0] sm:pb-3"
+                    : "px-6 py-7",
+                )}
+              >
                 <ModalContent />
               </Dialog.Panel>
             </Transition.Child>

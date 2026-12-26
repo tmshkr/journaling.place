@@ -1,0 +1,194 @@
+// What makes the app look like a notebook. Tailwind does the layout, with the
+// colours defined here.
+@use "themes" as *;
+@use "mixins" as *;
+
+@mixin theme($tokens) {
+  @each $name, $value in $tokens {
+    --#{$name}: #{$value};
+  }
+}
+
+:root {
+  color-scheme: light;
+  @include theme($light);
+}
+
+.dark {
+  color-scheme: dark;
+  @include theme($dark);
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+// No specificity, so that utilities can change it.
+:where(:focus-visible) {
+  outline: 2px solid var(--focus, var(--pen));
+  outline-offset: 2px;
+}
+
+.cover {
+  @include cover(var(--cover));
+}
+
+.page {
+  @include page;
+}
+
+// The app: on desktop, the page holds the header. On phones the header is part
+// of the cover, and the page starts below it and runs to the screen's edges.
+.shell-page {
+  @include desktop {
+    @include page;
+  }
+}
+
+.shell-header {
+  @include cover(var(--cover));
+  color: var(--cover-muted);
+
+  @include desktop {
+    @include paper;
+    color: var(--ink-muted);
+  }
+}
+
+.shell-main {
+  @include phone {
+    @include paper;
+    position: relative;
+    margin-right: 6px;
+    border-top-right-radius: 16px;
+  }
+}
+
+.sheet {
+  @include sheet;
+}
+
+// A ribbon that sticks out of the page next to the current link.
+.ribbon-tab {
+  width: 30px;
+  height: 12px;
+  background: var(--ribbon);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 7px 50%);
+}
+
+// The elastic that keeps the notebook closed.
+.band {
+  width: 14px;
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.5),
+    var(--ribbon) 18% 82%,
+    rgb(0 0 0 / 0.5)
+  );
+  box-shadow: 0 0 4px rgb(0 0 0 / 0.5);
+}
+
+.closed-notebook {
+  @include cover(var(--cover-closed));
+  overflow: hidden;
+
+  @include desktop {
+    border-radius: 6px 26px 26px 6px;
+    box-shadow: 0 26px 50px -14px rgb(0 0 0 / 0.5);
+  }
+}
+
+// The crease where the cover folds open.
+.spine {
+  width: 5px;
+  background: linear-gradient(
+    to right,
+    rgb(0 0 0 / 0.55),
+    rgb(255 255 255 / 0.07)
+  );
+}
+
+.notebook-label {
+  @include paper;
+  background: var(--label);
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.4);
+}
+
+// A line to write on.
+.field {
+  display: block;
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--ink-muted);
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--ink);
+  font-family: Literata, serif;
+  font-size: 18px;
+
+  &::placeholder {
+    color: var(--ink-muted);
+    opacity: 1;
+  }
+
+  &:focus {
+    border-color: var(--pen);
+    box-shadow: 0 1px 0 var(--pen);
+    outline: none;
+  }
+}
+
+.btn-primary,
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 1px solid;
+  border-radius: 6px;
+  font-size: 15px;
+  font-weight: 600;
+
+  &:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+}
+
+.btn-primary {
+  border-color: var(--button);
+  background: var(--button);
+  color: var(--button-ink);
+
+  &:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+}
+
+.btn-secondary {
+  border-color: var(--ink-muted);
+  background: transparent;
+  color: var(--ink);
+
+  &:hover:not(:disabled) {
+    background: var(--paper-shade);
+  }
+}
+
+// The width of an entry's text, for what goes above and below it.
+.column {
+  width: 100%;
+  max-width: 680px;
+  margin-inline: auto;
+  padding-inline: 22px;
+
+  @include desktop {
+    padding-inline: 24px;
+  }
+}

@@ -28,9 +28,6 @@ import {
 
 type Status = "idle" | "confirmDownload" | "loading" | "thinking";
 
-const buttonStyle =
-  "inline-flex items-center rounded-md bg-white px-3 py-2 text-sm font-medium text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 disabled:opacity-50";
-
 const shortcut = "Mod+Enter"; // Cmd+Return on Apple devices, else Ctrl+Enter
 
 async function isFeatureEnabled(): Promise<boolean> {
@@ -167,61 +164,67 @@ export function FollowUpQuestion({
       ref={section}
       data-test="follow-up-question"
       aria-label="Follow-up question"
-      className="my-6"
     >
       {showSupport && <SupportMessage />}
 
       {status === "confirmDownload" ? (
-        <div className="rounded-md bg-gray-50 p-4 text-sm text-gray-700">
+        <div className="rounded-page bg-paper-shade p-[18px] text-[15px] leading-[23px]">
           <p>
             This uses {model}, an AI model that runs on your device, so your
             entry stays private. It&apos;s a one-time download of about{" "}
             {followUpModels[model].downloadSize}, so Wi-Fi is best.{" "}
             {followUpModels[model].note}
           </p>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-4 flex flex-wrap gap-2.5">
             <button
-              className={buttonStyle}
+              className="btn-primary"
               onClick={() => ask({ mayDownload: true })}
             >
               Download
             </button>
-            <button className={buttonStyle} onClick={() => setStatus("idle")}>
+            <button className="btn-secondary" onClick={() => setStatus("idle")}>
               Not now
             </button>
           </div>
         </div>
       ) : status === "loading" ? (
-        <div className="text-sm text-gray-700">
+        <div className="text-sm">
           <label>
             Getting the model ready…
-            <progress className="my-2 block w-full" value={progress} max={1} />
+            <progress
+              className="my-2 block w-full accent-pen"
+              value={progress}
+              max={1}
+            />
           </label>
-          <button className={buttonStyle} onClick={cancelDownload}>
+          <button className="btn-secondary" onClick={cancelDownload}>
             Cancel
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
-            className={buttonStyle}
+            className="btn-secondary"
             aria-keyshortcuts={formatForAria(shortcut)}
             disabled={status === "thinking"}
             onClick={() => ask({ mayDownload: false })}
           >
-            <SparklesIcon className="mr-1.5 w-5" aria-hidden="true" />
+            <SparklesIcon className="w-[18px]" aria-hidden="true" />
             {status === "thinking"
               ? "Reading your entry…"
               : hasAsked
                 ? "Ask me another question"
                 : "Ask me a follow-up question"}
-            <kbd aria-hidden="true" className="ml-2 font-sans text-gray-400">
+            <kbd
+              aria-hidden="true"
+              className="hidden font-sans font-normal text-ink-muted md:inline"
+            >
               {formatForDisplay(shortcut)}
             </kbd>
           </button>
           <select
             aria-label="AI model"
-            className="rounded-md border-gray-300 py-2 text-sm text-gray-700 disabled:opacity-50"
+            className="h-11 max-w-full border-0 border-b border-ink-muted bg-paper px-2.5 text-sm disabled:opacity-50"
             value={model}
             disabled={status === "thinking"}
             onChange={(e) => chooseModel(e.target.value as FollowUpModel)}
@@ -237,14 +240,19 @@ export function FollowUpQuestion({
         </div>
       )}
 
-      <p role="status" className="mt-2 text-sm text-gray-500">
+      <p
+        role="status"
+        className="text-sm text-ink-muted [&:not(:empty)]:mt-2.5"
+      >
         {message}
       </p>
 
       {!showSupport && (
-        <details className="mt-2 text-sm text-gray-500">
-          <summary className="cursor-pointer">Need to talk to someone?</summary>
-          <div className="mt-2">
+        <details className="mt-2.5 text-sm text-ink-muted">
+          <summary className="cursor-pointer leading-8">
+            Need to talk to someone?
+          </summary>
+          <div className="mt-1 leading-[22px]">
             <SupportContacts />
           </div>
         </details>

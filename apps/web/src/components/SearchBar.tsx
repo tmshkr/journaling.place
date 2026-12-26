@@ -1,4 +1,4 @@
-import { MagnifyingGlassIcon } from "@heroicons/react/20/solid";
+import { MagnifyingGlassIcon } from "@heroicons/react/24/outline";
 import { journalIndex } from "src/services/journal";
 
 export function SearchBar({ search, setSearch, setSearchResults, user }) {
@@ -14,18 +14,19 @@ export function SearchBar({ search, setSearch, setSearchResults, user }) {
 
   return (
     <>
-      <form className="flex w-full md:ml-0" action="#" method="GET">
+      <form className="flex min-w-0 flex-1" action="#" method="GET">
         <label htmlFor="search-field" className="sr-only">
           Search
         </label>
-        <div className="relative w-full text-gray-400 focus-within:text-gray-600">
-          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center">
-            <MagnifyingGlassIcon className="h-5 w-5" aria-hidden="true" />
-          </div>
+        <div className="flex min-w-0 flex-1 items-center gap-2.5 focus-within:shadow-[0_1px_0_currentColor]">
+          <MagnifyingGlassIcon
+            className="h-5 w-5 flex-none"
+            aria-hidden="true"
+          />
           <input
             id="search-field"
             onChange={searchIndex}
-            className="block h-full w-full border-transparent py-2 pl-8 pr-3 text-gray-900 placeholder-gray-500 focus:border-transparent focus:placeholder-gray-400 focus:outline-none focus:ring-0 sm:text-sm"
+            className="h-11 min-w-0 flex-1 border-0 bg-transparent p-0 text-base text-cover-ink outline-none placeholder:text-cover-muted focus:ring-0 md:text-ink md:placeholder:text-ink-muted"
             placeholder="Search"
             type="search"
             name="search"

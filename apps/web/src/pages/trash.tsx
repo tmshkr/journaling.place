@@ -1,4 +1,5 @@
 import { JournalGrid } from "src/components/JournalGrid";
+import { trashColumns } from "src/components/JournalGrid/columns";
 import { useJournals } from "src/components/JournalGrid/useJournals";
 
 export default function Trash() {
@@ -10,6 +11,7 @@ export default function Trash() {
       caption="Entries in the trash"
       emptyMessage="The trash is empty."
       journals={journals}
+      columns={trashColumns}
     />
   );
 }

@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import Quill, { Parchment } from "quill";
 import QuillMarkdown from "quilljs-markdown";
 import { useQueryClient } from "react-query";
-import { CalendarIcon } from "@heroicons/react/20/solid";
 import {
-  TrashIcon,
+  CalendarIcon,
   ArchiveBoxIcon,
   ArchiveBoxXMarkIcon,
 } from "@heroicons/react/24/outline";
@@ -16,7 +15,6 @@ import "quill/dist/quill.snow.css";
 
 import { setLoading } from "src/store/loading";
 import { createAutosave } from "src/services/autosave";
-import type { Autosave } from "src/services/autosave";
 import { encrypt, decrypt } from "src/services/crypto";
 import dayjs from "src/lib/dayjs";
 import { trpc } from "src/services/trpc";
@@ -44,7 +42,6 @@ export default function QuillEditor(props) {
 
   const quillRef: any = useRef(null);
   const editorRef = useRef<HTMLDivElement>(null);
-  const autosaveRef = useRef<Autosave | null>(null);
   const promptRef = useRef(prompt);
 
   useEffect(() => {
@@ -120,7 +117,6 @@ export default function QuillEditor(props) {
         }
       },
     });
-    autosaveRef.current = autosave;
 
     quill.enable();
     setUndecryptable(false);
@@ -160,59 +156,51 @@ export default function QuillEditor(props) {
 
   return (
     <>
-      <Tooltip id="tooltip" />
+      <Tooltip id="tooltip" className="entry-tooltip" />
       {undecryptable && (
-        <p
-          data-test="editor-decryption-error"
-          className="mb-3 rounded-md bg-red-50 p-3 text-sm text-red-700"
-        >
-          This entry couldn&apos;t be decrypted with your current password, so
-          it can&apos;t be shown or edited. It may have been encrypted with an
-          earlier password.
-        </p>
-      )}
-      <div
-        id="editor"
-        ref={editorRef}
-        data-test="editor"
-        style={{ fontSize: "15px" }}
-        className="min-h-[60vh]"
-      />
-      {journal && (
-        <div className="flex mt-3 justify-between">
-          <div
-            className="inline-flex items-center w-fit"
-            data-tooltip-id="tooltip"
-            data-tooltip-html={`Created: ${dayjs(journal.createdAt).format(
-              "MMM D h:mm A",
-            )}<br/>Updated: ${dayjs(journal.updatedAt).format("MMM D h:mm A")}`}
-            data-tooltip-place="bottom"
-            data-tooltip-variant="info"
+        <div className="column mb-3">
+          <p
+            data-test="editor-decryption-error"
+            className="rounded-page bg-paper-shade p-4 text-sm text-error"
           >
-            <CalendarIcon
-              className="mr-1.5 w-5 flex-shrink-0 text-gray-400 inline"
-              aria-hidden="true"
-            />
-            <p className="text-sm inline text-gray-500">
-              {dayjs(journal.updatedAt).format("MMM D h:mm A")}
-            </p>
-          </div>
-          {journal.status === JournalStatus.TRASHED ? (
-            <div className="flex justify-end">
+            This entry couldn&apos;t be decrypted with your current password, so
+            it can&apos;t be shown or edited. It may have been encrypted with an
+            earlier password.
+          </p>
+        </div>
+      )}
+      {/* Quill adds its toolbar next to the editor. */}
+      <div className="entry">
+        <div
+          id="editor"
+          ref={editorRef}
+          data-test="editor"
+          className="min-h-[60vh]"
+        />
+      </div>
+      {/* The space at the bottom is for the new-entry button. */}
+      <div className="column flex flex-col gap-2.5 pb-24 pt-2">
+        {journal && (
+          // Its button follows the date, because the new-entry button can cover
+          // the right-hand end of the row.
+          <div className="flex items-center gap-2 text-ink-muted">
+            <div
+              className="inline-flex w-fit items-center gap-2"
+              data-tooltip-id="tooltip"
+              data-tooltip-html={`Created: ${dayjs(journal.createdAt).format(
+                "MMM D h:mm A",
+              )}<br/>Updated: ${dayjs(journal.updatedAt).format("MMM D h:mm A")}`}
+              data-tooltip-place="bottom"
+              data-tooltip-variant="info"
+            >
+              <CalendarIcon className="w-[18px] flex-none" aria-hidden="true" />
+              <p className="text-sm tabular-nums">
+                {dayjs(journal.updatedAt).format("MMM D h:mm A")}
+              </p>
+            </div>
+            {journal.status === JournalStatus.TRASHED ? (
               <button
-                className="inline-flex items-center mr-1"
-                data-tooltip-id="tooltip"
-                data-tooltip-html="Permanently Delete"
-                data-tooltip-place="bottom"
-                data-tooltip-variant="info"
-                onClick={() => {
-                  deleteEntry(journal, autosaveRef.current, router, dispatch);
-                }}
-              >
-                <TrashIcon className="w-5 stroke-gray-500" />
-              </button>
-              <button
-                className="inline-flex items-center"
+                className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
                 data-tooltip-id="tooltip"
                 data-tooltip-html="Remove from Trash"
                 data-tooltip-place="bottom"
@@ -221,40 +209,42 @@ export default function QuillEditor(props) {
                   removeFromTrash(journal, setJournal, dispatch);
                 }}
               >
-                <ArchiveBoxIcon className="w-5 stroke-gray-500" />
+                <ArchiveBoxIcon className="w-5" />
               </button>
-            </div>
-          ) : (
-            <button
-              className="inline-flex items-center"
-              data-tooltip-id="tooltip"
-              data-tooltip-html="Send to Trash"
-              data-tooltip-place="bottom"
-              data-tooltip-variant="info"
-              onClick={(e) => {
-                sendToTrash(journal, setJournal, dispatch);
-              }}
-            >
-              <ArchiveBoxXMarkIcon className="w-5 stroke-gray-500" />
-            </button>
-          )}
-        </div>
-      )}
+            ) : (
+              <button
+                className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
+                data-tooltip-id="tooltip"
+                data-tooltip-html="Send to Trash"
+                data-tooltip-place="bottom"
+                data-tooltip-variant="info"
+                onClick={(e) => {
+                  sendToTrash(journal, setJournal, dispatch);
+                }}
+              >
+                <ArchiveBoxXMarkIcon className="w-5" />
+              </button>
+            )}
+          </div>
+        )}
 
-      {!undecryptable && (
-        // A new key for each page, so a question never outlives its entry.
-        <FollowUpQuestion
-          key={router.asPath}
-          prompt={prompt}
-          editorRef={editorRef}
-          getConversation={() =>
-            parseConversation(quillRef.current.getContents().ops)
-          }
-          onQuestion={(question) => appendQuestion(quillRef.current, question)}
-        />
-      )}
+        {!undecryptable && (
+          // A new key for each page, so a question never outlives its entry.
+          <FollowUpQuestion
+            key={router.asPath}
+            prompt={prompt}
+            editorRef={editorRef}
+            getConversation={() =>
+              parseConversation(quillRef.current.getContents().ops)
+            }
+            onQuestion={(question) =>
+              appendQuestion(quillRef.current, question)
+            }
+          />
+        )}
 
-      <OtherEntries {...{ journal, prompt }} />
+        <OtherEntries {...{ journal, prompt }} />
+      </div>
     </>
   );
 }
@@ -367,15 +357,4 @@ async function removeFromTrash(journal, setJournal, dispatch) {
     updatedAt: new Date(),
     status: JournalStatus.ACTIVE,
   });
-}
-async function deleteEntry(journal, autosave, router, dispatch) {
-  // A later save would put the deleted text back.
-  await autosave.cancel();
-  dispatch(setNetworkStatus(NetworkStatus.pending));
-  await trpc.journal.updateJournalStatus.mutate({
-    id: journal.id,
-    status: JournalStatus.DELETED,
-  });
-  dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  router.push("/journal");
 }

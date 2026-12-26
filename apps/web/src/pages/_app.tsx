@@ -1,4 +1,6 @@
 import "src/styles/globals.css";
+import "src/styles/notebook.scss";
+import "src/styles/entry.scss";
 import type { AppProps } from "next/app";
 import { useEffect } from "react";
 import { useSession } from "src/services/authClient";
@@ -20,6 +22,7 @@ import { setNetworkStatus } from "src/store/network";
 import { AppShell } from "src/components/AppShell";
 import { LoadingScreen } from "src/components/LoadingScreen";
 import { setKey } from "src/services/crypto";
+import { watchTheme } from "src/services/theme";
 
 import { Modal } from "src/components/modals/ModalWrapper";
 
@@ -32,6 +35,8 @@ export const queryClient = new QueryClient({
 });
 
 function App({ Component, pageProps: { ...pageProps } }: AppProps) {
+  useEffect(() => watchTheme(), []);
+
   return (
     <>
       <DefaultSeo {...SEO} />

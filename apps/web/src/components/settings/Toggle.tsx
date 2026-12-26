@@ -1,9 +1,6 @@
 import { useState } from "react";
+import { clsx } from "clsx";
 import { Switch } from "@headlessui/react";
-
-function classNames(...classes) {
-  return classes.filter(Boolean).join(" ");
-}
 
 export function Toggle(props) {
   const { name, description, onToggle } = props;
@@ -15,37 +12,38 @@ export function Toggle(props) {
   };
 
   return (
-    <Switch.Group
-      as="div"
-      className="flex items-center justify-between md:w-5/12 mb-12"
-    >
-      <span className="flex flex-grow flex-col">
+    <Switch.Group as="div" className="flex items-center justify-between gap-6">
+      <span className="flex flex-col">
         <Switch.Label
           as="span"
-          className="text-sm font-medium leading-6 text-gray-900"
+          className="text-[15px] font-semibold leading-6"
           passive
         >
           {name}
         </Switch.Label>
-        <Switch.Description as="span" className="text-sm text-gray-500">
+        <Switch.Description as="span" className="text-sm text-ink-muted">
           {description}
         </Switch.Description>
       </span>
       <Switch
         checked={enabled}
         onChange={(newValue) => toggle(newValue)}
-        className={classNames(
-          enabled ? "bg-indigo-600" : "bg-gray-200",
-          "relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-600 focus:ring-offset-2"
-        )}
+        className="flex h-11 w-[52px] flex-none items-center rounded-md"
       >
         <span
           aria-hidden="true"
-          className={classNames(
-            enabled ? "translate-x-5" : "translate-x-0",
-            "pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out"
+          className={clsx(
+            "h-7 w-[52px] rounded-full p-[3px] transition-colors duration-200",
+            enabled ? "bg-pen" : "bg-ink-muted",
           )}
-        />
+        >
+          <span
+            className={clsx(
+              "block h-[22px] w-[22px] rounded-full bg-paper transition-transform duration-200",
+              enabled && "translate-x-6",
+            )}
+          />
+        </span>
       </Switch>
     </Switch.Group>
   );
