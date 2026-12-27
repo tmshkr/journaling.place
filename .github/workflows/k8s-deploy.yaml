@@ -171,7 +171,7 @@ jobs:
           CLUSTER: ${{ inputs.cluster }}
           VERSION_LABEL: ${{ needs.build.outputs.version_label }}
       - name: Install e2e deps
-        run: pnpm install --frozen-lockfile --filter e2e && pnpm --filter e2e run install:playwright
+        run: pnpm install --frozen-lockfile --filter e2e... && pnpm --filter e2e run install:playwright
       - name: Run e2e tests
         run: pnpm --filter e2e run test
         env:

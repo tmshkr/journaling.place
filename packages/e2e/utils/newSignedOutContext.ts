@@ -1,5 +1,6 @@
+import { env } from "@repo/env";
 import { test, Browser } from "@playwright/test";
-const { CF_SKIP_TOKEN } = process.env;
+const { CF_SKIP_TOKEN } = env;
 
 // A new browser context without the session saved in storageState.json. Its
 // requests carry the token that skips Cloudflare's rate limit, which would

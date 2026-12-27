@@ -6,7 +6,7 @@
     "tsconfig.json",
     "Dockerfile",
     "caddy/Caddyfile",
-    "ecosystem*.ts"
+    "pm2/*.ts"
   ],
   "tasks": {
     "build": {

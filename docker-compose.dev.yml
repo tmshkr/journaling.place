@@ -1,11 +1,15 @@
 # The apps' dev servers on the mounted source, layered on docker-compose.yml.
 # Run with `pnpm run docker:dev:up`, which fills in the ${...} values below from
-# .env.docker. The app gets only the variables named here, so add new ones here too.
+# .env.docker, or from .env.example if there isn't one. The app gets only the
+# variables named here, so add new ones here too.
 services:
   app:
     build:
       dockerfile: Dockerfile.dev
     image: app:dev
+    # Runs tini as PID 1. Each app's `pnpm run dev` leaves child processes behind
+    # when it stops, and pm2 waits forever for them unless PID 1 cleans them up.
+    init: true
     # docker-compose.yml sets EMAIL_SERVER and BETTER_AUTH_URL.
     environment:
       # Signing keys for sessions and unsubscribe links.
@@ -19,10 +23,9 @@ services:
       TEST_USER_EMAIL: ${TEST_USER_EMAIL:-}
       # Optional. Reported by /api/info.
       VERSION_LABEL: ${VERSION_LABEL:-}
-      # Optional. 1 shows the follow-up question button in the editor.
-      FOLLOW_UP_QUESTIONS: ${FOLLOW_UP_QUESTIONS:-}
-      # Optional. 1 serves the /dev/webllm page.
-      WEBLLM_SPIKE: ${WEBLLM_SPIKE:-}
+      # Optional. 1 or true shows the follow-up question button in the editor,
+      # and serves the /dev/webllm page, which production builds never do.
+      USE_WEBLLM: ${USE_WEBLLM:-}
       # Optional. Where Next.js loads its assets from.
       CDN_PREFIX: ${CDN_PREFIX:-}
     volumes:
@@ -32,6 +35,7 @@ services:
       - /app/apps/web/node_modules
       # Not on the mounted source: under rootless Docker the container can't write there.
       - /app/apps/web/.next
+      - /app/packages/env/node_modules
       - /app/packages/eslint-config-custom/node_modules
       - ./:/app
       # Hides the root .env, which Prisma and trpc-server would load from the

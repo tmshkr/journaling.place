@@ -1,3 +1,4 @@
+import { env } from "@repo/env";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { prisma } from "src/lib/prisma";
 
@@ -27,7 +28,7 @@ export default async function handler(
   response.text = prompt.text;
   response.tags = prompt.tags;
   response.formattedTags = response.tags.map((tag) => `#${tag}`).join(" ");
-  response.url = `${process.env.BETTER_AUTH_URL}/prompt/${prompt.id}`;
+  response.url = `${env.BETTER_AUTH_URL}/prompt/${prompt.id}`;
 
   res.status(200).json(response);
 }

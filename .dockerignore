@@ -15,3 +15,6 @@
 export
 .github
 pulumi
+
+# Dockerfile downloads its own
+apps/web/public/webllm

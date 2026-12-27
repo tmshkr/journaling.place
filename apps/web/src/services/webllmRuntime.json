@@ -1,0 +1,10 @@
+{
+  "commit": "b8abdcc3cf23f1ad9ad72c865377d246961ffdc4",
+  "version": "v0_2_87",
+  "sha256": {
+    "Llama-3.2-1B-Instruct-q4f16_1_cs1k-webgpu.wasm": "8dbd7e81d39291f2666176b846f36d924a603e9480bac739ee5fc0d22f74b1fd",
+    "Llama-3.2-1B-Instruct-q4f32_1_cs1k-webgpu.wasm": "d42643deeb496d4a3486ddf066fe34efec32a4a51b14443301f8212a5f015642",
+    "Llama-3.2-3B-Instruct-q4f16_1_cs1k-webgpu.wasm": "67aec7d4478bc528676bf5de851e7ff5daaa913fcba7a82aae0dabc4dd47f3b7",
+    "Llama-3.2-3B-Instruct-q4f32_1_cs1k-webgpu.wasm": "7cc5b49f70bb8f7dc00d77f4ebbcddd8425365b6af62fc00c5da1cbb9cb8f2f4"
+  }
+}

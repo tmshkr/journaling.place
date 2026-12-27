@@ -1,7 +1,8 @@
+import { env } from "@repo/env";
 import { test, expect, Page } from "@playwright/test";
 import { MongoClient, ObjectId } from "mongodb";
 import { newSignedInPage } from "../utils/newSignedInPage";
-const { MONGO_URI, TEST_USER_EMAIL } = process.env;
+const { MONGO_URI, TEST_USER_EMAIL } = env;
 
 const PAGE_SIZE = 25;
 const COUNT = 30;
@@ -14,7 +15,7 @@ let ids: string[] = [];
 // Adds entries of the test user to the trash, which no other test looks at.
 // They have no ciphertext and are old, so they don't affect the password check.
 test.beforeAll(async () => {
-  mongoClient = await new MongoClient(MONGO_URI as string).connect();
+  mongoClient = await new MongoClient(MONGO_URI).connect();
   const db = mongoClient.db();
   const user = await db.collection("User").findOne({ email: TEST_USER_EMAIL });
   if (!user) throw new Error(`No user with email ${TEST_USER_EMAIL}`);

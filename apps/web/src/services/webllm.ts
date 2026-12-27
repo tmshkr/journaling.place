@@ -6,6 +6,7 @@ import type {
   InitProgressReport,
   WebWorkerMLCEngine,
 } from "@mlc-ai/web-llm";
+import { withOwnRuntime } from "./webllmRuntime";
 
 // The f16 builds need less memory, but only run on GPUs with "shader-f16".
 export const models = {
@@ -33,7 +34,11 @@ let loadedModel: ModelName | null = null;
 let cancelLoading: (() => void) | null = null;
 
 // Imported on demand, to keep WebLLM out of the main bundle.
-const importWebLLM = () => import("@mlc-ai/web-llm");
+async function importWebLLM() {
+  const webLLM = await import("@mlc-ai/web-llm");
+  const appConfig = withOwnRuntime(webLLM.prebuiltAppConfig, location.origin);
+  return { ...webLLM, appConfig };
+}
 
 async function getModelId(name: ModelName): Promise<string> {
   const gpu = (navigator as any).gpu;
@@ -55,8 +60,8 @@ export const isModelLoaded = (name: ModelName) => loadedModel === name;
 
 export async function isModelDownloaded(name: ModelName): Promise<boolean> {
   const modelId = await getModelId(name);
-  const { hasModelInCache } = await importWebLLM();
-  return hasModelInCache(modelId);
+  const { hasModelInCache, appConfig } = await importWebLLM();
+  return hasModelInCache(modelId, appConfig);
 }
 
 // Rejects with LoadingCancelledError if unload() is called before it's ready.
@@ -72,11 +77,12 @@ export async function loadModel(
   interrupted.catch(() => {});
 
   const modelId = await Promise.race([getModelId(name), interrupted]);
-  const { CreateWebWorkerMLCEngine, hasModelInCache } = await Promise.race([
-    importWebLLM(),
+  const { CreateWebWorkerMLCEngine, hasModelInCache, appConfig } =
+    await Promise.race([importWebLLM(), interrupted]);
+  const wasCached = await Promise.race([
+    hasModelInCache(modelId, appConfig),
     interrupted,
   ]);
-  const wasCached = await Promise.race([hasModelInCache(modelId), interrupted]);
 
   const newWorker = new Worker(new URL("./webllm.worker.ts", import.meta.url));
   worker = newWorker;
@@ -89,6 +95,7 @@ export async function loadModel(
   try {
     engine = await Promise.race([
       CreateWebWorkerMLCEngine(newWorker, modelId, {
+        appConfig,
         initProgressCallback: onProgress,
       }),
       workerFailure,
@@ -164,11 +171,12 @@ export async function unload() {
 
 export async function deleteCachedModels() {
   await unload();
-  const { deleteModelAllInfoInCache, hasModelInCache } = await importWebLLM();
+  const { deleteModelAllInfoInCache, hasModelInCache, appConfig } =
+    await importWebLLM();
   for (const { f16, f32 } of Object.values(models)) {
     for (const modelId of [f16, f32]) {
-      if (await hasModelInCache(modelId)) {
-        await deleteModelAllInfoInCache(modelId);
+      if (await hasModelInCache(modelId, appConfig)) {
+        await deleteModelAllInfoInCache(modelId, appConfig);
       }
     }
   }

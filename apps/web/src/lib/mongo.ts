@@ -1,3 +1,4 @@
+import { env } from "@repo/env";
 import { MongoClient } from "mongodb";
 // In development mode, use a global variable so that the value
 // is preserved across module reloads caused by HMR (Hot Module Replacement).
@@ -12,17 +13,12 @@ function getMongoClient() {
     return globalWithMongo._mongoClient;
   }
 
-  const uri = process.env.MONGO_URI;
-  if (!uri) {
-    throw new Error("MONGO_URI is not available.");
-  }
-
-  const client = new MongoClient(uri);
+  const client = new MongoClient(env.MONGO_URI);
   client.connect().then(() => {
     console.log("Connected to MongoDB");
   });
 
-  if (process.env.NODE_ENV === "development") {
+  if (env.NODE_ENV === "development") {
     globalWithMongo._mongoClient = client;
   }
 
