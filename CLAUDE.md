@@ -25,6 +25,24 @@ Run from the repo root unless noted.
 - `pnpm exec prisma generate` / `pnpm exec prisma db push` — schema is `prisma/schema.prisma` (MongoDB, so no migrations; `db push` only)
 - `pnpm run update-dockerfiles` — regenerates the `COPY <workspace>/package.json` block in `Dockerfile`/`Dockerfile.dev`; run after adding or removing a workspace
 
+## Signing in locally
+
+To use the app in a browser, sign in with this test account unless asked to use another:
+
+- Email: `claude@example.com`
+- Journal password: `testpassword` (the one the e2e tests use)
+
+Request a link at http://localhost:8080/signin, then get it from Mailpit's API and open it in the same browser:
+
+```bash
+id=$(curl -s 'http://localhost:8025/api/v1/search?query=to:claude@example.com+subject:%22Sign+in%22' | jq -r '.messages[0].ID')
+curl -s "http://localhost:8025/api/v1/message/$id" | jq -r .Text | grep -o 'http://localhost:8080[^[:space:]]*'
+```
+
+The first sign-in on a new database creates the account, and the app then asks for a new password: use the one above. The sign-in page redirects anyone already signed in, so log out first to switch accounts.
+
+These are only for the local Docker stacks. They're public, so never use them on `staging` or `production`.
+
 ## Code graph (codebase-memory-mcp)
 
 `.mcp.json` registers [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), which indexes the repo into a local graph (stored in `~/.cache/codebase-memory-mcp`, never in the repo). Use it for structural questions, such as who calls a function or what a change affects; use grep for literal text, config values and docs.
