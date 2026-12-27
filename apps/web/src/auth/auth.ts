@@ -4,6 +4,7 @@ import { sharedAuthOptions } from "common/auth/options";
 import { sendWelcomeEmail } from "mailer";
 import { prisma } from "src/lib/prisma";
 import { SessionUser } from "src/types";
+import { rateLimit } from "./rateLimit";
 import { sendMagicLink } from "./sendMagicLink";
 
 const DAY = 24 * 60 * 60;
@@ -13,6 +14,7 @@ const sharedOptions = sharedAuthOptions(prisma);
 
 export const auth = betterAuth({
   ...sharedOptions,
+  rateLimit,
   advanced: {
     ...sharedOptions.advanced,
     ipAddress: {
