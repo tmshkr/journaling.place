@@ -17,8 +17,6 @@ services:
       EMAIL_SECRET: ${EMAIL_SECRET:?set it in .env.docker}
       EMAIL_FROM: ${EMAIL_FROM:?set it in .env.docker}
       MONGO_URI: mongodb://root:${MONGO_PASSWORD:-local-password}@jpdb/jp-dev?authSource=admin&tls=false
-      # Where the image keeps the app; the mailer finds its templates here.
-      ROOT_DIR: /app
       # Optional. Sign-in links for this user go to the `testing` collection.
       TEST_USER_EMAIL: ${TEST_USER_EMAIL:-}
       # Optional. Reported by /api/info.
@@ -30,7 +28,7 @@ services:
       CDN_PREFIX: ${CDN_PREFIX:-}
     volumes:
       - /app/node_modules
-      - /app/apps/prompt-of-the-day/node_modules
+      - /app/apps/mailer/node_modules
       - /app/apps/trpc-server/node_modules
       - /app/apps/web/node_modules
       # Not on the mounted source: under rootless Docker the container can't write there.

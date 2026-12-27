@@ -14,26 +14,24 @@ copy_build_output() {
     print_heading "=" "Copying build output to $(pwd)/build_output"
 
     mkdir -p build_output/node_modules/.bin
-    mkdir -p build_output/apps/prompt-of-the-day/
+    mkdir -p build_output/apps/mailer/
     mkdir -p build_output/apps/trpc-server/
     mkdir -p build_output/apps/web/.next/
     mkdir -p build_output/packages/env/
-    mkdir -p build_output/packages/mailer/
     mkdir -p build_output/pm2/
 
     print_heading "*" "Copying package.json"
 
     cp -vR package.json build_output/
-    cp -vR apps/prompt-of-the-day/package.json build_output/apps/prompt-of-the-day/
+    cp -vR apps/mailer/package.json build_output/apps/mailer/
     cp -vR apps/trpc-server/package.json build_output/apps/trpc-server/
     cp -vR apps/web/package.json build_output/apps/web/
 
     print_heading "*" "Copying dist"
 
-    cp -vR apps/prompt-of-the-day/dist build_output/apps/prompt-of-the-day/
+    cp -vR apps/mailer/dist build_output/apps/mailer/
     cp -vR apps/trpc-server/dist build_output/apps/trpc-server/
     cp -vR apps/web/.next build_output/apps/web/
-    cp -vR packages/mailer build_output/packages/
     cp -v packages/env/package.json packages/env/index.ts build_output/packages/env/
 
     print_heading "*" "Copying node_modules"

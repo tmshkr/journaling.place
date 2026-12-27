@@ -13,8 +13,6 @@ services:
       BETTER_AUTH_SECRET: test-only-better-auth-secret-0123456789
       EMAIL_SECRET: test-email-secret
       MONGO_URI: mongodb://root:${MONGO_PASSWORD:-local-password}@jpdb/jp-test?authSource=admin&tls=false
-      # Where the image keeps the app; the mailer finds its templates here.
-      ROOT_DIR: /app
       # Reported by /api/info; e2e global setup waits for it when VERSION_LABEL is set.
       VERSION_LABEL: test
       # The e2e tests sign in as this user; the app writes its magic link to

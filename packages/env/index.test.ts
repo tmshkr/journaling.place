@@ -9,7 +9,6 @@ const webEnv = {
   EMAIL_SECRET: "email-secret",
   EMAIL_SERVER: "smtp://localhost:1025",
   EMAIL_FROM: "Journaling Place <hi@example.com>",
-  ROOT_DIR: "/app",
 };
 
 describe("variables", () => {
