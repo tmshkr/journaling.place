@@ -11,8 +11,15 @@ import {
   Text,
 } from "react-email";
 
+/**
+ * Set on all text. In dark mode, email clients make text without a colour white,
+ * which can't be read on the light backgrounds here.
+ */
+export const textColor = "#000";
+
 /** Overrides the smaller size that React Email gives `Text`. */
 export const paragraph: CSSProperties = {
+  color: textColor,
   fontSize: "16px",
   lineHeight: "normal",
   margin: "16px 0",
@@ -35,7 +42,7 @@ export function Layout({ preview, align = "left", children }: LayoutProps) {
       <Head />
       <Preview>{preview}</Preview>
       <Body style={{ margin: 0, fontFamily: "sans-serif" }}>
-        <Section style={{ backgroundColor: "#eee", paddingBottom: "60px" }}>
+        <Section style={{ backgroundColor: "#eee", paddingBottom: "36px" }}>
           <Link href="https://journaling.place">
             <Img
               src="https://cdn.journaling.place/jp-logo-b.png"
@@ -46,6 +53,7 @@ export function Layout({ preview, align = "left", children }: LayoutProps) {
           <Container
             style={{
               backgroundColor: "#fff",
+              marginBottom: "24px",
               maxWidth: "396px",
               padding: "18px",
               textAlign: align,
@@ -53,12 +61,12 @@ export function Layout({ preview, align = "left", children }: LayoutProps) {
           >
             {children}
           </Container>
+          <Text style={{ ...paragraph, textAlign: "center" }}>
+            Have any questions or feedback?
+            <br />
+            Just reply to this email.
+          </Text>
         </Section>
-        <Text style={{ ...paragraph, textAlign: "center" }}>
-          Have any questions or feedback?
-          <br />
-          Just reply to this email.
-        </Text>
       </Body>
     </Html>
   );

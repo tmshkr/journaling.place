@@ -1,5 +1,5 @@
 import { Button, Heading, Hr, Link, Text } from "react-email";
-import { Layout, paragraph, textLink } from "./_components/Layout";
+import { Layout, paragraph, textColor, textLink } from "./_components/Layout";
 
 type PromptOfTheDayEmailProps = {
   promptText: string;
@@ -16,7 +16,9 @@ export default function PromptOfTheDayEmail({
   return (
     <Layout preview={promptText} align="center">
       <Text style={paragraph}>Here's your Prompt of the Day:</Text>
-      <Heading as="h2">{promptText}</Heading>
+      <Heading as="h2" style={{ color: textColor }}>
+        {promptText}
+      </Heading>
       <Button
         href={entryUrl}
         style={{

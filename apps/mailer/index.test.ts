@@ -21,6 +21,22 @@ afterEach(() => {
   sendMail.mockReset();
 });
 
+describe("dark mode", () => {
+  // Email clients make text white there if it has no colour of its own, which
+  // can't be read on the emails' light backgrounds.
+  it("leaves no text without a colour", async () => {
+    await sendPromptOfTheDay("reader@example.com", prompt);
+    await sendWelcomeEmail("reader@example.com");
+    await vi.waitFor(() => expect(sendMail).toHaveBeenCalledTimes(2));
+
+    for (const [{ html }] of sendMail.mock.calls) {
+      const textTags: string[] = html.match(/<(p|h\d)\b[^>]*>/g);
+      const withoutColor = textTags.filter((tag) => !/[";]color:/.test(tag));
+      expect(withoutColor).toEqual([]);
+    }
+  });
+});
+
 describe("sendPromptOfTheDay", () => {
   it("sends the prompt as HTML and as plain text", async () => {
     await sendPromptOfTheDay("reader@example.com", prompt);
