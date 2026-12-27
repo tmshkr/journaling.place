@@ -24,6 +24,20 @@ body {
   color: var(--ink);
 }
 
+// What shows past the page's edges when scrolling bounces. Without these, it's
+// the body's paper, even above the cover.
+html:has(.cover) {
+  background: var(--cover);
+}
+
+html:has(.closed-notebook) {
+  background: var(--cover-closed);
+
+  @include desktop {
+    background: var(--desk);
+  }
+}
+
 // No specificity, so that utilities can change it.
 :where(:focus-visible) {
   outline: 2px solid var(--focus, var(--pen));
