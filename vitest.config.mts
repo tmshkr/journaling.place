@@ -17,7 +17,7 @@ export default defineConfig({
         },
       },
       { test: { name: "web", root: "apps/web", include: ["src/**/*.test.ts"] } },
-      { test: { name: "mailer", root: "packages/mailer" } },
+      { test: { name: "mailer", root: "apps/mailer" } },
       { test: { name: "env", root: "packages/env" } },
     ],
   },

@@ -2,9 +2,9 @@
 // Kubernetes runs it once a day: see the CronJob in pulumi/app/stack.ts.
 import { PrismaClient, NotificationTopic } from "@prisma/client";
 import { appEnv } from "@repo/env";
-import { sendPromptOfTheDay } from "mailer";
+import { sendPromptOfTheDay } from "./index";
 
-// pm2 doesn't start this app, so it checks its own environment.
+// pm2 doesn't start this script, so it checks its own environment.
 appEnv("prompt-of-the-day");
 
 const prisma = new PrismaClient();

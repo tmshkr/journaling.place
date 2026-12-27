@@ -47,9 +47,6 @@ export const variables = {
     "must start with smtp:// or smtps://",
   ).describe("The SMTP server that sends email, with its login."),
   EMAIL_FROM: text().describe("The address sign-in emails are sent from."),
-  ROOT_DIR: text().describe(
-    "Absolute path of the repo, or of /app in the images. The mailer finds its templates there.",
-  ),
   TEST_USER_EMAIL: text()
     .email("must be an email address")
     .optional()
@@ -135,7 +132,6 @@ export const apps = {
     "EMAIL_SECRET",
     "EMAIL_SERVER",
     "EMAIL_FROM",
-    "ROOT_DIR",
     "TEST_USER_EMAIL",
     "VERSION_LABEL",
     "USE_WEBLLM",
@@ -155,7 +151,6 @@ export const apps = {
     "BETTER_AUTH_URL",
     "EMAIL_SECRET",
     "EMAIL_SERVER",
-    "ROOT_DIR",
     "NODE_ENV",
     "PRISMA_QUERY_ENGINE_LIBRARY",
   ],

@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+  The logo in emails and on the unsubscribe pages: the header of the app
+  (NotebookIcon and AppShell in apps/web) on the notebook's cover.
+  Emails need a PNG, so after a change, render this one at twice its size:
+
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless \
+      --hide-scrollbars --force-device-scale-factor=2 --window-size=396,112 \
+      --virtual-time-budget=5000 --screenshot=logo.png logo.html
+-->
+<link
+  rel="stylesheet"
+  href="https://fonts.googleapis.com/css2?family=Neuton&display=block"
+/>
+<style>
+  body {
+    align-items: center;
+    background: #1c1b1a;
+    color: #efebdd;
+    display: flex;
+    font:
+      40px/1 Neuton,
+      serif;
+    gap: 14px;
+    height: 112px;
+    justify-content: center;
+    margin: 0;
+    width: 396px;
+  }
+  span {
+    /* Neuton sits high in its line. */
+    transform: translateY(-3px);
+  }
+</style>
+<svg viewBox="0 0 24 28" width="36" height="42">
+  <path
+    d="M2 1h16a4 4 0 0 1 4 4v18a4 4 0 0 1-4 4H2z"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="1.6"
+  />
+  <path d="M17 1v26" stroke="#4f86d1" stroke-width="2.4" />
+</svg>
+<span>journaling.place</span>

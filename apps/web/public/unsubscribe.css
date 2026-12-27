@@ -7,6 +7,17 @@ body {
   font-size: medium;
 }
 
+.logo {
+  /* As wide as .inner with its padding. */
+  width: 100%;
+  max-width: 396px;
+  margin: 24px auto 0;
+  display: block;
+  color: #efebdd;
+  background-color: #1c1b1a;
+  font-size: 28px;
+}
+
 .inner {
   background-color: #ffffff;
   max-width: 360px;

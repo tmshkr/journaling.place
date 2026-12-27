@@ -24,14 +24,13 @@ RUN npm install -g pnpm@12
 ENV pnpm_config_verify_deps_before_run=false
 
 #START pnpm deps
-COPY apps/prompt-of-the-day/package.json apps/prompt-of-the-day/package.json
+COPY apps/mailer/package.json apps/mailer/package.json
 COPY apps/trpc-server/package.json apps/trpc-server/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY package.json package.json
 COPY packages/common/package.json packages/common/package.json
 COPY packages/env/package.json packages/env/package.json
 COPY packages/eslint-config-custom/package.json packages/eslint-config-custom/package.json
-COPY packages/mailer/package.json packages/mailer/package.json
 COPY packages/tsconfig/package.json packages/tsconfig/package.json
 COPY pnpm-lock.yaml pnpm-lock.yaml
 COPY pnpm-workspace.yaml pnpm-workspace.yaml
@@ -64,5 +63,4 @@ COPY --from=caddy /caddy /usr/local/bin/caddy
 COPY --from=webllm-runtime --chown=docker:docker /app/apps/web/public/webllm/ apps/web/.next/standalone/apps/web/public/webllm/
 COPY --from=builder --chown=docker:docker /app/build_output/ ./
 USER docker
-ENV ROOT_DIR=/app
 CMD ["./scripts/start.sh"]

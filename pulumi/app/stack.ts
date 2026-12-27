@@ -163,8 +163,9 @@ export class AppStack {
                         name: "prompt-of-the-day",
                         image,
                         imagePullPolicy: "IfNotPresent",
-                        workingDir: "/app/apps/prompt-of-the-day",
-                        command: ["node", "dist/index.js"],
+                        workingDir: "/app/apps/mailer",
+                        // A script in its package.json. The image has no pnpm.
+                        command: ["node", "--run", "prompt-of-the-day"],
                         envFrom,
                       },
                     ],
