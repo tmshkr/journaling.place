@@ -1,0 +1,90 @@
+diff --git a/lib/index.js b/lib/index.js
+index 5223acf746b1a2268bbbfaa4d7fa6cc70a4194cb..1f7835703031792c27da96372b1102698a78107c 100644
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -4872,6 +4872,25 @@ function requireLib$2 () {
+ 		            throw new Error(`${name} must be a nonnegative multiple of four: ${offset}`);
+ 		        }
+ 		    }
++		    // journaling.place patch: four attention shaders read 10 storage buffers. For
++		    // devices that allow only 9, this makes one of them, q_indptr_ptr, a uniform
++		    // buffer, which has a limit of its own. It holds one integer per sequence, plus
++		    // one. Returns the new code and the input's binding.
++		    const MAX_UNIFORM_INPUT_BYTES = 16384;
++		    function moveInputToUniform(code) {
++		        const declaration = /var<storage, read> q_indptr_ptr : array<i32>;/;
++		        const binding = code.match(/@binding\((\d+)\) var<storage, read> q_indptr_ptr /);
++		        if (!binding)
++		            throw Error("This shader needs more storage buffers than the device allows");
++		        return {
++		            binding: Number(binding[1]),
++		            // Arrays in uniform buffers must have elements of 16 bytes.
++		            code: code
++		                .replace(/\bq_indptr_ptr\[([^\[\]]*)\]/g, "read_q_indptr($1)")
++		                .replace(declaration, `var<uniform> q_indptr : array<vec4<i32>, ${MAX_UNIFORM_INPUT_BYTES / 16}>;\n` +
++		                "fn read_q_indptr(i : i32) -> i32 { return q_indptr[i / 4i][i % 4i]; }"),
++		        };
++		    }
+ 		    /**
+ 		     * DetectGPU device in the environment.
+ 		     */
+@@ -4928,7 +4947,9 @@ function requireLib$2 () {
+ 		                        `exceeds limit. requested=${requiredMaxComputeWorkgroupStorageSize}, ` +
+ 		                        `limit=${adapter.limits.maxComputeWorkgroupStorageSize}. `);
+ 		                }
+-		                const requiredMaxStorageBuffersPerShaderStage = 10; // default is 8
++		                // journaling.place patch: Firefox on macOS allows 9, which is enough with
++		                // moveInputToUniform().
++		                const requiredMaxStorageBuffersPerShaderStage = Math.max(9, Math.min(10, adapter.limits.maxStorageBuffersPerShaderStage)); // default is 8
+ 		                if (requiredMaxStorageBuffersPerShaderStage > adapter.limits.maxStorageBuffersPerShaderStage) {
+ 		                    throw Error(`Cannot initialize runtime because of requested maxStorageBuffersPerShaderStage ` +
+ 		                        `exceeds limit. requested=${requiredMaxStorageBuffersPerShaderStage}, ` +
+@@ -5448,6 +5469,16 @@ fn fragment_clear(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+ 		                    throw new Error("Cannot handle thread_axis " + tag);
+ 		                }
+ 		            }
++		            // journaling.place patch: see moveInputToUniform().
++		            let uniformBinding = -1;
++		            let uniformInput;
++		            if (paramWriteAccess.length > this.device.limits.maxStorageBuffersPerShaderStage) {
++		                ({ code, binding: uniformBinding } = moveInputToUniform(code));
++		                uniformInput = this.device.createBuffer({
++		                    size: MAX_UNIFORM_INPUT_BYTES,
++		                    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
++		                });
++		            }
+ 		            const layoutEntries = [];
+ 		            const bufferArgIndices = [];
+ 		            const podArgIndices = [];
+@@ -5458,7 +5489,8 @@ fn fragment_clear(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+ 		                        binding: bufferArgIndices.length,
+ 		                        visibility: GPUShaderStage.COMPUTE,
+ 		                        buffer: {
+-		                            type: paramWriteAccess[bufferArgIndices.length] ? "storage" : "read-only-storage"
++		                            type: bufferArgIndices.length === uniformBinding ? "uniform"
++		                                : paramWriteAccess[bufferArgIndices.length] ? "storage" : "read-only-storage"
+ 		                        }
+ 		                    });
+ 		                    bufferArgIndices.push(i);
+@@ -5497,6 +5529,12 @@ fn fragment_clear(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+ 		                    if (!this.pendingEncoder) {
+ 		                        this.pendingEncoder = this.device.createCommandEncoder();
+ 		                    }
++		                    // Copied in the same encoder, so each dispatch reads its own values.
++		                    if (uniformInput) {
++		                        const source = this.gpuBufferFromPtr(args[bufferArgIndices[uniformBinding]]);
++		                        assert(source.size <= MAX_UNIFORM_INPUT_BYTES);
++		                        this.pendingEncoder.copyBufferToBuffer(source, 0, uniformInput, 0, source.size);
++		                    }
+ 		                    const compute = this.pendingEncoder.beginComputePass();
+ 		                    compute.setPipeline(pipeline);
+ 		                    const bindGroupEntries = [];
+@@ -5533,7 +5571,7 @@ fn fragment_clear(@location(0) uv : vec2<f32>) -> @location(0) vec4<f32> {
+ 		                        bindGroupEntries.push({
+ 		                            binding: i,
+ 		                            resource: {
+-		                                buffer: this.gpuBufferFromPtr(args[bufferArgIndices[i]])
++		                                buffer: i === uniformBinding ? uniformInput : this.gpuBufferFromPtr(args[bufferArgIndices[i]])
+ 		                            }
+ 		                        });
+ 		                    }

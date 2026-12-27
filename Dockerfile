@@ -32,6 +32,7 @@ COPY packages/common/package.json packages/common/package.json
 COPY packages/env/package.json packages/env/package.json
 COPY packages/eslint-config-custom/package.json packages/eslint-config-custom/package.json
 COPY packages/tsconfig/package.json packages/tsconfig/package.json
+COPY patches patches
 COPY pnpm-lock.yaml pnpm-lock.yaml
 COPY pnpm-workspace.yaml pnpm-workspace.yaml
 #END pnpm deps
