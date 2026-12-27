@@ -13,6 +13,7 @@ for (const filepath of args) {
 function updateDockerfile(dockerfilePath) {
   const instructions = [
     `COPY package.json package.json`,
+    `COPY patches patches`,
     `COPY pnpm-lock.yaml pnpm-lock.yaml`,
     `COPY pnpm-workspace.yaml pnpm-workspace.yaml`,
   ];

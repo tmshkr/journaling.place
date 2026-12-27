@@ -14,3 +14,7 @@ allowBuilds:
   core-js: false
   # Not needed: only checks the binary, which is a package of its own.
   esbuild: false
+
+# Lets WebLLM run in Firefox on macOS. The patch explains how.
+patchedDependencies:
+  "@mlc-ai/web-llm@0.2.89": patches/@mlc-ai__web-llm@0.2.89.patch
