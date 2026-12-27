@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import { useForm } from "react-hook-form";
+import { ClosedNotebook } from "src/components/ClosedNotebook";
 import { authClient, useSession } from "src/services/authClient";
 
 export default function SignInPage() {
@@ -52,7 +53,10 @@ export default function SignInPage() {
   if (sentTo) {
     return (
       <SignInCard title="Check your email">
-        <p data-test="sign-in-sent" className="text-sm text-gray-700">
+        <p
+          data-test="sign-in-sent"
+          className="text-[15px] leading-6 [overflow-wrap:anywhere]"
+        >
           A sign-in link has been sent to {sentTo}.
         </p>
       </SignInCard>
@@ -71,15 +75,12 @@ export default function SignInPage() {
           <p
             role="alert"
             data-test="sign-in-error"
-            className="mb-4 text-sm text-red-500"
+            className="mb-4 text-sm text-error"
           >
             {errorMessage}
           </p>
         )}
-        <label
-          htmlFor="email"
-          className="block text-left text-sm font-medium text-gray-700"
-        >
+        <label htmlFor="email" className="block text-sm text-ink-muted">
           Email
         </label>
         <input
@@ -89,12 +90,12 @@ export default function SignInPage() {
           placeholder="email@example.com"
           disabled={!isInteractive}
           {...register("email", { required: "You must provide your email." })}
-          className="mt-1 mb-5 block w-full rounded-md border-gray-300 focus:border-indigo-500 focus:ring-indigo-500 sm:text-sm"
+          className="field mb-[22px] mt-0.5"
         />
         <button
           type="submit"
           disabled={!isInteractive || isSubmitting}
-          className="btn-primary w-full justify-center"
+          className="btn-primary w-full"
         >
           Sign in with Email
         </button>
@@ -105,9 +106,13 @@ export default function SignInPage() {
 
 function SignInCard({ title, children }) {
   return (
-    <main className="mx-auto max-w-sm px-6 pt-[21vh] text-center">
-      <h1 className="neuton mb-6 text-2xl text-gray-900">{title}</h1>
-      {children}
+    <main>
+      <ClosedNotebook>
+        <h1 className="mb-[22px] font-print text-[32px] leading-[34px]">
+          {title}
+        </h1>
+        {children}
+      </ClosedNotebook>
     </main>
   );
 }

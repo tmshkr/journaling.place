@@ -1,15 +1,53 @@
+// The colours' names. Their values, for light and dark, are in
+// src/styles/_themes.scss. Opacity modifiers don't work with them (bg-ink/50).
+const tokens = [
+  "paper",
+  "paper-shade",
+  "page-edge",
+  "page-edge-far",
+  "ink",
+  "ink-muted",
+  "rule",
+  "pen",
+  "error",
+  "highlight",
+  "cover",
+  "cover-closed",
+  "cover-ink",
+  "cover-muted",
+  "button",
+  "button-ink",
+  "label",
+  "desk",
+  "ribbon",
+  "scrim",
+];
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
+  darkMode: "class",
   content: [
     "./src/pages/**/*.{js,ts,jsx,tsx}",
     "./src/components/**/*.{js,ts,jsx,tsx}",
   ],
   theme: {
     extend: {
+      borderColor: {
+        DEFAULT: "var(--rule)",
+      },
+      borderRadius: {
+        page: "3px 18px 18px 3px",
+      },
+      colors: Object.fromEntries(
+        tokens.map((token) => [token, `var(--${token})`]),
+      ),
       container: {
         center: true,
       },
+      fontFamily: {
+        print: ["Neuton", "serif"], // prompts, titles, the model's questions
+        write: ["Literata", "serif"], // what the user wrote
+      },
     },
   },
-  plugins: [require("@tailwindcss/forms")],
 };

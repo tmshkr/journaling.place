@@ -5,12 +5,15 @@ export interface ModalState {
   name: string | null;
   isVisible: boolean;
   keepOpen: boolean;
+  // The entry that DeleteEntryModal is about.
+  journalId: string | null;
 }
 
 const initialState: ModalState = {
   name: null,
   isVisible: false,
   keepOpen: false,
+  journalId: null,
 };
 
 export const modalSlice = createSlice({

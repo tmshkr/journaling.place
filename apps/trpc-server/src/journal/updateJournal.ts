@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { JournalStatus } from "@prisma/client";
 import { authorizedProcedure } from "../index.ts";
 
 export const updateJournal = authorizedProcedure
@@ -25,6 +26,8 @@ export const updateJournal = authorizedProcedure
           id,
           authorId: user.id,
         },
+        // A late save, such as from another tab, would put the text back.
+        status: { not: JournalStatus.DELETED },
       },
       data: {
         ciphertext: Buffer.from(ciphertext as any),

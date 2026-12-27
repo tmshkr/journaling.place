@@ -130,7 +130,9 @@ test("a late save goes to the entry it was made in", async ({ page }) => {
   ).not.toContainText("edited");
 });
 
-test("deleting an entry drops its unsaved edits", async ({ page }) => {
+test("an entry is only deleted from the trash, along with its last edit", async ({
+  page,
+}) => {
   test.setTimeout(30 * 1000);
   const text = `deleted-${Date.now()}`;
   await openEditor(page);
@@ -138,11 +140,29 @@ test("deleting an entry drops its unsaved edits", async ({ page }) => {
 
   await openEntry(page, path, text);
   await page.locator('[data-tooltip-html="Send to Trash"]').click();
-  const deleteButton = page.locator('[data-tooltip-html="Permanently Delete"]');
-  await deleteButton.waitFor();
+  await page.locator('[data-tooltip-html="Remove from Trash"]').waitFor();
+  await expect(
+    page.getByRole("button", { name: "Permanently Delete" }),
+  ).toHaveCount(0);
   await typeInEditor(page, "edited ");
-  await deleteButton.click();
-  await page.waitForURL("**/journal");
+
+  await page.locator('a[href="/trash"]').first().click();
+  await page.waitForURL("**/trash");
+  const row = page.getByRole("row").filter({ hasText: text });
+  const dialog = page.locator('[data-test="DeleteEntryModal"]');
+  const openDialog = () =>
+    row.getByRole("button", { name: "Permanently Delete" }).click();
+
+  await openDialog();
+  await expect(dialog).toContainText(text);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toHaveCount(1);
+
+  await openDialog();
+  await dialog.getByRole("button", { name: "Delete" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(row).toHaveCount(0);
   await page.waitForTimeout(2000);
 
   const mongoClient = await new MongoClient(MONGO_URI).connect();

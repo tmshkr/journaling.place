@@ -86,6 +86,8 @@ prismaMock.journal.update.mockImplementation((args): any => {
   const key = `${id}_${authorId}`;
   const journal = db.journals[key];
   if (!journal) throw new Error("Not found");
+  const excluded = (args.where.status as { not?: JournalStatus })?.not;
+  if (journal.status === excluded) throw new Error("Not found");
 
   const updatedJournal: Journal = {
     id: journal.id,

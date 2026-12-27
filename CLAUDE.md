@@ -25,6 +25,24 @@ Run from the repo root unless noted.
 - `pnpm exec prisma generate` / `pnpm exec prisma db push` — schema is `prisma/schema.prisma` (MongoDB, so no migrations; `db push` only)
 - `pnpm run update-dockerfiles` — regenerates the `COPY <workspace>/package.json` block in `Dockerfile`/`Dockerfile.dev`; run after adding or removing a workspace
 
+## Signing in locally
+
+To use the app in a browser, sign in with this test account unless asked to use another:
+
+- Email: `claude@example.com`
+- Journal password: `testpassword` (the one the e2e tests use)
+
+Request a link at http://localhost:8080/signin, then get it from Mailpit's API and open it in the same browser:
+
+```bash
+id=$(curl -s 'http://localhost:8025/api/v1/search?query=to:claude@example.com+subject:%22Sign+in%22' | jq -r '.messages[0].ID')
+curl -s "http://localhost:8025/api/v1/message/$id" | jq -r .Text | grep -o 'http://localhost:8080[^[:space:]]*'
+```
+
+The first sign-in on a new database creates the account, and the app then asks for a new password: use the one above. The sign-in page redirects anyone already signed in, so log out first to switch accounts.
+
+These are only for the local Docker stacks. They're public, so never use them on `staging` or `production`.
+
 ## Code graph (codebase-memory-mcp)
 
 `.mcp.json` registers [codebase-memory-mcp](https://github.com/DeusData/codebase-memory-mcp), which indexes the repo into a local graph (stored in `~/.cache/codebase-memory-mcp`, never in the repo). Use it for structural questions, such as who calls a function or what a change affects; use grep for literal text, config values and docs.
@@ -56,6 +74,7 @@ In the browser, the tRPC client (`apps/web/src/services/trpc.ts`) connects by We
 
 - **The web app signs users in; the tRPC server only reads their sessions** (`apps/trpc-server/src/session.ts`), once per connection. Each has its own Better Auth instance, and `packages/common/auth/options.ts` holds the settings they must share. `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` must match too, as they decide how the session cookie is signed and named. Keep anything that sends email in the web app's `auth.ts`, so the tRPC server doesn't bundle the mailer.
 - **A password change shuts out clients with the old key.** The tRPC server keeps the salt from when the client connected, and `authorizedProcedure` (`apps/trpc-server/src/index.ts`) rejects calls once it differs from the database ("Bad salt"). Don't replace this with revoking sessions: tabs share a session, and a second tab would go on saving entries encrypted with the old key. After changing the salt, the client must call `refreshSession()` and reconnect tRPC (`resetTRPC`).
+- **Session reads have their own rate limit** (`apps/web/src/auth/rateLimit.ts`). Better Auth's count only starts over after a whole window without a request, so with its default of 100 per 10 seconds, steady page loads from one address end in 429s, which look like being signed out. The e2e tests, which all come from one address, hit that. Rate limits are off in development.
 - **`User.isEmailVerified` is Better Auth's `emailVerified`.** The `emailVerified` field and the `VerificationToken` model are NextAuth's, kept so that a rollback works.
 - **`Verification` ids are plain strings**, not ObjectIds. The first sign-in of a user from before Better Auth writes one with an id of its own, which fails on an ObjectId column.
 - **Unsubscribe links** carry an encrypted token (`packages/mailer/unsubscribeToken.ts`) in the format NextAuth used, so links in emails already sent keep working.
@@ -68,15 +87,24 @@ In the browser, the tRPC client (`apps/web/src/services/trpc.ts`) connects by We
 - Plaintext is a Quill Delta serialized as JSON before encryption.
 
 ### Client sync and search (`apps/web/src/services/journal.ts`)
-Journals are cached in IndexedDB (`journalStore`) along with a `ts` watermark. `sync()` loads the cache, then pulls only journals with `updatedAt > ts` from `journal.getJournals` (cursor-paginated, 100 per page). The server sets the next `ts` 10 seconds before it reads the database, so an entry saved during a sync is in the next one. Syncs can overlap. `sync({ reset: true })` replaces the cache object, and a sync that started before it keeps its old one and stops writing to IndexedDB, so it can't give the new cache a `ts` that skips older entries. Decrypted text is indexed in-memory with FlexSearch for search. Journals are soft-deleted via `status` (`ACTIVE` → `TRASHED` → `DELETED`) so deletions propagate through the same incremental sync.
+Journals are cached in IndexedDB (`journalStore`) along with a `ts` watermark. `sync()` loads the cache, then pulls only journals with `updatedAt > ts` from `journal.getJournals` (cursor-paginated, 100 per page). The server sets the next `ts` 10 seconds before it reads the database, so an entry saved during a sync is in the next one. Syncs can overlap. `sync({ reset: true })` replaces the cache object, and a sync that started before it keeps its old one and stops writing to IndexedDB, so it can't give the new cache a `ts` that skips older entries. Decrypted text is indexed in-memory with FlexSearch for search. Journals are soft-deleted via `status` (`ACTIVE` → `TRASHED` → `DELETED`) so deletions propagate through the same incremental sync. An entry can only be deleted from the Trash page (`trashColumns` and `DeleteEntryModal`), which asks first; the server refuses to delete one that isn't `TRASHED`.
 
 A journal that fails to decrypt doesn't block the app: `processJournal` flags it `decryptionFailed`, and after each sync `reportDecryptionFailures` opens the non-blocking `UndecryptableJournals` modal once for new failures. The list shows these entries as "Unable to decrypt this entry", and the editor opens them read-only so autosave can't overwrite their ciphertext. Only when *every* journal fails (a wrong key) does the blocking `DecryptionError` modal appear.
 
 ### Journal grid (`apps/web/src/components/JournalGrid`)
 The Journal and Trash pages show their entries in a TanStack Table **V9** grid. V9's API differs from V8's: use the docs in `node_modules/@tanstack/react-table/skills` (under `apps/web`), which match the installed version. `features.ts` registers only the features, row models and sort functions the grid uses. All rows are sorted and paged in the browser, because the server can't read them. The sort order and page are atoms owned by `urlState.ts`, which keeps them in the URL; never put search text or anything else from an entry there. `useJournals` depends on `dataUpdatedAt` because a sync changes the cached entries in place.
 
+### Design (`apps/web/src/styles`)
+The app looks like a black pocket notebook: navigation is on the cover, and content is on ivory paper (charcoal in dark mode).
+
+- **Every colour is a token.** `_themes.scss` holds a light and a dark map, which `notebook.scss` turns into CSS variables, with the dark ones under `.dark` on `<html>`. Tailwind's colours point at them (`bg-paper`, `text-ink-muted`), so components need no `dark:` variants. Don't use Tailwind's own palette (`gray-500`) or opacity modifiers (`bg-ink/50`), which don't work with variables. A new token needs a value in both maps, which `themes.test.ts` checks along with the text contrast, and an entry in `tokens` in `tailwind.config.js`.
+- **SCSS draws the notebook, Tailwind does layout.** `notebook.scss` has the shared classes (`page`, `sheet`, `ribbon-tab`, `btn-primary`, `field`, …). They win over Tailwind utilities that set the same property. `entry.scss` restyles Quill, whose own stylesheet loads later, so its selectors have to be more specific.
+- **Three voices.** `font-print` (Neuton) is for prompts, titles and the model's questions, `font-write` (Literata) for what the user wrote, and the system sans for controls. The ribbon's blue is only for the tab beside the current link, the app icon and the elastic band, and red only for errors.
+- **Lines in the editor are 32px apart** whatever is in them, so give any new kind of block that `line-height` and no vertical margin.
+- **Appearance** (System, Light or Dark) is kept in localStorage by `services/theme.ts`. A small inline script in `_document.tsx` applies it before the first paint, so the page doesn't flash.
+
 ### Autosave (`apps/web/src/services/autosave.ts`)
-`QuillEditor` saves an entry a second after its last edit, and right away when the user leaves it within the app. Saves run one at a time, in order, so an edit made during a save is saved after it, and a slow first save can't create a second entry. Each opened entry has its own autosave, which keeps writing to that entry even if it finishes after another one is opened. Deleting an entry cancels its waiting save first, because a later one would put the deleted text back. An edit made less than a second before the tab is closed can still be lost.
+`QuillEditor` saves an entry a second after its last edit, and right away when the user leaves it within the app. Saves run one at a time, in order, so an edit made during a save is saved after it, and a slow first save can't create a second entry. Each opened entry has its own autosave, which keeps writing to that entry even if it finishes after another one is opened. The server refuses to save a `DELETED` entry, because a late save, such as from another tab, would put the deleted text back. An edit made less than a second before the tab is closed can still be lost.
 
 ### Follow-up questions and WebLLM (`apps/web/src/services/webllm.ts`)
 The editor can ask a follow-up question about the entry being written (`FollowUpQuestion.tsx`), from a button or with Cmd/Ctrl+Return. [WebLLM](https://github.com/mlc-ai/web-llm) runs Llama 3.2 1B or 3B in a Web Worker in the browser, so the decrypted entry never leaves the device. `followUpQuestion.ts` sends the model the instructions in `followUpPrompt.ts`, the journaling prompt on the page, and the entry as a conversation: `entryConversation.ts` splits it into the opening text and each question with its answer, so the next question is about the latest answer. A long entry loses its oldest exchanges first. `QuillEditor.tsx` adds the question to the end of the entry as a blockquote, so it's encrypted and saved with it. The quote is marked `author: "model"` (`modelQuote`), which tells it apart from the user's own quotes.

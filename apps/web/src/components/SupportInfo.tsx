@@ -1,4 +1,4 @@
-const linkStyle = "font-medium underline";
+const linkStyle = "font-medium text-pen underline";
 
 // Shown instead of a follow-up question when mayBeAtRisk() matches.
 export function SupportMessage() {
@@ -6,7 +6,7 @@ export function SupportMessage() {
     <div
       data-test="support-message"
       role="status"
-      className="mb-3 space-y-2 rounded-md bg-gray-50 p-4 text-sm text-gray-900"
+      className="mb-3 space-y-2 rounded-page bg-paper-shade p-[18px] text-[15px] leading-[23px]"
     >
       <p>
         It sounds like this might be a really hard time. If you or someone else
@@ -14,7 +14,7 @@ export function SupportMessage() {
         emergency services now.
       </p>
       <SupportContacts />
-      <p className="text-gray-700">
+      <p className="text-ink-muted">
         Your entry stays private. This message appears because of words found on
         your device, and nobody has been notified.
       </p>

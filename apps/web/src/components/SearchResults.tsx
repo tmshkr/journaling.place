@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { useQueryClient } from "react-query";
+import { highlight } from "src/utils/highlight";
 
 export function SearchResults({
   search,
@@ -18,7 +19,10 @@ export function SearchResults({
   }
 
   return (
-    <div className="absolute w-full bg-white border border-gray-200 rounded-md shadow-lg">
+    <div
+      data-test="search-results"
+      className="sheet absolute left-0 right-1.5 top-full max-h-[75vh] overflow-y-auto md:left-6 md:right-6"
+    >
       {searchResults.map((key, index) => {
         const entry = cache.journalsById[key];
         return (
@@ -29,34 +33,35 @@ export function SearchResults({
               setSearch("");
               setSearchResults([]);
             }}
-            className="block font-medium text-gray-900 px-4 py-2"
+            className="block border-b px-5 py-3.5 last:border-b-0 hover:bg-paper-shade"
           >
-            <h3
-              className="truncate font-medium text-indigo-600"
-              dangerouslySetInnerHTML={{
-                __html: entry.prompt?.text.replace(
-                  new RegExp(search, "gi"),
-                  (match) => {
-                    return `<span class="bg-yellow-300">${match}</span>`;
-                  }
-                ),
-              }}
-            />
-
-            <p
-              className="truncate font-medium text-gray-400"
-              dangerouslySetInnerHTML={{
-                __html: entry.plaintext.replace(
-                  new RegExp(search, "gi"),
-                  (match) => {
-                    return `<span class="bg-yellow-300">${match}</span>`;
-                  }
-                ),
-              }}
-            />
+            {entry.prompt && (
+              <h3 className="font-print text-xl leading-6">
+                <Highlighted text={entry.prompt.text} search={search} />
+              </h3>
+            )}
+            <p className="truncate font-write text-[15px] leading-[26px] text-ink-muted">
+              <Highlighted text={entry.plaintext ?? ""} search={search} />
+            </p>
           </Link>
         );
       })}
     </div>
+  );
+}
+
+function Highlighted({ text, search }: { text: string; search: string }) {
+  return (
+    <>
+      {highlight(text, search).map((part, index) =>
+        part.isMatch ? (
+          <mark key={index} className="bg-highlight text-ink">
+            {part.text}
+          </mark>
+        ) : (
+          part.text
+        ),
+      )}
+    </>
   );
 }

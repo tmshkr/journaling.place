@@ -22,8 +22,8 @@ export const getServerSideProps: GetServerSideProps = async () =>
 const LOG_KEY = "webllm-spike-log";
 const STEP_KEY = "webllm-spike-step";
 
-const buttonStyle =
-  "rounded bg-indigo-600 px-4 py-2 text-white disabled:opacity-40";
+const buttonStyle = "btn-primary";
+const fieldStyle = "rounded-md border border-ink-muted bg-paper p-2";
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(2)}s`;
 
@@ -163,7 +163,7 @@ export default function WebLLMSpike() {
       <div className="flex flex-wrap gap-2">
         <select
           aria-label="Model"
-          className="rounded"
+          className={fieldStyle}
           value={modelName}
           disabled={busy}
           onChange={(e) => setModelName(e.target.value as ModelName)}
@@ -197,7 +197,7 @@ export default function WebLLMSpike() {
 
       <textarea
         aria-label="Prompt"
-        className="w-full rounded"
+        className={`${fieldStyle} w-full`}
         rows={4}
         value={prompt}
         onChange={(e) => setPrompt(e.target.value)}
