@@ -7,7 +7,7 @@ import { Appearance } from "src/components/settings/Appearance";
 import { Toggle } from "src/components/settings/Toggle";
 import { useRouter } from "next/router";
 import { useSession } from "src/services/authClient";
-import { trpc } from "src/services/trpc";
+import { rpc } from "src/services/rpc";
 
 import { changePassword } from "src/services/crypto";
 
@@ -118,7 +118,7 @@ export default function SettingsPage() {
               description={topic.description}
               enabled={emailNotifications.has(key as NotificationTopic)}
               onToggle={async (newValue) => {
-                await trpc.user.updateNotifications.mutate({
+                await rpc.user.updateNotifications({
                   field: "emailNotifications",
                   topic: key as NotificationTopic,
                   subscribe: newValue,

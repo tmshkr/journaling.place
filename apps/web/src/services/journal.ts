@@ -2,7 +2,7 @@ import { queryClient } from "src/pages/_app";
 import { JournalStatus } from "@prisma/client";
 import { store } from "src/store";
 import { setNetworkStatus, NetworkStatus } from "src/store/network";
-import { trpc } from "src/services/trpc";
+import { rpc } from "src/services/rpc";
 import { setModal } from "src/store/modal";
 const { Index } = require("flexsearch");
 
@@ -152,7 +152,7 @@ async function getJournals(
   cursor?: string
 ): Promise<JournalCache> {
   store.dispatch(setNetworkStatus(NetworkStatus.pending));
-  const { journals, ts, nextCursor } = await trpc.journal.getJournals.query({
+  const { journals, ts, nextCursor } = await rpc.journal.getJournals({
     cursor,
     ts: cache.ts,
   });

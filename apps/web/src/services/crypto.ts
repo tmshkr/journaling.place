@@ -2,7 +2,7 @@ import { store } from "src/store";
 import { setModal } from "src/store/modal";
 import { cryptoStore, journalStore } from "src/services/localForage";
 import { sync } from "src/services/journal";
-import { trpc, resetTRPC } from "src/services/trpc";
+import { rpc, resetRpc } from "src/services/rpc";
 import { toArrayBuffer } from "src/utils/buffer";
 import { queryClient } from "src/pages/_app";
 import { getSessionUser, refreshSession } from "src/services/authClient";
@@ -77,7 +77,7 @@ export async function createKey(password: string) {
     // If user has salt, test the key against the user's most recent
     // journals. One that decrypts proves the password; a single corrupt or
     // stale journal shouldn't reject it (sync reports those separately).
-    const testJournals = (await trpc.journal.getTestJournals.query()).filter(
+    const testJournals = (await rpc.journal.getTestJournals()).filter(
       (j) => j.ciphertext && j.iv
     );
     if (testJournals.length > 0) {
@@ -101,8 +101,8 @@ export async function createKey(password: string) {
     }
   } else {
     // It's a new account, so persist salt to DB
-    await trpc.user.setSalt.mutate({
-      salt: Buffer.from(salt) as any,
+    await rpc.user.setSalt({
+      salt: Buffer.from(salt).toJSON(),
     });
   }
 
@@ -123,7 +123,7 @@ async function updateSession() {
   // Update session
   await refreshSession();
   // Reconnect with new session
-  await resetTRPC();
+  await resetRpc();
 }
 
 /*
@@ -245,13 +245,13 @@ export async function changePassword(oldPassword: string, newPassword: string) {
     (journal as any).iv = iv;
     updatedJournals.push({
       id: journal.id,
-      ciphertext: Buffer.from(ciphertext),
-      iv: Buffer.from(iv),
+      ciphertext: Buffer.from(ciphertext).toJSON(),
+      iv: Buffer.from(iv).toJSON(),
     });
   }
 
-  await trpc.user.updatePassword.mutate({
-    salt: Buffer.from(newSalt) as any,
+  await rpc.user.updatePassword({
+    salt: Buffer.from(newSalt).toJSON(),
     journals: updatedJournals,
   });
 
