@@ -20,6 +20,7 @@ import { useSession } from "src/services/authClient";
 import { getPathRoot } from "src/utils/path";
 import {
   NetworkStatus,
+  selectHasFailedSave,
   selectIsWaitingForServer,
   selectNetworkStatus,
 } from "src/store/network";
@@ -54,6 +55,10 @@ export function AppShell({ children }) {
   const { user } = useSession();
   const networkStatus = useAppSelector(selectNetworkStatus);
   const isWaitingForServer = useAppSelector(selectIsWaitingForServer);
+  const hasFailedSave = useAppSelector(selectHasFailedSave);
+  const statusLabel = hasFailedSave
+    ? "Couldn't save on this device"
+    : statusLabels[statusIcon];
 
   useEffect(() => {
     clearTimeout(spinnerTimeoutRef.current);
@@ -212,15 +217,18 @@ export function AppShell({ children }) {
               />
             </button>
             <SearchBar {...{ search, setSearch, setSearchResults, user }} />
-            <button
-              type="button"
+            {/* What role="status" does. The tests find the journal grid's by
+                that role, as the only one on the page. */}
+            <div
+              aria-live="polite"
+              aria-atomic="true"
               data-test="network-status"
-              title={statusLabels[statusIcon]}
-              aria-label={statusLabels[statusIcon]}
-              className="grid h-11 w-11 flex-none place-items-center rounded-md"
+              title={statusLabel}
+              className="grid h-11 w-11 flex-none place-items-center"
             >
+              <span className="sr-only">{statusLabel}</span>
               {statusIcons[statusIcon]}
-            </button>
+            </div>
 
             <SearchResults
               {...{ search, setSearch, searchResults, setSearchResults }}
@@ -234,6 +242,15 @@ export function AppShell({ children }) {
                 className="bg-paper-shade px-[22px] py-3 text-sm md:px-10"
               >
                 Waiting for a connection to open your journal.
+              </p>
+            )}
+            {hasFailedSave && (
+              <p
+                role="alert"
+                className="bg-paper-shade px-[22px] py-3 text-sm text-error md:px-10"
+              >
+                Your latest changes aren&apos;t saved yet. Keep this tab open
+                while the app tries again.
               </p>
             )}
             {children}

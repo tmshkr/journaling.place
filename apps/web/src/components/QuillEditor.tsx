@@ -38,7 +38,7 @@ export default function QuillEditor(props) {
   const { data: cache } = useQuery<JournalCache>({ queryKey: "journal" });
   const [entryId, setEntryId] = useState<string | undefined>(props.journal?.id);
   const [entryState, setEntryState] = useState<EntryState>("loading");
-  const [saveFailed, setSaveFailed] = useState(false);
+  const [statusFailed, setStatusFailed] = useState(false);
   const entryRef = useRef<ReturnType<typeof openEntry> | null>(null);
   // Undefined for a new entry until it's saved.
   const journal = entryId ? cache?.journalsById[entryId] : undefined;
@@ -87,7 +87,8 @@ export default function QuillEditor(props) {
     // Typing before the text is there would be lost.
     quill.enable(!existingId);
     quill.setText("");
-    setSaveFailed(false);
+    quill.history.clear();
+    setStatusFailed(false);
 
     const entry = openEntry({
       id: existingId,
@@ -102,6 +103,9 @@ export default function QuillEditor(props) {
         isShowing = true;
         showContents(quill, plaintext);
         isShowing = false;
+        // Undo is for what the user typed. It would empty the entry, or take
+        // back another device's edit.
+        quill.history.clear();
       },
       onStateChange(state) {
         setEntryState(state);
@@ -110,8 +114,7 @@ export default function QuillEditor(props) {
         const hasFocus = document.activeElement !== document.body;
         if (state === "editable" && !hasFocus) quill.focus();
       },
-      onSaved: () => setSaveFailed(false),
-      onSaveFailed: () => setSaveFailed(true),
+      isComposing: () => quill.composition.isComposing,
     });
     entryRef.current = entry;
     setEntryId(entry.id);
@@ -121,8 +124,12 @@ export default function QuillEditor(props) {
       if (!isShowing) entry.edited();
     };
     quill.on("text-change", onTextChange);
+    // Quill counts it as over only after it has emitted this.
+    const onCompositionEnd = () => queueMicrotask(entry.refresh);
+    quill.on("composition-end", onCompositionEnd);
 
     return () => {
+      quill.off("composition-end", onCompositionEnd);
       quill.off("text-change", onTextChange);
       entry.close();
     };
@@ -132,6 +139,17 @@ export default function QuillEditor(props) {
   useEffect(() => {
     entryRef.current?.refresh();
   }, [cache]);
+
+  async function changeStatus(change: (id: string) => Promise<void>) {
+    if (!journal) return;
+    setStatusFailed(false);
+    try {
+      await change(journal.id);
+    } catch (error) {
+      console.error("Unable to change the status", (error as Error)?.name);
+      setStatusFailed(true);
+    }
+  }
 
   return (
     <>
@@ -148,7 +166,7 @@ export default function QuillEditor(props) {
           </p>
         </div>
       )}
-      {(entryState === "deleted" || saveFailed) && (
+      {(entryState === "deleted" || statusFailed) && (
         <div className="column mb-3">
           <p
             role="alert"
@@ -156,7 +174,7 @@ export default function QuillEditor(props) {
           >
             {entryState === "deleted"
               ? "This entry was permanently deleted, so it can't be edited any more."
-              : "Your latest changes couldn't be saved on this device. Keep this page open while it tries again."}
+              : "This entry couldn't be moved. Please try again."}
           </p>
         </div>
       )}
@@ -196,7 +214,7 @@ export default function QuillEditor(props) {
                 data-tooltip-html="Remove from Trash"
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
-                onClick={() => restoreEntry(journal.id)}
+                onClick={() => changeStatus(restoreEntry)}
               >
                 <ArchiveBoxIcon className="w-5" />
               </button>
@@ -207,7 +225,7 @@ export default function QuillEditor(props) {
                 data-tooltip-html="Send to Trash"
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
-                onClick={() => trashEntry(journal.id)}
+                onClick={() => changeStatus(trashEntry)}
               >
                 <ArchiveBoxXMarkIcon className="w-5" />
               </button>

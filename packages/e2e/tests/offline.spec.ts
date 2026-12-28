@@ -98,9 +98,9 @@ test("an entry written offline survives navigation and closing the tab, and sync
   await context.setOffline(true);
   await typeInEditor(one, text);
   await expect(status(one, "saved")).toBeVisible();
-  await expect(
-    one.getByRole("button", { name: "Saved on this device" })
-  ).toBeVisible();
+  await expect(one.locator('[data-test="network-status"]')).toHaveText(
+    "Saved on this device"
+  );
 
   await navigate(one, "/journal");
   await expect(listed(one, text)).toHaveCount(1);

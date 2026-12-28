@@ -40,7 +40,7 @@ export class FakeServer {
   private seq = 0;
   private watchers = new Set<() => void>();
 
-  constructor(public salt: string) {}
+  constructor(public salt: string | null) {}
 
   /** Saves an entry as another device would, or an acknowledgement of it. */
   write(entry: SyncEntry, versions = 1) {
@@ -167,12 +167,12 @@ export class FakeServer {
       entries: entries.map((entry) => this.toSyncEntry(entry)),
       checkpoint:
         entries.length === limit ? entries[limit - 1].syncSeq : this.seq,
-      salt: this.salt as string | null,
+      salt: this.salt,
     };
   }
 
   private toSyncEntry({ syncSeq, ...entry }: Stored): SyncEntry {
-    return { ...entry, salt: this.salt };
+    return { ...entry, salt: this.salt ?? "" };
   }
 
   private push({ salt, rows }: { salt: string; rows: PushRow[] }) {

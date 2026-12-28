@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as cipher from "./cipher";
 import {
   changePassword,
+  closeJournal,
   isKeySet,
   setKey,
   UnsyncedEntriesError,
 } from "./crypto";
 import * as keyring from "./keyring";
+import { untilReady } from "./sync/ready";
 
 const mocks = vi.hoisted(() => {
   const createStore = () => {
@@ -31,6 +33,7 @@ const mocks = vi.hoisted(() => {
     refreshSession: vi.fn(),
     dispatch: vi.fn(),
     resetRpc: vi.fn(async () => {}),
+    clearJournals: vi.fn(),
     pull: vi.fn(),
     updatePassword: vi.fn(),
     account: {
@@ -58,6 +61,7 @@ vi.mock("src/services/rpc", () => ({
 }));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
 vi.mock("src/services/sync/account", () => mocks.account);
+vi.mock("src/services/journal", () => ({ clearJournals: mocks.clearJournals }));
 
 const { cryptoStore, session } = mocks;
 const { startAccount, stopAccount } = mocks.account;
@@ -255,6 +259,85 @@ it("closes the last account's entries before another's key is used", async () =>
   await setKey();
   expect(stopAccount).toHaveBeenCalled();
   expect(isKeySet()).toBe(false);
+});
+
+describe("when another account signs in in another tab", () => {
+  beforeEach(async () => {
+    session.user = userWithSalt(await storeKey("password"));
+    await setKey();
+    vi.clearAllMocks();
+  });
+
+  it("closes the last one, also if only a refresh tells", async () => {
+    mocks.refreshSession.mockImplementation(async () => {
+      session.user = { ...userWithSalt(newSalt()), id: "another" };
+      return true;
+    });
+    mocks.account.stopAccount.mockImplementationOnce(async () => {
+      expect(passwordIsAskedFor()).toBe(false);
+    });
+
+    await setKey({ isStale: true });
+
+    expect(mocks.clearJournals).toHaveBeenCalled();
+    expect(stopAccount).toHaveBeenCalledOnce();
+    expect(isKeySet()).toBe(false);
+    // The connection still has the last one's session.
+    expect(mocks.resetRpc).toHaveBeenCalled();
+    expect(passwordIsAskedFor()).toBe(true);
+    expect(startAccount).not.toHaveBeenCalled();
+  });
+
+  it("forgets the keys and the entries when nobody is signed in any more", async () => {
+    const entry = await keyring.encryptEntry("text");
+    session.user = null;
+    await closeJournal();
+    expect(mocks.clearJournals).toHaveBeenCalled();
+    expect(stopAccount).toHaveBeenCalledOnce();
+    await expect(keyring.decryptEntry(entry)).rejects.toThrow("No key");
+  });
+});
+
+describe("when the entries can't be opened", () => {
+  beforeEach(async () => {
+    session.user = userWithSalt(await storeKey("password"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("tries again, waiting longer each time, and fails writes meanwhile", async () => {
+    for (let i = 0; i < 3; i++) {
+      startAccount.mockRejectedValueOnce(new Error("broken"));
+    }
+    await setKey();
+    await expect(untilReady()).rejects.toThrow("broken");
+
+    let attempts = 1;
+    for (const delay of [1000, 2000, 4000]) {
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(startAccount).toHaveBeenCalledTimes(attempts);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(startAccount).toHaveBeenCalledTimes(++attempts);
+    }
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(startAccount).toHaveBeenCalledTimes(4);
+  });
+
+  it("does so too if even the keys can't be read", async () => {
+    const getItem = vi
+      .spyOn(cryptoStore, "getItem")
+      .mockRejectedValue(new Error("blocked"));
+    await setKey();
+    await expect(untilReady()).rejects.toThrow("blocked");
+
+    getItem.mockRestore();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(startAccount).toHaveBeenCalledOnce();
+  });
 });
 
 describe("changePassword", () => {

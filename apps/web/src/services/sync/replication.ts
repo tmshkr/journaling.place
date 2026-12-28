@@ -47,8 +47,10 @@ export type SyncApi = Pick<
 
 export interface ReplicationEvents {
   /**
-   * The current key isn't the one the server's entries are encrypted with. The
-   * replication has stopped, and has to be started again once there is a key.
+   * The current key isn't the one the server's entries are encrypted with, or
+   * the session is another account's now. Nothing with another key was stored.
+   * The replication has stopped, and has to be started again once there is a
+   * key.
    */
   staleKey(): void;
   /** Syncing failed and is being retried, or, with null, works again. */
@@ -242,7 +244,6 @@ async function replicate({
   let failure: { error: unknown } | undefined;
   /** Work of ours that RxDB may not wait for when it's canceled. */
   const pending = new Set<Promise<unknown>>();
-  let pulledStaleKey = false;
   // What has come of the pull that RxDB is doing.
   let pulled: "nothing" | "a full page" | "the last page" = "nothing";
   let storageFailed = false;
@@ -386,10 +387,15 @@ async function replicate({
       const page = await callServer(() =>
         api.pull({ after: checkpoint, limit: SERVER_PULL_PAGE }, { signal })
       );
+      // Before anything of it is stored. After a password change it has to be
+      // pulled again with the new key. It can also be another account's, if
+      // someone else has signed in in another tab: then neither its entries nor
+      // its checkpoint may get into this database.
+      const salt = currentSalt();
+      if (!salt || page.salt !== salt) throw staleKey();
       entries.push(...page.entries);
       checkpoint = page.checkpoint;
       isLast = page.entries.length < SERVER_PULL_PAGE;
-      if (page.salt !== currentSalt()) pulledStaleKey = true;
     }
     return { entries, checkpoint, isLast };
   }
@@ -633,7 +639,6 @@ async function replicate({
       if (internal.firstSyncDone.up.getValue()) onSynced();
       if (result === "a full page") return resyncs.next("RESYNC");
       onLastPage();
-      if (pulledStaleKey) staleKey();
     });
   }
 

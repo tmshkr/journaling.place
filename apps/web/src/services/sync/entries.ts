@@ -29,6 +29,8 @@ interface SaveOptions {
   prompt: SyncEntry["prompt"];
   /** The version the editor started from, or null for a new entry. */
   baseContentId: string | null;
+  /** Whose entry it is, for a save that can come after the account changed. */
+  userId?: string;
 }
 
 /**
@@ -44,8 +46,9 @@ export async function saveEntry({
   plaintext,
   prompt,
   baseContentId,
+  userId,
 }: SaveOptions): Promise<{ contentId: string }> {
-  const db = await untilReady();
+  const db = await untilReady(userId);
   const text = await encryptEntry(plaintext);
   const { contentId } = text;
   const now = new Date().toISOString();

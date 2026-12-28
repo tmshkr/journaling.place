@@ -4,8 +4,9 @@ import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
 import { describe, expect, it, vi } from "vitest";
 import * as keyring from "../keyring";
 import { removeDatabase } from "./database";
+import { FakeServer } from "./fakeServer";
 import { cryptoItems } from "./memoryStorage";
-import { startReplication } from "./replication";
+import { startReplication, type SyncApi } from "./replication";
 import {
   deleteElsewhere,
   dirtyIds,
@@ -16,12 +17,14 @@ import {
   ids,
   key,
   makeCurrent,
+  newId,
   newKey,
   onServer,
   openSyncedTab,
   openTab,
   read,
   refusals,
+  running,
   server,
   setAsideTexts,
   textOnServer,
@@ -29,6 +32,7 @@ import {
   until,
   untilClean,
   userId,
+  writtenElsewhere,
 } from "./testSetup";
 
 vi.mock("../localForage", () => import("./memoryStorage"));
@@ -636,15 +640,70 @@ describe("keys", () => {
     ).toBe("unreadable");
   });
 
-  it("reports a stale key once a pull brings a new one, and stores the pull", async () => {
+  it("stores nothing of a pull with a new key, and pulls it again once it has the key", async () => {
     const written = await onServer("one", "two");
     const tab = await openSyncedTab();
+    const oldSalt = key.salt;
     const next = await changePasswordElsewhere();
     await until(() => expect(tab.on.staleKey).toHaveBeenCalledOnce());
     for (const id of written) {
-      expect((await tab.find(id))!.salt).toBe(next.salt);
+      expect((await tab.find(id))!.salt).toBe(oldSalt);
     }
+
+    await makeCurrent(next);
+    tab.sync();
+    await until(async () => {
+      for (const id of written) {
+        expect((await tab.find(id))!.salt).toBe(next.salt);
+      }
+    });
+    expect(tab.on.staleKey).toHaveBeenCalledOnce();
   });
+
+  // Signing in replaces the session that all tabs share, and a tab that
+  // reconnects then gets the new account's entries.
+  it.each([{ hasPassword: true }, { hasPassword: false }])(
+    "stores nothing of another account, and misses nothing of its own afterwards ($hasPassword)",
+    async ({ hasPassword }) => {
+      const [first] = await onServer("mine");
+      const other = await newKey("another password");
+      const others = new FakeServer(other.salt);
+      if (!hasPassword) others.salt = null;
+      for (let i = 0; i < 45; i++) {
+        others.write({ ...(await writtenElsewhere("theirs")), id: newId() });
+      }
+
+      const tab = await openTab();
+      let current = server;
+      const api = {
+        pull: (...args) => current.connect({}).pull(...args),
+        push: (...args) => current.connect({}).push(...args),
+        changes: (...args) => server.connect({}).changes(...args),
+      } as SyncApi;
+      const start = () =>
+        startReplication(tab.db, api, tab.on, { retryTime: 10 });
+      const replication = start();
+      running.push({ shutDown: () => replication.stop() });
+      await replication.firstPull;
+
+      current = others;
+      replication.resync();
+      await until(() => expect(tab.on.staleKey).toHaveBeenCalledOnce());
+      expect((await tab.db.entries.find().exec()).map(({ id }) => id)).toEqual([
+        first,
+      ]);
+
+      current = server;
+      const [second] = await onServer("mine, written meanwhile");
+      const again = start();
+      running.push({ shutDown: () => again.stop() });
+      await again.firstPull;
+      expect(await read(await tab.find(second))).toBe(
+        "mine, written meanwhile"
+      );
+      expect(await tab.db.entries.count().exec()).toBe(2);
+    }
+  );
 
   it.each([{ losesReplies: false }, { losesReplies: true }])(
     "re-encrypts edits made with the old key as it sends them, without a conflict ($losesReplies)",
@@ -958,9 +1017,11 @@ describe("storage that fails", () => {
     const tab = await openSyncedTab();
     const next = await newKey("new password");
     failOnce("findDocumentsById", isCheckpoint("down"));
+    await editElsewhere(id, "edited");
+    await until(() => expect(tab.on.error).toHaveBeenCalledWith(reported));
     await server.changePassword(key.key, next.key, next.salt);
     await until(() => expect(tab.on.staleKey).toHaveBeenCalledOnce());
-    expect((await tab.find(id))!.salt).toBe(next.salt);
+    expect((await tab.find(id))!.salt).toBe(key.salt);
   });
 
   it.each(["sent", "refused"])(

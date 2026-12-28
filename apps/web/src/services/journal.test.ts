@@ -16,6 +16,7 @@ import { gate, makeCurrent, newKey } from "./sync/testKeys";
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   setQueryData: vi.fn(),
+  quillFailures: 0,
 }));
 vi.mock("./localForage", () => import("./sync/memoryStorage"));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
@@ -25,6 +26,12 @@ vi.mock("src/pages/_app", () => ({
 vi.mock("quill", () => ({
   default: class {
     private text = "";
+    constructor() {
+      if (mocks.quillFailures > 0) {
+        mocks.quillFailures--;
+        throw new Error("Loading chunk 762 failed");
+      }
+    }
     setContents(ops: { insert: string }[]) {
       this.text = ops.map(({ insert }) => insert).join("");
     }
@@ -148,6 +155,30 @@ describe("the journal cache", () => {
     expect(Object.keys(cached())).toEqual(["b"]);
     expect(journalIndex.search("secret")).toEqual([]);
   });
+});
+
+describe("when Quill can't be loaded", () => {
+  it("tries again instead of taking the entries for undecryptable", async () => {
+    vi.resetModules();
+    // With modules of their own, because the cache keeps Quill once it's there.
+    const journal = await import("./journal");
+    const freshKeyring = await import("./keyring");
+    await freshKeyring.loadKeys();
+    await freshKeyring.adoptKeyFor((await freshKeyring.getStoredSalt())!);
+    mocks.quillFailures = 2;
+
+    journal.applyEntries([await entry("a", "a walk")]);
+    journal.markLoaded();
+    await vi.waitFor(
+      () => expect(journal.getJournalCache().loaded).toBe(true),
+      { timeout: 5000 }
+    );
+
+    expect(mocks.quillFailures).toBe(0);
+    expect(journal.getJournalCache().journalsById.a.plaintext).toBe("a walk");
+    expect(journal.getUndecryptableJournals()).toEqual([]);
+    expect(openModals()).toEqual([]);
+  }, 10_000);
 });
 
 describe("entries that can't be decrypted", () => {

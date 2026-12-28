@@ -6,7 +6,11 @@ import { store } from "src/store";
 import { setModal } from "src/store/modal";
 const { Index } = require("flexsearch");
 
-import { decryptEntry, hasKeyFor } from "src/services/keyring";
+import {
+  decryptEntry,
+  hasKeyFor,
+  UnknownKeyError,
+} from "src/services/keyring";
 import type { LocalEntry } from "src/services/sync/database";
 
 export const journalIndex = new Index({
@@ -30,16 +34,25 @@ export type JournalCache = {
   loaded: boolean;
 };
 
-function emptyCache(): JournalCache {
-  return { journalsById: {}, journalsByPromptId: {}, loaded: false };
+function emptyCache() {
+  return {
+    journalsById: {},
+    journalsByPromptId: {},
+    loaded: false,
+    /** Entries that can't be shown until their key is found. */
+    locked: new Map<string, LocalEntry>(),
+  };
 }
+type Cache = JournalCache & ReturnType<typeof emptyCache>;
 
-let quill;
+let quill: { setContents(ops: unknown): void; getText(): string } | undefined;
+/** The password was changed elsewhere, and the app is getting the new key. */
+let isAwaitingKey = false;
 // Closing the account replaces this object. Each change keeps using the one it
 // started with, so one that is still running then can't fill the new cache.
-let currentCache = emptyCache();
+let currentCache: Cache = emptyCache();
 /** The copy that components have. A new one for each change. */
-let publishedCache = currentCache;
+let publishedCache: JournalCache = currentCache;
 let changes = Promise.resolve();
 let pendingEntries: (LocalEntry & { _deleted?: boolean })[] = [];
 
@@ -48,17 +61,17 @@ export function getJournalCache() {
   return publishedCache;
 }
 
-function publish(cache: JournalCache) {
+function publish({ journalsById, journalsByPromptId, loaded }: Cache) {
   publishedCache = {
-    ...cache,
-    journalsById: { ...cache.journalsById },
-    journalsByPromptId: { ...cache.journalsByPromptId },
+    journalsById: { ...journalsById },
+    journalsByPromptId: { ...journalsByPromptId },
+    loaded,
   };
   queryClient.setQueryData("journal", publishedCache);
 }
 
 /** Changes the cache after the changes made before, unless it was replaced. */
-function change(apply: (cache: JournalCache) => unknown) {
+function change(apply: (cache: Cache) => unknown) {
   const cache = currentCache;
   changes = changes
     .then(async () => {
@@ -93,11 +106,25 @@ export function markLoaded() {
   change((cache) => (cache.loaded = true));
 }
 
+/**
+ * Notes that the current key is being looked for. Until retryDecryption(), an
+ * entry without a key keeps the text it had, or isn't listed yet if it's new.
+ */
+export function awaitKey() {
+  isAwaitingKey = true;
+}
+
 /** Tries the entries that couldn't be decrypted again, after a key was added. */
 export function retryDecryption() {
+  isAwaitingKey = false;
   change(async (cache) => {
-    for (const journal of Object.values(cache.journalsById)) {
-      if (journal.decryptionFailed) await processJournal(journal, cache);
+    const locked = [...cache.locked.values()];
+    const failed = Object.values(cache.journalsById).filter(
+      ({ id, decryptionFailed }) => decryptionFailed && !cache.locked.has(id)
+    );
+    for (const entry of [...locked, ...failed]) {
+      if (cache !== currentCache) return;
+      await processJournal(entry, cache);
     }
   });
 }
@@ -107,40 +134,62 @@ export function clearJournals() {
   for (const id in currentCache.journalsById) journalIndex.remove(id);
   currentCache = emptyCache();
   pendingEntries = [];
+  isAwaitingKey = false;
   reportedFailures.clear();
   publish(currentCache);
 }
 
-function removeJournal(id: string, cache: JournalCache) {
+function removeJournal(id: string, cache: Cache) {
   const prompt = cache.journalsById[id]?.prompt;
   if (prompt) cache.journalsByPromptId[prompt.id]?.delete(id);
   journalIndex.remove(id);
   delete cache.journalsById[id];
+  cache.locked.delete(id);
+}
+
+/**
+ * Loads Quill, which turns an entry into plain text, trying again until that
+ * succeeds. It says nothing about the entries if it fails, such as while the
+ * connection is lost.
+ */
+async function loadQuill(cache: Cache) {
+  for (let delay = 1000; !quill; delay = Math.min(delay * 2, 30_000)) {
+    try {
+      const { default: Quill } = await import("quill");
+      quill = new Quill(document.createElement("div"));
+    } catch (error) {
+      console.error("Unable to load Quill", (error as Error)?.name);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (cache !== currentCache) return;
+    }
+  }
+  return quill;
 }
 
 /** The entry's text without its formatting. */
-async function toPlaintext(contents: string): Promise<string> {
-  if (!quill) {
-    const Quill = await import("quill").then((value) => value.default);
-    quill = new Quill(document.createElement("div"));
-  }
+function toPlaintext(contents: string, reader: NonNullable<typeof quill>) {
   try {
-    quill.setContents(JSON.parse(contents));
-    return quill.getText();
+    reader.setContents(JSON.parse(contents));
+    return reader.getText();
   } catch (err) {
     return contents;
   }
 }
 
-async function processJournal(entry: LocalEntry, cache: JournalCache) {
+async function processJournal(entry: LocalEntry, cache: Cache) {
   const j: CachedJournal = { ...entry, decryptionFailed: false };
   const { ciphertext, iv, salt } = entry;
   if (ciphertext && iv) {
+    const reader = await loadQuill(cache);
+    if (!reader) return;
     try {
-      j.plaintext = await toPlaintext(
-        await decryptEntry({ ciphertext, iv, salt })
-      );
+      const contents = await decryptEntry({ ciphertext, iv, salt });
+      j.plaintext = toPlaintext(contents, reader);
     } catch (err) {
+      if (isAwaitingKey && err instanceof UnknownKeyError) {
+        if (cache === currentCache) cache.locked.set(entry.id, entry);
+        return;
+      }
       // Don't let one bad journal block the app: flag it and report it once
       // the rest is loaded (see reportDecryptionFailures).
       console.error(`Unable to decrypt journal ${j.id}`, err);

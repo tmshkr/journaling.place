@@ -2,33 +2,63 @@
 import { currentSalt } from "src/services/keyring";
 import type { JournalDatabase } from "./database";
 
-let database: JournalDatabase | null = null;
+interface OpenAccount {
+  userId: string;
+  db: JournalDatabase;
+}
+
+let opened: OpenAccount | null = null;
+let failure: Error | null = null;
 let waiting: {
+  userId?: string;
   resolve(db: JournalDatabase): void;
   reject(error: Error): void;
 }[] = [];
+
+const otherAccountError = () => new Error("Another account is open");
 
 /**
  * Resolves with the account's database once it's open and there is a key to
  * encrypt with. So what is typed while the app is still waiting for either is
  * saved as soon as it can be.
  *
- * @throws If the account is closed first.
+ * @param userId The account that the write is for, if it can be made after
+ *   another one is opened.
+ * @throws If that account isn't the open one, if it's closed first, or if the
+ *   database can't be opened. The last can work again later.
  */
-export async function untilReady(): Promise<JournalDatabase> {
-  if (database && currentSalt()) return database;
-  return new Promise((resolve, reject) => waiting.push({ resolve, reject }));
+export async function untilReady(userId?: string): Promise<JournalDatabase> {
+  if (failure) throw failure;
+  if (opened && userId && opened.userId !== userId) throw otherAccountError();
+  if (opened && currentSalt()) return opened.db;
+  return new Promise((resolve, reject) =>
+    waiting.push({ userId, resolve, reject })
+  );
 }
 
 /** Lets the writes that are waiting go on. */
-export function setReady(db: JournalDatabase) {
-  database = db;
-  waiting.splice(0).forEach(({ resolve }) => resolve(db));
+export function setReady(account: OpenAccount) {
+  opened = account;
+  failure = null;
+  for (const { userId, resolve, reject } of waiting.splice(0)) {
+    if (userId && userId !== account.userId) reject(otherAccountError());
+    else resolve(account.db);
+  }
+}
+
+function failWaiting(error: Error) {
+  waiting.splice(0).forEach(({ reject }) => reject(error));
 }
 
 /** Fails the writes that are waiting, so that none lands in another account. */
 export function setNotReady() {
-  database = null;
-  const error = new Error("The account isn't open");
-  waiting.splice(0).forEach(({ reject }) => reject(error));
+  opened = null;
+  failure = null;
+  failWaiting(new Error("The account isn't open"));
+}
+
+/** Fails every write until setReady(), because the entries can't be opened. */
+export function setOpenFailed(error: Error) {
+  failure = error;
+  failWaiting(error);
 }

@@ -2,7 +2,7 @@ import "src/styles/globals.css";
 import "src/styles/notebook.scss";
 import "src/styles/entry.scss";
 import type { AppProps } from "next/app";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useSession } from "src/services/authClient";
 import { useRouter } from "next/router";
 import { getJournalCache } from "src/services/journal";
@@ -19,7 +19,7 @@ import { useAppDispatch } from "src/store";
 import { setLoading } from "src/store/loading";
 import { AppShell } from "src/components/AppShell";
 import { LoadingScreen } from "src/components/LoadingScreen";
-import { setKey } from "src/services/crypto";
+import { closeJournal, setKey } from "src/services/crypto";
 import { watchTheme } from "src/services/theme";
 
 import { Modal } from "src/components/modals/ModalWrapper";
@@ -58,16 +58,24 @@ function PageAuth({ Component, pageProps }) {
   const dispatch = useAppDispatch();
   const router = useRouter();
 
+  // Whether this tab has had someone's entries open.
+  const wasSignedIn = useRef(false);
+
   const handleSession = async () => {
     switch (status) {
       case "authenticated":
         dispatch(setLoading({ user: false }));
+        wasSignedIn.current = true;
         await setKey();
         break;
       case "unauthenticated":
         dispatch(setLoading({ user: false }));
         if (Component.auth) {
           router.push("/");
+        }
+        if (wasSignedIn.current) {
+          wasSignedIn.current = false;
+          await closeJournal();
         }
         break;
       default:
@@ -76,14 +84,18 @@ function PageAuth({ Component, pageProps }) {
   };
 
   useEffect(() => {
-    handleSession();
-  }, [status]);
+    handleSession().catch((error) =>
+      console.error("Unable to follow the session", error?.name)
+    );
+    // Also if another account has signed in, perhaps in another tab.
+  }, [status, user?.id]);
 
   if (user) {
     return (
       <>
         <LoadingScreen />
-        <AppShell>
+        {/* Nothing of one account stays on the page of another. */}
+        <AppShell key={user.id}>
           <Component {...pageProps} />
           <Modal />
         </AppShell>

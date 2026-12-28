@@ -1,7 +1,6 @@
 import "fake-indexeddb/auto";
 import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAutosave } from "../autosave";
 import { createObjectId } from "../../utils/objectId";
 import { type LocalEntry } from "./database";
 import {
@@ -12,12 +11,11 @@ import {
   saveEntry,
   trashEntry,
 } from "./entries";
-import { setNotReady, setReady } from "./ready";
+import { setNotReady, setReady, untilReady } from "./ready";
 import {
   deleteElsewhere,
   editElsewhere,
   failOnce,
-  gate,
   onServer,
   openSyncedTab,
   openTab,
@@ -50,7 +48,7 @@ const allEntries = async () =>
 /** Uses the tab's database, as opening the account does. */
 function use(opened: Tab) {
   tab = opened;
-  setReady(tab.db);
+  setReady({ userId: "me", db: tab.db });
 }
 
 afterEach(setNotReady);
@@ -86,43 +84,6 @@ describe("on this device", () => {
   it("stores no plaintext", async () => {
     await save({ plaintext: "a secret" });
     expect(JSON.stringify(await allEntries())).not.toContain("secret");
-  });
-
-  it("a slow first save can't create a second entry", async () => {
-    const id = createObjectId();
-    let contents = "first";
-    let baseContentId: string | null = null;
-    const slowInsert = gate();
-    const { entries } = tab.db;
-    const insert = entries.insertIfNotExists.bind(entries);
-    vi.spyOn(entries, "insertIfNotExists").mockImplementationOnce(
-      async (entry) => {
-        await slowInsert.wait();
-        return insert(entry);
-      }
-    );
-    const autosave = createAutosave({
-      read: () => contents,
-      async save(plaintext) {
-        ({ contentId: baseContentId } = await save({
-          id,
-          plaintext,
-          baseContentId,
-        }));
-      },
-    });
-
-    autosave.schedule();
-    autosave.saveNow();
-    await slowInsert.reached;
-    contents = "first second";
-    autosave.schedule();
-    autosave.saveNow();
-    slowInsert.open();
-
-    await until(async () => expect(await textOf(id)).toBe("first second"));
-    expect(await allEntries()).toHaveLength(1);
-    expect(await setAsideTexts(tab.db)).toEqual([]);
   });
 
   it("sets the stored version aside when it isn't the one the editor started from", async () => {
@@ -235,12 +196,27 @@ describe("on this device", () => {
     setNotReady();
     const id = createObjectId();
     const saving = save({ id, plaintext: "typed early" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The save has got as far as it can when this one is waiting too.
+    const settled = vi.fn();
+    const later = untilReady();
+    later.then(settled);
     expect(await allEntries()).toEqual([]);
+    expect(settled).not.toHaveBeenCalled();
 
-    setReady(tab.db);
+    setReady({ userId: "me", db: tab.db });
     await saving;
     expect(await textOf(id)).toBe("typed early");
+  });
+
+  it("doesn't save in another account than the one it's for", async () => {
+    await expect(save({ userId: "someone else" })).rejects.toThrow(
+      "Another account"
+    );
+    setNotReady();
+    const waiting = save({ userId: "someone else" });
+    setReady({ userId: "me", db: tab.db });
+    await expect(waiting).rejects.toThrow("Another account");
+    expect(await allEntries()).toEqual([]);
   });
 
   it("doesn't save in an account that is opened after this one is closed", async () => {

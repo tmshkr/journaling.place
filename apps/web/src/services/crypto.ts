@@ -20,6 +20,9 @@ import {
 import { rpc, resetRpc } from "src/services/rpc";
 import type { SyncEntry } from "common/sync/schemas.ts";
 import { toArrayBuffer } from "src/utils/buffer";
+import { clearJournals } from "src/services/journal";
+import { setOpenFailed } from "src/services/sync/ready";
+import { waitForSaves } from "src/services/unsaved";
 import { getSessionUser, refreshSession } from "src/services/authClient";
 
 // It brings RxDB along, which a visitor who isn't signed in doesn't need.
@@ -39,8 +42,10 @@ function getServerSalt() {
 }
 
 let latestSetKey = 0;
-/** The user whose entries were opened last. */
-let openedFor: string | null = null;
+/** The user that setKey() was last called for. */
+let lastUserId: string | null = null;
+/** The closing of an account, which has to end before one is opened. */
+let closing: Promise<unknown> = Promise.resolve();
 
 /** Waits for a time, or until the browser is online again. */
 function waitOrOnline(time: number) {
@@ -80,23 +85,89 @@ interface SetKeyOptions {
 }
 
 /**
+ * Closes the entries of the user who was signed in until now, and forgets the
+ * keys and what was decrypted. What is stored stays on this device.
+ */
+export async function closeJournal() {
+  latestSetKey++;
+  await closeEntries();
+}
+
+function closeEntries() {
+  // At once, so that the next user never sees them.
+  clearJournals();
+  store.dispatch(setModal({ isVisible: false }));
+  store.dispatch(setWaitingForServer(false));
+  const closed = closing.then(async () => {
+    // The editor saves what it still has when it closes, with the old key.
+    await waitForSaves();
+    forgetKeys();
+    const { stopAccount } = await loadAccount();
+    await stopAccount();
+    // The connection keeps the session that it was opened with.
+    resetRpc().catch(() => {});
+    lastUserId = null;
+  });
+  closing = closed.catch(() => {});
+  return closed;
+}
+
+/**
  * Makes the key for the server's salt the current one and opens the account's
- * entries, or asks for the password if this device doesn't have that key.
+ * entries, or asks for the password if this device doesn't have that key. If
+ * that fails, it's tried again in the background, and writes fail until then.
  */
 export async function setKey({ isStale = false }: SetKeyOptions = {}) {
-  const user = getSessionUser();
-  if (!user) {
+  if (!getSessionUser()) {
     throw new Error("No user session available");
   }
 
   const call = ++latestSetKey;
   const isOvertaken = () => call !== latestSetKey;
+
+  async function attempt() {
+    try {
+      await findKey({ isStale, isOvertaken });
+      return true;
+    } catch (error) {
+      if (isOvertaken()) return true;
+      console.error("Unable to open the entries", (error as Error)?.name);
+      setOpenFailed(error as Error);
+      store.dispatch(setNetworkStatus(NetworkStatus.failed));
+      return false;
+    }
+  }
+
+  async function keepTrying() {
+    for (let delay = 1000; ; delay = Math.min(delay * 2, 30_000)) {
+      await waitOrOnline(delay);
+      if (isOvertaken() || !getSessionUser()) return;
+      if (await attempt()) return;
+    }
+  }
+
+  if (!(await attempt())) void keepTrying();
+}
+
+async function findKey({
+  isStale,
+  isOvertaken,
+}: {
+  isStale: boolean;
+  isOvertaken: () => boolean;
+}) {
+  /** Someone else may have signed in, in another tab. */
+  async function closeOtherAccount() {
+    const userId = getSessionUser()!.id;
+    if (lastUserId && lastUserId !== userId) await closeEntries();
+    if (!isOvertaken()) lastUserId = userId;
+  }
+
+  await closing;
+  await closeOtherAccount();
+  if (isOvertaken()) return;
   // Nothing may be encrypted while it isn't known which key to use
   unsetCurrentKey();
-  if (openedFor && openedFor !== user.id) {
-    openedFor = null;
-    await loadAccount().then(({ stopAccount }) => stopAccount());
-  }
   await loadKeys();
 
   const storedSalt = await getStoredSalt();
@@ -107,10 +178,13 @@ export async function setKey({ isStale = false }: SetKeyOptions = {}) {
     const isFresh = await waitForFreshSession(isOvertaken);
     if (isOvertaken()) return;
     if (!isFresh) return void store.dispatch(setWaitingForServer(false));
+    await closeOtherAccount();
+    if (isOvertaken()) return;
+    await loadKeys();
     serverSalt = getServerSalt();
     // The server refuses some calls on a connection from before the change, such
-    // as the one that checks a new password.
-    // Calls wait for the new connection by themselves.
+    // as the one that checks a new password. Calls wait for the new connection
+    // by themselves.
     if (isStale) resetRpc().catch(() => {});
   }
   if (isOvertaken()) return;
@@ -124,23 +198,14 @@ export async function setKey({ isStale = false }: SetKeyOptions = {}) {
   if (isOvertaken()) return;
 
   if (isKeySet()) {
-    await openEntries(getSessionUser()!.id);
+    store.dispatch(setNetworkStatus(NetworkStatus.pending));
+    const { startAccount } = await loadAccount();
+    if (isOvertaken()) return;
+    await startAccount(getSessionUser()!.id);
   } else {
     store.dispatch(
       setModal({ name: "PasswordInput", isVisible: true, keepOpen: true })
     );
-  }
-}
-
-async function openEntries(userId: string) {
-  store.dispatch(setNetworkStatus(NetworkStatus.pending));
-  try {
-    const { startAccount } = await loadAccount();
-    openedFor = userId;
-    await startAccount(userId);
-  } catch (error) {
-    console.error("Unable to open the entries", (error as Error)?.name);
-    store.dispatch(setNetworkStatus(NetworkStatus.failed));
   }
 }
 

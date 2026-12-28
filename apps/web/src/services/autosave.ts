@@ -21,13 +21,15 @@ export function createAutosave<Contents>({
     timer = setTimeout(saveNow, SAVE_DELAY);
   }
 
-  // Saves right away, if there are unsaved edits.
+  // Saves right away, if there are unsaved edits. Resolves after the last save.
   function saveNow() {
-    if (!timer) return;
-    clearTimeout(timer);
-    timer = null;
-    const contents = read();
-    lastSave = lastSave.then(() => save(contents));
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+      const contents = read();
+      lastSave = lastSave.then(() => save(contents));
+    }
+    return lastSave;
   }
 
   return { schedule, saveNow };

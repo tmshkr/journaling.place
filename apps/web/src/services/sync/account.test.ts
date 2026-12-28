@@ -1,28 +1,34 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getJournalCache } from "../journal";
+import {
+  getJournalCache,
+  getUndecryptableJournals,
+  journalIndex,
+} from "../journal";
 import {
   countUnsynced,
   pauseSyncing,
   startAccount,
   stopAccount,
 } from "./account";
-import { removeDatabase } from "./database";
+import * as database from "./database";
 import { createObjectId } from "../../utils/objectId";
 import { deleteEntryForever, saveEntry, trashEntry } from "./entries";
-import type { Connection } from "./fakeServer";
+import { type Connection, FakeServer } from "./fakeServer";
 import {
   changePasswordElsewhere,
   deleteElsewhere,
   editElsewhere,
   key,
   makeCurrent,
+  newId,
   newKey,
   onServer,
   server,
   textOnServer,
   until,
   userId,
+  writtenElsewhere,
 } from "./testSetup";
 
 const mocks = vi.hoisted(() => ({
@@ -60,12 +66,19 @@ vi.mock("quill", () => ({
 }));
 
 let connection: Connection;
+/** Which server, and so which account, the connection reaches. */
+let reached: FakeServer;
 
 const status = () =>
   mocks.dispatch.mock.calls
     .map(([action]) => action)
     .filter(({ type }) => type === "network/setNetworkStatus")
     .pop()?.payload;
+const openModals = () =>
+  mocks.dispatch.mock.calls
+    .map(([action]) => action)
+    .filter(({ type }) => type === "modal/setModal")
+    .map(({ payload }) => payload.name);
 const texts = () =>
   Object.values(getJournalCache().journalsById)
     .map(({ plaintext }) => plaintext)
@@ -88,7 +101,14 @@ beforeEach(() => {
   mocks.setKey.mockReset().mockResolvedValue(undefined);
   mocks.journalStore.clear.mockClear();
   connection = {};
-  mocks.rpc.sync = server.connect(connection);
+  reached = server;
+  const call = (name: string) => (...args) =>
+    reached.connect(connection)[name](...args);
+  mocks.rpc.sync = {
+    pull: call("pull"),
+    push: call("push"),
+    changes: call("changes"),
+  };
 });
 
 afterEach(stopAccount);
@@ -140,7 +160,7 @@ describe("an open account", () => {
     await startAccount(userId);
     await until(() => expect(mocks.journalStore.clear).toHaveBeenCalled());
     await stopAccount();
-    await removeDatabase(userId);
+    await database.removeDatabase(userId);
 
     connection.offline = true;
     await startAccount(userId);
@@ -220,6 +240,90 @@ describe("closing an account", () => {
     connection.offline = true;
     await startAccount(createObjectId());
     expect(texts()).toEqual([]);
+  });
+});
+
+// Signing in in another tab replaces the session that all tabs share.
+describe("another account's session", () => {
+  it("shows and stores each account's own entries only, and misses none", async () => {
+    await onServer("mine");
+    const other = await newKey("another password");
+    const others = new FakeServer(other.salt);
+    for (let i = 0; i < 5; i++) {
+      others.write({ ...(await writtenElsewhere("theirs")), id: newId() });
+    }
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+
+    reached = others;
+    mocks.listeners.forEach((listener) => listener(false));
+    mocks.listeners.forEach((listener) => listener(true));
+    await until(() =>
+      expect(mocks.setKey).toHaveBeenCalledWith({ isStale: true })
+    );
+    expect(texts()).toEqual(["mine"]);
+
+    // Its owner is back, after writing on another device.
+    await stopAccount();
+    reached = server;
+    await onServer("mine, written meanwhile");
+    await startAccount(userId);
+    await until(() =>
+      expect(texts()).toEqual(["mine", "mine, written meanwhile"])
+    );
+  });
+});
+
+describe("a tab that isn't the one that syncs", () => {
+  it("keeps the entries readable while it looks for the key of a password change", async () => {
+    const openDatabase = database.openDatabase;
+    let db!: database.JournalDatabase;
+    vi.spyOn(database, "openDatabase").mockImplementation(async (user) => {
+      db = await openDatabase(user);
+      // Another tab leads. Its writes are made directly below, because only
+      // one tab at a time can have the database open in a test.
+      db.isLeader = () => false;
+      db.waitForLeadership = () => new Promise(() => {});
+      return db;
+    });
+    /** Stores an entry that the leading tab has pulled. */
+    const store = (id: string) => {
+      const { syncSeq, ...entry } = server.entries.get(id)!;
+      const pulled = { ...entry, salt: server.salt!, dirty: false };
+      return db.entries.incrementalUpsert(pulled);
+    };
+
+    const [id] = await onServer("one");
+    await startAccount(userId);
+    await store(id);
+    await db.markers.insert({ id: "loaded" });
+    await untilLoaded();
+    expect(texts()).toEqual(["one"]);
+
+    const oldKey = key;
+    const next = await newKey("new password");
+    await changePasswordElsewhere(next);
+    const [added] = await onServer("written with the new key");
+    await store(id);
+    await store(added);
+    await until(() =>
+      expect(mocks.setKey).toHaveBeenCalledWith({ isStale: true })
+    );
+    // This change comes last, so the cache has dealt with those by then.
+    await makeCurrent(oldKey);
+    await write("later");
+    await until(() => expect(texts()).toContain("later"));
+    expect(texts()).toEqual(["later", "one"]);
+    expect(getUndecryptableJournals()).toEqual([]);
+    expect(journalIndex.search("one")).toEqual([id]);
+
+    await makeCurrent(next);
+    await startAccount(userId);
+    await until(() =>
+      expect(texts()).toEqual(["later", "one", "written with the new key"])
+    );
+    expect(getUndecryptableJournals()).toEqual([]);
+    expect(openModals()).toEqual([]);
   });
 });
 

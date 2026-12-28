@@ -6,6 +6,7 @@ import type { RxCollection, RxDocumentData } from "rxdb/plugins/core";
 import { setKey } from "src/services/crypto";
 import {
   applyEntries,
+  awaitKey,
   clearJournals,
   markLoaded,
   retryDecryption,
@@ -43,13 +44,7 @@ export function startAccount(userId: string): Promise<void> {
   return inTurn(async () => {
     if (account?.userId !== userId || account.isClosed()) {
       await closeAccount();
-      try {
-        account = await openAccount(userId);
-      } catch (error) {
-        // What was typed meanwhile is tried again, and the editor says so.
-        setNotReady();
-        throw error;
-      }
+      account = await openAccount(userId);
     }
     account.startSyncing();
   });
@@ -153,8 +148,9 @@ async function openAccount(userId: string) {
   follow(db.entries, signal, (rows) => {
     updateSet(dirty, rows, (entry) => entry.dirty);
     updateSyncStatus({ unsynced: dirty.size });
-    applyEntries(rows.map(({ _meta, _rev, _attachments, ...entry }) => entry));
+    // First, so that the lists know that the key is being looked for.
     findMissingKey(rows);
+    applyEntries(rows.map(({ _meta, _rev, _attachments, ...entry }) => entry));
   }).then(() =>
     // Afterwards, so that the lists don't appear without the entries.
     follow(db.markers, signal, () => {
@@ -162,7 +158,7 @@ async function openAccount(userId: string) {
       markLoaded();
     })
   );
-  setReady(db);
+  setReady({ userId, db });
 
   function stopChecking() {
     isChecking = false;
@@ -206,6 +202,7 @@ async function openAccount(userId: string) {
   }
 
   function findCurrentKey() {
+    awaitKey();
     setKey({ isStale: true }).catch((error) =>
       console.error("Unable to find the current key", error)
     );
@@ -234,10 +231,11 @@ async function openAccount(userId: string) {
     isClosed: () => db.closed,
     startSyncing() {
       // Writes may have waited for the key that there is now.
-      setReady(db);
+      setReady({ userId, db });
       updateSyncStatus({});
-      if (replication) return;
+      // Also in a tab that isn't the one that syncs, and never stopped.
       retryDecryption();
+      if (replication) return;
 
       const started = startReplication(db, rpc.sync, {
         staleKey() {
