@@ -1,9 +1,10 @@
 import { env } from "@repo/env";
-import { test, expect, Browser, Page } from "@playwright/test";
+import { test, expect, Page } from "@playwright/test";
 import { MongoClient, ObjectId } from "mongodb";
-import { enterJournalPassword } from "../utils/enterJournalPassword";
+import { navigate } from "../utils/navigate";
+import { newDevice } from "../utils/newDevice";
 import { typeInEditor } from "../utils/typeInEditor";
-const { CF_SKIP_TOKEN, MONGO_URI } = env;
+const { MONGO_URI } = env;
 
 let mongoClient: MongoClient;
 // Two devices of the same user, which all the tests share.
@@ -42,33 +43,6 @@ const findJournal = (id: string) =>
     .db()
     .collection("Journal")
     .findOne({ _id: new ObjectId(id) });
-
-/** Goes to a page within the app, as a click on a link does. */
-const navigate = (page: Page, path: string) =>
-  page.evaluate((path) => (window as any).next.router.push(path), path);
-
-/**
- * A device with nothing stored on it yet. It uses the saved session instead of
- * signing in, because only a few sign-in links a minute are sent.
- */
-async function newDevice(browser: Browser) {
-  const context = await browser.newContext({
-    storageState: "storageState.json",
-    baseURL: test.info().project.use.baseURL,
-  });
-  await context.route("**", (route) => {
-    route.continue({
-      headers: {
-        ...route.request().headers(),
-        "x-cf-skip-token": CF_SKIP_TOKEN,
-      },
-    });
-  });
-  const page = await context.newPage();
-  await page.goto("/");
-  await enterJournalPassword(page);
-  return page;
-}
 
 /** Loads the pages that the tests use, as their code can't be loaded offline. */
 async function loadPages(page: Page) {
