@@ -1,15 +1,7 @@
-import { applyWSSHandler } from "@trpc/server/adapters/ws";
-import { WebSocketServer } from "ws";
-import { appRouter, type AppRouter } from "./router.ts";
-import { createContext } from "./context.ts";
+import { createServer } from "./createServer.ts";
 
 const port = 3333;
 
-const wss = new WebSocketServer({ port });
-const handler = applyWSSHandler<AppRouter>({
-  wss,
-  router: appRouter,
-  createContext,
+createServer().listen(port, () => {
+  console.log(`✅ WebSocket Server listening on ws://localhost:${port}`);
 });
-
-console.log(`✅ WebSocket Server listening on ws://localhost:${port}`);
