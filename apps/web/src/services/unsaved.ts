@@ -2,6 +2,7 @@
 // the page or from an entry that the user has left. The app warns about it, and
 // the browser asks before it closes the tab.
 import type { SyncEntry } from "common/sync/schemas.ts";
+import { holdLock, thisTab, unsavedLockName } from "src/services/locks";
 import { store } from "src/store";
 import { setSaveFailed } from "src/store/network";
 
@@ -76,7 +77,26 @@ function askBeforeClosing(event: BeforeUnloadEvent) {
   event.returnValue = true;
 }
 
+/** What releases the lock of each account with unsaved text. */
+const locks = new Map<string | undefined, () => void>();
+
+/** Tells a logout in another tab that there is text, if this one can't. */
+function updateLocks() {
+  const userIds = new Set([...unsaved.values()].map(({ userId }) => userId));
+  for (const userId of userIds) {
+    if (locks.has(userId)) continue;
+    const name = unsavedLockName({ userId, tab: thisTab });
+    locks.set(userId, holdLock(name));
+  }
+  for (const [userId, release] of locks) {
+    if (userIds.has(userId)) continue;
+    release();
+    locks.delete(userId);
+  }
+}
+
 function noteChange() {
+  updateLocks();
   // Only while it's needed, because browsers don't cache a page that has it.
   if (unsaved.size) window.addEventListener("beforeunload", askBeforeClosing);
   else window.removeEventListener("beforeunload", askBeforeClosing);

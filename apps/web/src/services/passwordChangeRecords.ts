@@ -10,6 +10,7 @@ import {
   removeChange,
   updateChange,
 } from "src/services/keyring";
+import { holdLock, isLockHeld } from "src/services/locks";
 import { getServerSalt } from "src/services/serverSalt";
 import { store } from "src/store";
 import { type PasswordNotice, setChanges } from "src/store/passwordChange";
@@ -114,6 +115,41 @@ export async function writeChanges(write: () => Promise<void>) {
   await write();
   await load();
   tellOtherTabs();
+}
+
+const RUNNING_LOCK = "password-change";
+let isRunningHere = false;
+
+/**
+ * Notes that a password change is under way, for passwordChangeState() in every
+ * tab.
+ *
+ * @returns A function to call when it's over.
+ */
+export function noteRunning() {
+  isRunningHere = true;
+  const release = holdLock(RUNNING_LOCK);
+  return () => {
+    isRunningHere = false;
+    release();
+  };
+}
+
+/**
+ * What a logout has to know, because it removes what is stored about password
+ * changes: whether one is `running` in any tab, or it's `unknown` if one that
+ * was sent will still be carried out. A browser without locks can't tell about
+ * one that is running in another tab before that has stored it.
+ */
+export async function passwordChangeState() {
+  if (isRunningHere || (await isLockHeld(RUNNING_LOCK))) return "running";
+  const userId = getSessionUser()?.id;
+  const changes = userId ? await listChanges(userId) : [];
+  const serverSalt = getServerSalt();
+  const mayStillHappen = changes.some(
+    ({ from, refusal }) => !refusal && from === serverSalt
+  );
+  return mayStillHappen ? "unknown" : "none";
 }
 
 /** Removes a notice from every tab. */

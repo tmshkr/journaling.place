@@ -144,6 +144,10 @@ export function AppShell({ children }) {
 
   return (
     <div data-test="app-shell" className="cover min-h-screen">
+      {/* Screen readers don't read a link again when its name changes. */}
+      <p aria-live="polite" className="sr-only">
+        {isLoggingOut && "Logging out…"}
+      </p>
       <Transition.Root show={sidebarOpen} as={Fragment}>
         <Dialog
           as="div"

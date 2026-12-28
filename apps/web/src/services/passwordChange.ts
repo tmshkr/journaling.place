@@ -20,6 +20,7 @@ import {
   updateChange,
 } from "src/services/keyring";
 import {
+  noteRunning,
   refreshServerSalt,
   writeChanges,
 } from "src/services/passwordChangeRecords";
@@ -100,6 +101,7 @@ export async function changePassword(oldPassword: string, newPassword: string) {
   const userId = getSessionUser()!.id;
   const change: PasswordChange = { userId, from, salt: toBase64(newSalt) };
 
+  const noteEnd = noteRunning();
   let isConnected = true;
   function show(step: ChangeStep) {
     store.dispatch(setRunning({ userId, salt: change.salt, step }));
@@ -132,6 +134,7 @@ export async function changePassword(oldPassword: string, newPassword: string) {
   } finally {
     stopListening();
     store.dispatch(endRunning(change.salt));
+    noteEnd();
   }
 }
 

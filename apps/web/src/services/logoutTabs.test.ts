@@ -1,28 +1,47 @@
 // What a logout does in the other tabs, each with its own memory. They share
 // the BroadcastChannel and localStorage.
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeLocks } from "./fakeLocks";
 
 interface TabOptions {
   /** Text that can't be stored. */
   unsavedIds?: string[];
   /** Never finishes saving, or closing. */
   hangs?: boolean;
+  /** Is frozen or too busy: it doesn't even hear the other tabs. */
+  isSilent?: boolean;
 }
 
 const stored = new Map<string, string>();
 /** What the tabs share as the current key's salt. */
 let storedSalt: string | null;
 const channels: BroadcastChannel[] = [];
+let locks: FakeLocks;
+/** The server's session, which a tab only sees by asking. */
+let server: { sessionId: string | null; isReachable: boolean };
+
+let areNewTabsSilent = false;
 
 /** Opens a tab, which has nothing in memory yet. */
-async function openTab({ unsavedIds = [], hangs = false }: TabOptions = {}) {
+async function openTab({
+  unsavedIds = [],
+  hangs = false,
+  isSilent = false,
+}: TabOptions = {}) {
   const done: string[] = [];
+  /** What the user was told or stopped from, one after another. */
+  const told: string[] = [];
+  let { sessionId } = server;
+  areNewTabsSilent = isSilent;
   const step = async (name: string) => {
     done.push(name);
     if (hangs) await new Promise(() => {});
   };
   const window = Object.assign(new EventTarget(), {
-    location: { assign: () => void done.push("reload") },
+    location: {
+      replace: () => void done.push("leave"),
+      reload: () => void done.push("reload"),
+    },
   });
   const document = Object.assign(new EventTarget(), {
     visibilityState: "visible",
@@ -41,13 +60,30 @@ async function openTab({ unsavedIds = [], hangs = false }: TabOptions = {}) {
   vi.doMock("src/services/sync/ready", () => ({
     setNotReady: () => void done.push("stop writing"),
   }));
+  vi.doMock("src/services/authClient", () => ({
+    getSessionId: () => sessionId,
+    async refreshSession() {
+      if (server.isReachable) sessionId = server.sessionId;
+      return server.isReachable;
+    },
+  }));
   vi.doMock("src/store", () => ({
     store: {
-      dispatch: ({ type }) => type === "logout/hidePages" && done.push("hide"),
+      dispatch({ type, payload }) {
+        if (type === "logout/hidePages") done.push("hide");
+        if (type === "logout/logoutFailed") told.push(`failed: ${payload}`);
+        if (type === "logout/setRunningElsewhere") {
+          told.push(payload ? "read-only" : "writable");
+        }
+        if (type === "network/setWaitingForServer") {
+          told.push(payload ? "waiting" : "not waiting");
+        }
+      },
     },
   }));
   const tabs = await import("./logoutTabs");
   const marker = await import("./logoutMarker");
+  const { thisTab, unsavedLockName } = await import("./locks");
   const inTab = <Result>(run: () => Result) => {
     vi.stubGlobal("window", window);
     vi.stubGlobal("document", document);
@@ -58,10 +94,19 @@ async function openTab({ unsavedIds = [], hangs = false }: TabOptions = {}) {
     ...tabs,
     ...marker,
     done,
+    told,
+    /** Has typed something that isn't stored yet. */
+    holdUnsavedLock: () =>
+      locks.request(
+        unsavedLockName({ userId: "me", tab: thisTab }),
+        () => new Promise(() => {})
+      ),
+    settleSignOut: () => inTab(tabs.settleSignOut),
     checkForLogout: () => inTab(tabs.checkForLogout),
-    fire(type: string) {
+    fire(type: string, fields = {}) {
       const target = type === "resume" ? document : window;
-      inTab(() => target.dispatchEvent(new Event(type)));
+      const event = Object.assign(new Event(type), fields);
+      inTab(() => target.dispatchEvent(event));
     },
   };
 }
@@ -83,6 +128,10 @@ async function skipTime<Result>(start: () => Promise<Result>) {
 beforeEach(() => {
   stored.clear();
   storedSalt = "salt";
+  locks = new FakeLocks();
+  server = { sessionId: "session", isReachable: true };
+  areNewTabsSilent = false;
+  vi.stubGlobal("navigator", { locks });
   vi.stubGlobal("localStorage", {
     getItem: (name: string) => stored.get(name) ?? null,
     setItem: (name: string, value: string) => void stored.set(name, value),
@@ -95,6 +144,9 @@ beforeEach(() => {
       constructor(name: string) {
         super(name);
         channels.push(this);
+        if (areNewTabsSilent) {
+          Object.defineProperty(this, "onmessage", { set() {} });
+        }
       }
     }
   );
@@ -111,7 +163,7 @@ it("has the other tabs save what is typed, and tells what they couldn't", async 
     await openTab({ unsavedIds: ["one"] }),
     await openTab({ unsavedIds: ["two"] }),
   ];
-  const result = await tab.saveInOtherTabs();
+  const result = await tab.saveInOtherTabs("me");
   expect(result.unsavedIds.sort()).toEqual(["one", "two"]);
   expect(result.tabs).toHaveLength(2);
   expect(result.isComplete).toBe(true);
@@ -122,14 +174,14 @@ it("has the other tabs save what is typed, and tells what they couldn't", async 
 it("says so if a tab doesn't finish saving", async () => {
   const tab = await openTab();
   await openTab({ hangs: true });
-  const result = await skipTime(tab.saveInOtherTabs);
+  const result = await skipTime(() => tab.saveInOtherTabs("me"));
   expect(result.isComplete).toBe(false);
 });
 
 it("waits until the other tabs have closed the entries, which then reload", async () => {
   const tab = await openTab();
   const other = await openTab();
-  const { tabs } = await tab.saveInOtherTabs();
+  const { tabs } = await tab.saveInOtherTabs("me");
   tab.noteLogout();
   expect(await tab.closeOtherTabs(tabs)).toBe(true);
   await vi.waitFor(() =>
@@ -139,7 +191,7 @@ it("waits until the other tabs have closed the entries, which then reload", asyn
       "save",
       "close",
       "forget unsaved",
-      "reload",
+      "leave",
     ])
   );
 });
@@ -147,7 +199,7 @@ it("waits until the other tabs have closed the entries, which then reload", asyn
 it("says so if a tab doesn't close them", async () => {
   const tab = await openTab();
   await openTab({ hangs: true });
-  const { tabs } = await skipTime(tab.saveInOtherTabs);
+  const { tabs } = await skipTime(() => tab.saveInOtherTabs("me"));
   expect(tabs).toHaveLength(1);
   tab.noteLogout();
   expect(await skipTime(() => tab.closeOtherTabs(tabs))).toBe(false);
@@ -169,7 +221,7 @@ it.each(["storage", "pageshow", "resume"])(
     // At once, so that nothing is seen, or saved by an editor that closes.
     const atOnce = ["stop writing", "forget unsaved", "hide"];
     expect(other.done.slice(0, 3)).toEqual(atOnce);
-    await vi.waitFor(() => expect(other.done).toContain("reload"));
+    await vi.waitFor(() => expect(other.done).toContain("leave"));
     expect(other.done).not.toContain("save");
     expect(other.done).toContain("close");
   }
@@ -182,7 +234,7 @@ it("reloads even if closing the entries fails or takes too long", async () => {
   vi.useFakeTimers();
   other.fire("storage");
   await vi.advanceTimersByTimeAsync(10_000);
-  expect(other.done).toContain("reload");
+  expect(other.done).toContain("leave");
 });
 
 it("doesn't close a tab that was opened after the logout", async () => {
@@ -204,7 +256,7 @@ it("tells an expired session from a logout, also in an older version", async () 
 
   storedSalt = null;
   await tab.checkForLogout();
-  await vi.waitFor(() => expect(tab.done).toContain("reload"));
+  await vi.waitFor(() => expect(tab.done).toContain("leave"));
 });
 
 it("closes a tab whose session has ended before the keys are removed", async () => {
@@ -212,14 +264,218 @@ it("closes a tab whose session has ended before the keys are removed", async () 
   const other = await openTab();
   tab.noteLogout();
   await other.checkForLogout();
-  await vi.waitFor(() => expect(other.done).toContain("reload"));
+  await vi.waitFor(() => expect(other.done).toContain("leave"));
 });
 
 it("leaves the tab in which the user logs out alone", async () => {
   const tab = await openTab();
-  tab.noteLogout();
-  await tab.closeOtherTabs([]);
-  tab.fire("pageshow");
-  await tab.checkForLogout();
+  await tab.runLogout(async () => {
+    tab.noteLogout();
+    await tab.closeOtherTabs([]);
+    tab.fire("pageshow");
+    await tab.checkForLogout();
+  });
   expect(tab.done).toEqual([]);
+});
+
+describe("a tab that doesn't answer", () => {
+  it("counts if it has text that isn't stored", async () => {
+    const tab = await openTab();
+    const silent = await openTab({ isSilent: true });
+    void silent.holdUnsavedLock();
+    const result = await skipTime(() => tab.saveInOtherTabs("me"));
+    expect(result.isComplete).toBe(false);
+    expect(await tab.hasTextElsewhere("me")).toBe(true);
+    // So the database isn't removed.
+    tab.noteLogout();
+    expect(await skipTime(() => tab.closeOtherTabs(result.tabs))).toBe(false);
+  });
+
+  it("doesn't if it has none, or another account's", async () => {
+    const tab = await openTab();
+    const silent = await openTab({ isSilent: true });
+    void silent.holdUnsavedLock();
+    const result = await tab.saveInOtherTabs("someone else");
+    expect(result).toEqual({ tabs: [], unsavedIds: [], isComplete: true });
+    expect(await tab.hasTextElsewhere("someone else")).toBe(false);
+  });
+
+  it("isn't waited for if it types while the others are asked", async () => {
+    const tab = await openTab();
+    const silent = await openTab({ isSilent: true });
+    const asking = tab.saveInOtherTabs("me");
+    void silent.holdUnsavedLock();
+    expect((await asking).isComplete).toBe(false);
+  });
+
+  it("counts if it's known at all, in a browser without locks", async () => {
+    vi.stubGlobal("navigator", {});
+    const other = await openTab();
+    const tab = await openTab();
+    // They have said hello.
+    await vi.waitFor(() => expect(tab.knownTabs.size).toBe(1));
+    channels[0].onmessage = null;
+    const result = await skipTime(() => tab.saveInOtherTabs("me"));
+    expect(result.isComplete).toBe(false);
+
+    // It says so when it's closed.
+    other.fire("pagehide");
+    await vi.waitFor(() => expect(tab.knownTabs.size).toBe(0));
+    expect((await tab.saveInOtherTabs("me")).isComplete).toBe(true);
+  });
+});
+
+describe("while the user logs out in another tab", () => {
+  it("nothing can be typed, until that ends without a logout", async () => {
+    const tab = await openTab();
+    const other = await openTab();
+    await tab.runLogout(async () => {
+      await tab.saveInOtherTabs("me");
+      expect(other.told).toEqual(["read-only"]);
+    });
+    await vi.waitFor(() =>
+      expect(other.told).toEqual(["read-only", "writable"])
+    );
+  });
+
+  it("nothing can be typed until that tab is gone, if it crashes", async () => {
+    const other = await openTab();
+    let crash = () => {};
+    void locks.request("logout", () => new Promise<void>((end) => (crash = end)));
+    const [channel] = channels;
+    const save = { type: "save", request: "from a tab that crashes" };
+    channel.onmessage!({ data: save } as MessageEvent);
+    await vi.waitFor(() => expect(other.done).toContain("save"));
+    expect(other.told).toEqual(["read-only"]);
+    crash();
+    await vi.waitFor(() =>
+      expect(other.told).toEqual(["read-only", "writable"])
+    );
+  });
+
+  it("another logout doesn't start", async () => {
+    const [tab, other] = [await openTab(), await openTab()];
+    const task = vi.fn(async () => {});
+    await tab.runLogout(() => skipTime(() => other.runLogout(task)));
+    expect(task).not.toHaveBeenCalled();
+    await other.runLogout(task);
+    expect(task).toHaveBeenCalledOnce();
+  });
+});
+
+describe("a sign-out whose end isn't known", () => {
+  it("is a logout once the session is gone, in every tab", async () => {
+    const tab = await openTab();
+    const other = await openTab();
+    // The tab is closed before the answer. The server has done it.
+    tab.noteSignOut("session");
+    server.sessionId = null;
+    other.fire("storage");
+    await vi.waitFor(() => expect(other.done).toContain("leave"));
+    expect(other.done).toContain("save");
+    expect(other.needsCleanup()).toBe(true);
+    expect(other.pendingSignOut()).toBeNull();
+  });
+
+  it("is one too if someone has signed in since", async () => {
+    const tab = await openTab();
+    tab.noteSignOut("session");
+    server.sessionId = "a new session";
+    const later = await openTab();
+    await later.settleSignOut();
+    expect(later.needsCleanup()).toBe(true);
+    // This page goes on, and removes the keys itself.
+    expect(later.isLoggedOut()).toBe(false);
+    expect(later.done).toEqual([]);
+  });
+
+  it("isn't one while the user is still signed in", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const tab = await openTab();
+    tab.noteSignOut("session");
+    const later = await openTab();
+    await later.settleSignOut();
+    expect(later.needsCleanup()).toBe(false);
+    // The server may still get the request, so it's asked once more.
+    expect(later.pendingSignOut()).not.toBeNull();
+
+    vi.setSystemTime(Date.now() + 40_000);
+    const muchLater = await openTab();
+    await muchLater.settleSignOut();
+    expect(muchLater.pendingSignOut()).toBeNull();
+    expect(muchLater.needsCleanup()).toBe(false);
+    expect(muchLater.done).toEqual([]);
+  });
+
+  it("keeps a page from opening the entries until the server answers", async () => {
+    const tab = await openTab();
+    tab.noteSignOut("session");
+    server.isReachable = false;
+    const later = await openTab();
+    const settled = vi.fn();
+    const settling = later.settleSignOut().then(settled);
+    await vi.waitFor(() => expect(later.told).toEqual(["waiting"]));
+    expect(settled).not.toHaveBeenCalled();
+    expect(later.needsCleanup()).toBe(false);
+
+    server = { sessionId: null, isReachable: true };
+    later.fire("online");
+    await settling;
+    expect(later.needsCleanup()).toBe(true);
+    expect(later.told).toEqual(["waiting", "not waiting"]);
+  });
+
+  it("is said in a tab with open entries, which closes once it's known", async () => {
+    const tab = await openTab();
+    const other = await openTab();
+    tab.noteSignOut("session");
+    server.isReachable = false;
+    other.fire("storage");
+    await vi.waitFor(() => expect(other.told).toEqual(["failed: server"]));
+    expect(other.done).toEqual([]);
+
+    server = { sessionId: null, isReachable: true };
+    other.fire("online");
+    await vi.waitFor(() => expect(other.done).toContain("leave"));
+  });
+
+  it("is waited for while it's under way in another tab", async () => {
+    const tab = await openTab();
+    const later = await openTab();
+    let settling = Promise.resolve();
+    await tab.runLogout(async () => {
+      tab.noteSignOut("session");
+      settling = later.settleSignOut();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(later.pendingSignOut()).not.toBeNull();
+      server.sessionId = null;
+    });
+    await settling;
+    expect(later.needsCleanup()).toBe(true);
+  });
+
+  it("closes a tab that finds the session gone", async () => {
+    const tab = await openTab();
+    const other = await openTab();
+    tab.noteSignOut("session");
+    await other.checkForLogout();
+    await vi.waitFor(() => expect(other.done).toContain("leave"));
+    expect(other.needsCleanup()).toBe(true);
+  });
+});
+
+it("loads a page again that a logout closed, when Back brings it back", async () => {
+  const tab = await openTab();
+  tab.fire("pageshow", { persisted: true });
+  expect(tab.done).toEqual([]);
+  tab.leavePage();
+  tab.fire("pageshow", { persisted: true });
+  expect(tab.done).toEqual(["forget unsaved", "leave", "reload"]);
+
+  const other = await openTab();
+  other.noteLogout();
+  other.fire("storage");
+  await vi.waitFor(() => expect(other.done).toContain("leave"));
+  other.fire("pageshow", { persisted: true });
+  expect(other.done).toContain("reload");
 });

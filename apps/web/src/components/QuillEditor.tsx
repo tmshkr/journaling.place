@@ -13,7 +13,9 @@ import "quilljs-markdown/dist/quilljs-markdown-common-style.css";
 import "quill/dist/quill.core.css";
 import "quill/dist/quill.snow.css";
 
+import { useAppSelector } from "src/store";
 import { setLoading } from "src/store/loading";
+import { selectIsLoggingOut } from "src/store/logout";
 import { type EntryState, openEntry } from "src/services/entryEditing";
 import type { JournalCache } from "src/services/journal";
 import { restoreEntry, trashEntry } from "src/services/sync/entries";
@@ -46,6 +48,15 @@ export default function QuillEditor(props) {
   const quillRef: any = useRef(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const promptRef = useRef(prompt);
+  const isLoggingOut = useAppSelector(selectIsLoggingOut);
+  /** What decides whether the user can type. */
+  const editingRef = useRef({ isEditable: false, isLoggingOut: false });
+
+  function updateEditing(change: Partial<typeof editingRef.current>) {
+    editingRef.current = { ...editingRef.current, ...change };
+    const { isEditable, isLoggingOut } = editingRef.current;
+    quillRef.current.enable(isEditable && !isLoggingOut);
+  }
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -85,7 +96,7 @@ export default function QuillEditor(props) {
 
     const existingId: string | null = props.journal?.id ?? null;
     // Typing before the text is there would be lost.
-    quill.enable(!existingId);
+    updateEditing({ isEditable: !existingId });
     quill.setText("");
     quill.history.clear();
     setStatusFailed(false);
@@ -111,10 +122,10 @@ export default function QuillEditor(props) {
       },
       onStateChange(state) {
         setEntryState(state);
-        quill.enable(state === "editable");
+        updateEditing({ isEditable: state === "editable" });
         // Unless the user is in a dialog or the search box by now.
         const hasFocus = document.activeElement !== document.body;
-        if (state === "editable" && !hasFocus) quill.focus();
+        if (quill.isEnabled() && !hasFocus) quill.focus();
       },
       isComposing: () => quill.composition.isComposing,
     });
@@ -135,6 +146,14 @@ export default function QuillEditor(props) {
       entry.close();
     };
   }, [router]);
+
+  // What is typed while the user logs out could come too late to be stored.
+  useEffect(() => {
+    // Otherwise a new entry would lose the focus.
+    if (editingRef.current.isLoggingOut !== isLoggingOut) {
+      updateEditing({ isLoggingOut });
+    }
+  }, [isLoggingOut]);
 
   // The entry may have changed on another device or in another tab.
   useEffect(() => {

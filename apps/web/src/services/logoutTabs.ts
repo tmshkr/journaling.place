@@ -1,18 +1,47 @@
 // Takes a logout to the other tabs. They store what is being typed before the
 // entries that aren't synced are counted, and close the entries before the
-// database is removed.
+// database is removed. If the tab in which the user logs out is closed too soon,
+// they, or the next page, find out how it ended.
+import { getSessionId, refreshSession } from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
 import { getStoredSalt } from "src/services/keyring";
-import { isLoggedOut, lastLogout } from "src/services/logoutMarker";
+import {
+  hasLocks,
+  tabsWithUnsavedText,
+  takeLock,
+  thisTab,
+  untilReleased,
+} from "src/services/locks";
+import {
+  forgetSignOut,
+  isLoggedOut,
+  lastLogout,
+  noteLogout,
+  pendingSignOut,
+} from "src/services/logoutMarker";
 import { setNotReady } from "src/services/sync/ready";
 import { forgetUnsaved, saveTyped } from "src/services/unsaved";
 import { store } from "src/store";
-import { hidePages } from "src/store/logout";
+import {
+  hidePages,
+  logoutFailed,
+  setRunningElsewhere,
+} from "src/store/logout";
+import { setWaitingForServer } from "src/store/network";
+import { waitOrOnline } from "src/utils/waitOrOnline";
 
 /** How long a tab has to say that it's there. */
 const HEARING_TIME = 500;
 /** How long a tab has to do what it was asked for. */
 const ANSWER_TIME = 4000;
+/** Longer than a logout takes before it has succeeded or failed. */
+const LOGOUT_TIME = 40_000;
+/** How long the server has to say whether there is a session. */
+const SESSION_TIME = 5000;
+/** After this, the server won't get a sign-out any more that was sent. */
+const SIGN_OUT_ARRIVES = 30_000;
+/** Held by the tab in which the user logs out, while it's asking the server. */
+const LOGOUT_LOCK = "logout";
 
 type Message =
   | { type: "save"; request: string }
@@ -20,26 +49,48 @@ type Message =
   | { type: "close"; request: string; loggedOutAt: number }
   /** A tab is there, and is doing it. */
   | { type: "heard"; request: string; tab: string }
-  | { type: "done"; request: string; tab: string; unsavedIds: string[] };
+  | { type: "done"; request: string; tab: string; unsavedIds: string[] }
+  /** The logout has ended. Tabs that are still there go on as before. */
+  | { type: "over" }
+  /** A tab was opened, and those that are there say so too. */
+  | { type: "hello"; tab: string; isAnswer: boolean }
+  | { type: "bye"; tab: string };
 
-const thisTab = crypto.randomUUID();
 let channel: BroadcastChannel | null = null;
 const listeners = new Set<(message: Message) => void>();
+
+/** The other tabs, for a browser without locks. A crashed one stays in it. */
+export const knownTabs = new Set<string>();
 
 function getChannel() {
   if (channel) return channel;
   channel = new BroadcastChannel("logout");
-  channel.onmessage = ({ data }: MessageEvent<Message>) => {
-    if (data.type === "save" || data.type === "close") {
-      answer(data).catch((error) =>
-        console.error("Unable to answer another tab", error?.name)
-      );
-    } else listeners.forEach((listen) => listen(data));
-  };
+  channel.onmessage = ({ data }: MessageEvent<Message>) => receive(data);
   return channel;
 }
 
 const send = (message: Message) => getChannel().postMessage(message);
+
+function receive(message: Message) {
+  switch (message.type) {
+    case "save":
+    case "close":
+      return void answer(message).catch((error) =>
+        console.error("Unable to answer another tab", error?.name)
+      );
+    case "hello":
+      knownTabs.add(message.tab);
+      if (!message.isAnswer) sendHello({ isAnswer: true });
+      return;
+    case "bye":
+      return void knownTabs.delete(message.tab);
+    default:
+      listeners.forEach((listen) => listen(message));
+  }
+}
+
+const sendHello = ({ isAnswer }: { isAnswer: boolean }) =>
+  send({ type: "hello", tab: thisTab, isAnswer });
 
 type Question = Extract<Message, { type: "save" | "close" }>;
 
@@ -51,6 +102,11 @@ async function answer(question: Question) {
     return;
   }
   send({ ...about, type: "heard" });
+  // Before saving, so that nothing is typed after it.
+  store.dispatch(setRunningElsewhere(true));
+  void untilOtherLogoutEnds().then(() =>
+    store.dispatch(setRunningElsewhere(false))
+  );
   const unsavedIds = await saveTyped();
   send({ ...about, type: "done", unsavedIds });
 }
@@ -58,75 +114,152 @@ async function answer(question: Question) {
 const sleep = (time: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, time));
 
-/** Asks the other tabs for something, and waits for those that it expects. */
-async function ask(question: Question, knownTabs?: string[]) {
+/** Resolves when the logout in another tab has ended, or that tab is gone. */
+async function untilOtherLogoutEnds() {
+  let listen = (_message: Message) => {};
+  const isOver = new Promise<void>((resolve) => {
+    listen = ({ type }) => type === "over" && resolve();
+  });
+  listeners.add(listen);
+  const isGone = hasLocks() ? untilReleased(LOGOUT_LOCK) : sleep(LOGOUT_TIME);
+  await Promise.race([isOver, isGone]);
+  listeners.delete(listen);
+}
+
+interface AskOptions {
+  /** The tabs to wait for. */
+  expected: string[];
+  /** Whether to wait for others too, which say that they're there. */
+  areOthersExpected: boolean;
+}
+
+/** Asks the other tabs for something, and waits for their answers. */
+async function ask(
+  question: Question,
+  { expected, areOthersExpected }: AskOptions
+) {
   const { request } = question;
-  const expected = new Set(knownTabs);
+  const tabs = new Set(expected);
   const answers = new Map<string, string[]>();
   let checkAnswers = () => {};
-  const isComplete = () => [...expected].every((tab) => answers.has(tab));
+  const isComplete = () => [...tabs].every((tab) => answers.has(tab));
 
   function listen(message: Message) {
-    if (message.request !== request) return;
-    if (message.type === "heard") expected.add(message.tab);
+    if (!("request" in message) || message.request !== request) return;
+    if (message.type === "heard") tabs.add(message.tab);
     if (message.type === "done") answers.set(message.tab, message.unsavedIds);
     checkAnswers();
   }
   listeners.add(listen);
   send(question);
 
-  if (!knownTabs) await sleep(HEARING_TIME);
+  if (areOthersExpected) await sleep(HEARING_TIME);
   const answered = new Promise<void>((resolve) => {
     checkAnswers = () => isComplete() && resolve();
     checkAnswers();
   });
   await Promise.race([answered, sleep(ANSWER_TIME)]);
   listeners.delete(listen);
+  return { tabs, answers, isComplete: isComplete() };
+}
+
+/** The other tabs with typed text that isn't stored, or null without locks. */
+async function otherTabsWithText(userId: string | undefined) {
+  const tabs = await tabsWithUnsavedText(userId);
+  return tabs?.filter((tab) => tab !== thisTab) ?? null;
+}
+
+/**
+ * Whether another tab has typed text of the user that isn't stored yet, as far
+ * as the browser can tell.
+ */
+export async function hasTextElsewhere(userId: string | undefined) {
+  return !!(await otherTabsWithText(userId))?.length;
+}
+
+/**
+ * Has the other tabs store what is typed in them, and nothing more be typed
+ * until the logout has ended.
+ *
+ * @returns The tabs that are there, the entries with text that they couldn't
+ *   store, and whether all of them have answered. One that is too busy or
+ *   frozen to say that it's there counts if it has text that isn't stored.
+ */
+export async function saveInOtherTabs(userId: string | undefined) {
+  const withText = await otherTabsWithText(userId);
+  const { tabs, answers, isComplete } = await ask(
+    { type: "save", request: crypto.randomUUID() },
+    { expected: withText ?? [...knownTabs], areOthersExpected: true }
+  );
+  // Something may have been typed in one just after the first look.
+  const silent = ((await otherTabsWithText(userId)) ?? []).filter(
+    (tab) => !answers.has(tab)
+  );
   return {
-    tabs: [...expected],
+    tabs: [...new Set([...tabs, ...silent])],
     unsavedIds: [...answers.values()].flat(),
-    isComplete: isComplete(),
+    isComplete: isComplete && !silent.length,
   };
 }
 
 /**
- * Has the other tabs store what is typed in them.
- *
- * @returns The tabs that are there, the entries with text that they couldn't
- *   store, and whether all of them have answered.
- */
-export function saveInOtherTabs() {
-  return ask({ type: "save", request: crypto.randomUUID() });
-}
-
-/**
- * Has the other tabs close the entries and reload, once noteLogout() was
- * called.
+ * Has the other tabs close the entries and leave, once noteLogout() was called.
  *
  * @param tabs The tabs to wait for, as saveInOtherTabs() found them.
  * @returns Whether all of them have closed the entries.
  */
 export async function closeOtherTabs(tabs: string[]) {
-  isLoggingOut = true;
   const request = crypto.randomUUID();
-  const question = { type: "close", request, loggedOutAt: Date.now() } as const;
-  return (await ask(question, tabs)).isComplete;
+  const { isComplete } = await ask(
+    { type: "close", request, loggedOutAt: Date.now() },
+    { expected: tabs, areOthersExpected: false }
+  );
+  return isComplete;
 }
 
 /** The user logs out in this tab, which `auth.ts` closes. */
 let isLoggingOut = false;
+/** A logout has closed this page, which mustn't be shown again. */
+let hasLeft = false;
 let closing: Promise<boolean> | null = null;
 
 /**
- * Closes the entries in this tab, and loads the home page, so that nothing
- * decrypted stays in memory. Resolves with whether the entries were closed.
+ * Runs a logout in this tab. If one is under way in another tab, it does
+ * nothing: this tab already waits for that one.
+ */
+export async function runLogout(task: () => Promise<void>) {
+  const release = await takeLock(LOGOUT_LOCK, 1000);
+  if (!release) return;
+  isLoggingOut = true;
+  try {
+    await task();
+  } finally {
+    isLoggingOut = false;
+    release();
+    send({ type: "over" });
+    if (!hasLeft && pendingSignOut()) void followSignOut();
+  }
+}
+
+/** Loads the home page, so that nothing decrypted stays in memory. */
+export function leavePage() {
+  hasLeft = true;
+  // Or the browser would ask whether to leave the page.
+  forgetUnsaved();
+  // In place of this page, so that Back doesn't lead to it.
+  window.location.replace("/");
+}
+
+/**
+ * Closes the entries in this tab, and leaves the page. Resolves with whether
+ * the entries were closed.
  */
 function closeTab(loggedOutAt: number) {
-  closing ??= closeAndReload(loggedOutAt);
+  closing ??= closeAndLeave(loggedOutAt);
   return closing;
 }
 
-async function closeAndReload(loggedOutAt: number) {
+async function closeAndLeave(loggedOutAt: number) {
   // The tab that logs out may have removed the database if this one didn't
   // answer, and writing would create it again. An editor saves when it closes.
   const isLate = Date.now() - loggedOutAt > ANSWER_TIME;
@@ -148,11 +281,87 @@ async function closeAndReload(loggedOutAt: number) {
     }),
     sleep(ANSWER_TIME).then(() => false),
   ]);
-  // Or the browser would ask whether to leave the page.
-  forgetUnsaved();
   // After the answer to the tab that logs out, which this returns to.
-  setTimeout(() => window.location.assign("/"));
+  setTimeout(leavePage);
   return isClosed;
+}
+
+/**
+ * Asks the server how a sign-out ended.
+ *
+ * @returns `signedIn` can still change until pendingSignOut() is null, because
+ *   the server may get the sign-out later. `unknown` if it doesn't answer.
+ */
+export async function askAboutSignOut() {
+  const isFresh = await refreshSession({ timeout: SESSION_TIME });
+  const pending = pendingSignOut();
+  // Another tab has found out.
+  if (!pending) return "none";
+  if (!isFresh) return "unknown";
+  const sessionId = getSessionId();
+  // Whoever has signed in since has another session.
+  if (!sessionId || sessionId !== pending.sessionId) return "loggedOut";
+  if (Date.now() - pending.at >= SIGN_OUT_ARRIVES) forgetSignOut();
+  return "signedIn";
+}
+
+let following: Promise<void> | null = null;
+/** settleSignOut() is finding that out for this page. */
+let isSettling = false;
+
+/**
+ * Finds out how a sign-out ended, for a tab with open entries, which it closes
+ * if the user is logged out.
+ */
+function followSignOut() {
+  following ??= untilSignOutIsKnown().finally(() => (following = null));
+  return following;
+}
+
+async function untilSignOutIsKnown() {
+  let isUserTold = false;
+  for (let delay = 1000; pendingSignOut(); delay = Math.min(delay * 2, 30_000)) {
+    await untilReleased(LOGOUT_LOCK);
+    if (!pendingSignOut()) break;
+    const outcome = await askAboutSignOut();
+    // The user tries again, and that decides.
+    while (isLoggingOut) await sleep(1000);
+    if (hasLeft || closing) return;
+    if (outcome === "loggedOut" && pendingSignOut()) {
+      noteLogout();
+      await closeTab(lastLogout());
+      return;
+    }
+    if (outcome === "unknown" && !isUserTold) {
+      isUserTold = true;
+      store.dispatch(logoutFailed("server"));
+    }
+    if (!pendingSignOut()) return;
+    await waitOrOnline(outcome === "unknown" ? delay : SIGN_OUT_ARRIVES);
+  }
+}
+
+/**
+ * Finds out how a sign-out ended, for a page that hasn't opened the entries
+ * yet. It resolves once that is known, so that they aren't shown to someone who
+ * believes to be logged out. needsCleanup() then says whether they are.
+ */
+export async function settleSignOut() {
+  isSettling = true;
+  let isWaiting = false;
+  for (let delay = 1000; pendingSignOut(); delay = Math.min(delay * 2, 30_000)) {
+    await untilReleased(LOGOUT_LOCK);
+    if (!pendingSignOut()) break;
+    const outcome = await askAboutSignOut();
+    if (outcome === "loggedOut") noteLogout({ isPageUnaffected: true });
+    if (outcome === "signedIn" && pendingSignOut()) void followSignOut();
+    if (outcome !== "unknown") break;
+    isWaiting = true;
+    store.dispatch(setWaitingForServer(true));
+    await waitOrOnline(delay);
+  }
+  isSettling = false;
+  if (isWaiting) store.dispatch(setWaitingForServer(false));
 }
 
 /**
@@ -160,12 +369,23 @@ async function closeAndReload(loggedOutAt: number) {
  * one was frozen then.
  */
 export function watchLogouts() {
-  getChannel();
+  sendHello({ isAnswer: false });
   const check = () => {
-    if (isLoggedOut() && !isLoggingOut) void closeTab(lastLogout());
+    if (isLoggingOut || hasLeft) return;
+    if (isLoggedOut()) void closeTab(lastLogout());
+    else if (pendingSignOut() && !isSettling) void followSignOut();
   };
   window.addEventListener("storage", check);
-  window.addEventListener("pageshow", check);
+  window.addEventListener("pageshow", ({ persisted }) => {
+    // Back has brought back a page that a logout closed, with its memory.
+    if (persisted && hasLeft) return window.location.reload();
+    if (persisted) sendHello({ isAnswer: false });
+    // A page that is loading settles a pending sign-out itself.
+    if (persisted || isLoggedOut()) check();
+  });
+  window.addEventListener("pagehide", () =>
+    send({ type: "bye", tab: thisTab })
+  );
   document.addEventListener("visibilitychange", check);
   document.addEventListener("resume", check);
 }
@@ -177,6 +397,10 @@ export function watchLogouts() {
 export async function checkForLogout() {
   if (isLoggingOut) return;
   if (isLoggedOut()) await closeTab(lastLogout());
+  else if (pendingSignOut()) {
+    noteLogout();
+    await closeTab(lastLogout());
+  }
   // A tab with an older version of the app only removes the keys.
   else if (!(await getStoredSalt())) await closeTab(Date.now());
 }

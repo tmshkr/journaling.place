@@ -1,0 +1,14 @@
+import type { LogoutFailure } from "src/store/logout";
+
+/** What to tell the user when logging out failed. */
+export const logoutFailures: Record<LogoutFailure, string> = {
+  offline:
+    "You couldn't be logged out, because there is no connection. You're still logged in, and nothing was changed. Please try again once you're online.",
+  // The server may have done it, and only its answer is missing.
+  server:
+    "The server didn't confirm that you're logged out, so you may still be logged in. Nothing was removed from this device. Please try again.",
+  passwordChange:
+    "You weren't logged out, because your password is being changed. Please try again once that's done.",
+  dialog:
+    "You weren't logged out, because the app needs an answer from you first. Please try again after that.",
+};

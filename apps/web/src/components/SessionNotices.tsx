@@ -2,21 +2,11 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 import { useSession } from "src/services/authClient";
 import { useAppDispatch, useAppSelector } from "src/store";
-import {
-  dismissLogoutFailure,
-  type LogoutState,
-  selectLogout,
-} from "src/store/logout";
+import { dismissLogoutFailure, selectLogout } from "src/store/logout";
+import { logoutFailures } from "./logoutFailures";
 
 const linkStyle = "font-medium text-pen underline";
 const noticeStyle = "bg-paper-shade px-[22px] py-3 text-sm md:px-10";
-
-const failures: Record<NonNullable<LogoutState["failure"]>, string> = {
-  offline:
-    "You couldn't be logged out, because there is no connection. You're still logged in, and nothing was changed. Please try again once you're online.",
-  server:
-    "You couldn't be logged out, because the server couldn't be reached. You're still logged in, and nothing was changed. Please try again.",
-};
 
 /** Tells on every page if the session has expired, or logging out failed. */
 export function SessionNotices() {
@@ -47,7 +37,7 @@ export function SessionNotices() {
           className={`flex flex-wrap items-center gap-x-5 gap-y-2 ${noticeStyle}`}
         >
           <p className="min-w-0 flex-1 basis-64 text-error">
-            {failures[failure]}
+            {logoutFailures[failure]}
           </p>
           <button
             type="button"

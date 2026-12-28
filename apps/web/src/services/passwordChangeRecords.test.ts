@@ -2,6 +2,7 @@
 // share what is stored, and the server.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import reducer, { passwordNotices } from "../store/passwordChange";
+import { FakeLocks } from "./fakeLocks";
 import { cryptoItems, cryptoStore } from "./sync/memoryStorage";
 
 const newSalt = () =>
@@ -56,6 +57,8 @@ async function openTab() {
       Buffer.from(user!.salt.data).toString("base64") === server.salt,
     told: () => notices().map(({ status }) => status),
     refresh: records.refreshServerSalt,
+    passwordChangeState: records.passwordChangeState,
+    noteRunning: records.noteRunning,
     dismiss: () => records.dismissNotice(notices()[0]),
     /** Stores a change, as the tab that asks the server for it does. */
     askForChange: () =>
@@ -269,5 +272,30 @@ describe("when another device changes the password", () => {
     one.tellOtherTabs();
     await vi.waitFor(() => expect(entry).toHaveBeenCalled());
     expect(other.onNewKey).not.toHaveBeenCalled();
+  });
+});
+
+describe("what a logout has to know about a password change", () => {
+  it("is whether one is under way, in any tab", async () => {
+    vi.stubGlobal("navigator", { locks: new FakeLocks() });
+    const [one, two] = [await openTab(), await openTab()];
+    const end = one.noteRunning();
+    expect(await one.passwordChangeState()).toBe("running");
+    expect(await two.passwordChangeState()).toBe("running");
+    end();
+    await vi.waitFor(async () =>
+      expect(await two.passwordChangeState()).toBe("none")
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("is whether one may still go through, though the user has dismissed that", async () => {
+    const tab = await openTab();
+    await tab.askForChange();
+    expect(await tab.passwordChangeState()).toBe("unknown");
+    await tab.dismiss();
+    expect(await tab.passwordChangeState()).toBe("unknown");
+    await tab.beRefused();
+    expect(await tab.passwordChangeState()).toBe("none");
   });
 });

@@ -3,7 +3,7 @@ import "src/styles/notebook.scss";
 import "src/styles/entry.scss";
 import type { AppProps } from "next/app";
 import { useEffect } from "react";
-import { useSession } from "src/services/authClient";
+import { getSessionUser, useSession } from "src/services/authClient";
 import { useRouter } from "next/router";
 import { getJournalCache } from "src/services/journal";
 import { Provider as ReduxProvider } from "react-redux";
@@ -70,7 +70,8 @@ function PageAuth({ Component, pageProps }) {
       case "authenticated":
         dispatch(setLoading({ user: false }));
         await finishLogout();
-        await setKey();
+        // It may have found out that nobody is.
+        if (getSessionUser()) await setKey();
         break;
       case "unauthenticated":
         dispatch(setLoading({ user: false }));

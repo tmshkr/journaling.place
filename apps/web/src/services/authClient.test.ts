@@ -12,6 +12,8 @@ const session = vi.hoisted(() => ({
   error: null as Error | null,
   /** The error that the next reload ends with. */
   nextError: null as Error | null,
+  /** The server never answers. */
+  hangs: false,
 }));
 
 vi.mock("better-auth/react", () => ({
@@ -25,7 +27,10 @@ vi.mock("better-auth/react", () => ({
             data: session.data,
             error: session.error,
             isRefetching: false,
-            refetch: async () => void (session.error = session.nextError),
+            refetch: async () => {
+              if (session.hangs) await new Promise(() => {});
+              session.error = session.nextError;
+            },
           }),
         },
       },
@@ -41,6 +46,14 @@ describe("refreshSession", () => {
 
     session.nextError = null;
     await expect(refreshSession()).resolves.toBe(true);
+  });
+
+  it("gives up after a time if the server never answers", async () => {
+    session.nextError = null;
+    session.hangs = true;
+    await expect(refreshSession({ timeout: 20 })).resolves.toBe(false);
+    session.hangs = false;
+    await expect(refreshSession({ timeout: 20 })).resolves.toBe(true);
   });
 });
 

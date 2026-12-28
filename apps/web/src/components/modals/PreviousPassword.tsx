@@ -3,6 +3,7 @@ import { Dialog } from "@headlessui/react";
 import { useForm } from "react-hook-form";
 import { useAppSelector } from "src/store";
 import { selectModal } from "src/store/modal";
+import { skippingText } from "./skippingText";
 
 // It brings RxDB along, which a visitor who isn't signed in doesn't need.
 const loadAccount = () => import("src/services/sync/account");
@@ -14,7 +15,7 @@ const loadAccount = () => import("src/services/sync/account");
 export function PreviousPassword() {
   const { lockedEdits } = useAppSelector(selectModal);
   // Kept while the dialog closes, when there are none any more.
-  const [count, setCount] = useState(lockedEdits);
+  const [shownEdits, setShownEdits] = useState(lockedEdits);
   const [isSkipping, setIsSkipping] = useState(false);
   const { register, handleSubmit, formState, setError, setFocus, reset } =
     useForm({ defaultValues: { password: "" } });
@@ -22,7 +23,7 @@ export function PreviousPassword() {
   const isBusy = isSubmitting || isSkipping;
 
   useEffect(() => {
-    if (lockedEdits) setCount(lockedEdits);
+    if (lockedEdits.count) setShownEdits(lockedEdits);
   }, [lockedEdits]);
 
   useEffect(() => {
@@ -60,7 +61,7 @@ export function PreviousPassword() {
     }
   };
 
-  const isOne = count === 1;
+  const { count } = shownEdits;
   return (
     <form
       data-test="PreviousPassword"
@@ -71,7 +72,7 @@ export function PreviousPassword() {
         Previous Password
       </Dialog.Title>
       <Dialog.Description className="text-[15px] leading-6">
-        {isOne
+        {count === 1
           ? "1 entry on this device was written before your password was changed, and hasn't synced yet. Enter the password that you used then to recover it."
           : `${count} entries on this device were written before your password was changed, and haven't synced yet. Enter the password that you used then to recover them.`}
       </Dialog.Description>
@@ -102,9 +103,7 @@ export function PreviousPassword() {
         {errors.password?.message}
       </p>
       <p className="text-sm leading-[21px] text-ink-muted">
-        If you skip this, {isOne ? "it stays" : "they stay"} on this device,
-        encrypted, and the synced {isOne ? "version is" : "versions are"} shown
-        instead.
+        {skippingText(shownEdits)}
       </p>
       <div className="flex flex-wrap gap-2.5">
         <button type="submit" disabled={isBusy} className="btn-primary">

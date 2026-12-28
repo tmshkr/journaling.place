@@ -5,14 +5,21 @@ import {
 } from "@reduxjs/toolkit";
 import type { AppState } from "./index";
 
+/** Edits on this device that need an earlier password to be synced. */
+export interface LockedEdits {
+  count: number;
+  /** How many of them are of entries that the server never had. */
+  neverSynced: number;
+}
+
 export interface ModalState {
   name: string | null;
   isVisible: boolean;
   keepOpen: boolean;
   // The entry that DeleteEntryModal is about.
   journalId: string | null;
-  // How many edits on this device need an earlier password to be synced.
-  lockedEdits: number;
+  // What PreviousPassword is about.
+  lockedEdits: LockedEdits;
 }
 
 const initialState: ModalState = {
@@ -20,7 +27,7 @@ const initialState: ModalState = {
   isVisible: false,
   keepOpen: false,
   journalId: null,
-  lockedEdits: 0,
+  lockedEdits: { count: 0, neverSynced: 0 },
 };
 
 export const modalSlice = createSlice({
@@ -32,7 +39,7 @@ export const modalSlice = createSlice({
         state[key] = action.payload[key];
       }
     },
-    setLockedEdits: (state, action: PayloadAction<number>) => {
+    setLockedEdits: (state, action: PayloadAction<LockedEdits>) => {
       state.lockedEdits = action.payload;
     },
   },
@@ -46,7 +53,7 @@ export const { setLockedEdits, setModal } = modalSlice.actions;
 export const selectModal = createSelector(
   (state: AppState) => state.modal,
   (modal): ModalState =>
-    modal.isVisible || !modal.lockedEdits
+    modal.isVisible || !modal.lockedEdits.count
       ? modal
       : {
           ...modal,

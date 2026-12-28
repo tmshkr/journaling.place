@@ -29,6 +29,7 @@ import {
   openDatabase,
   read,
   type RefusedEntry,
+  type SetAsideEntry,
 } from "./database";
 import { setNotReady, setReady } from "./ready";
 import { type Replication, startReplication } from "./replication";
@@ -98,37 +99,93 @@ function fromAccount<T>(task: (account: Account) => Promise<T>): Promise<T> {
 export interface UnsyncedCount {
   /** Entries with changes that the server hasn't confirmed. */
   edits: number;
+  /** How many of them the server has refused, so that they never sync. */
+  refused: number;
   /** Versions that were set aside, which the server is never sent. */
   setAside: number;
+  /** How many of them for each reason. */
+  setAsideBecause: Record<SetAsideEntry["reason"], number>;
 }
 
 /**
- * Counts what only this device has of the user's account, also while that isn't
+ * Runs a task on the database of the user's account, also while that isn't
  * open, such as because the app is still looking for the key.
  *
- * @param unsavedIds Entries with typed text that isn't stored, to count too.
+ * @returns Null if this device has no database for the account.
  */
-export function countUnsynced(
-  unsavedIds: string[] = []
-): Promise<UnsyncedCount> {
+function inDatabase<T>(task: (db: JournalDatabase) => Promise<T>) {
   return inTurn(async () => {
-    if (account && !account.isClosed()) {
-      return countIn(account.db, unsavedIds);
-    }
+    if (account && !account.isClosed()) return task(account.db);
     const userId = getAccountUser()?.id;
-    const isStored = userId && (await listAccounts()).includes(userId);
-    if (!isStored) return { edits: new Set(unsavedIds).size, setAside: 0 };
+    if (!userId) return null;
+    // Opening it would create one, which is fine if the browser can't tell.
+    const accounts = await listAccounts().catch(() => [userId]);
+    if (!accounts.includes(userId)) return null;
     const db = await openDatabase(userId);
     try {
-      return await countIn(db, unsavedIds);
+      return await task(db);
     } finally {
       await db.close();
     }
   });
 }
 
+/**
+ * Counts what only this device has of the user's account.
+ *
+ * @param unsavedIds Entries with typed text that isn't stored, to count too.
+ */
+export async function countUnsynced(
+  unsavedIds: string[] = []
+): Promise<UnsyncedCount> {
+  const count = await inDatabase((db) => countIn(db, unsavedIds));
+  return (
+    count ?? {
+      edits: new Set(unsavedIds).size,
+      refused: 0,
+      setAside: 0,
+      setAsideBecause: { edited: 0, deleted: 0, locked: 0 },
+    }
+  );
+}
+
+/**
+ * The texts on this device that were encrypted with the key for a salt, to
+ * check a password with. The server may not have any.
+ */
+export async function findSamples(salt: string) {
+  const entries = await inDatabase(async (db) => {
+    const inPlace = await read(db.entries.find({ selector: { salt } }));
+    const setAside = await read(db.setAside.find());
+    return [
+      ...inPlace.map((doc) => doc.toMutableJSON()),
+      ...setAside.map((doc) => doc.toMutableJSON().entry),
+    ];
+  });
+  return (entries ?? []).flatMap((entry) => {
+    const { ciphertext, iv } = entry;
+    return entry.salt === salt && ciphertext && iv ? [{ ciphertext, iv }] : [];
+  });
+}
+
 const findDirty = (db: JournalDatabase) =>
   read(db.entries.find({ selector: { dirty: true } }));
+
+/**
+ * Those of the edits whose text the server refuses, and why. One that needs an
+ * earlier password isn't among them, because it syncs once the user enters it.
+ */
+async function findRefused(
+  db: JournalDatabase,
+  edits: Pick<LocalEntry, "id" | "ciphertext">[]
+) {
+  const rows = await read(db.refused.findByIds(edits.map(({ id }) => id)));
+  return edits.flatMap(({ id, ciphertext }) => {
+    const reason = rows.get(id)?.reason;
+    if (!reason || reason === "UNKNOWN_KEY" || !ciphertext) return [];
+    return [{ id, reason }];
+  });
+}
 
 async function countIn(
   db: JournalDatabase,
@@ -139,9 +196,14 @@ async function countIn(
   const setAside = await read(db.setAside.find());
   const isCounted = new Set(await findSetAside(db, dirty));
   const edits = dirty.filter((entry) => !isCounted.has(entry));
+  const refused = await findRefused(db, edits);
+  const setAsideBecause = { edited: 0, deleted: 0, locked: 0 };
+  for (const { reason } of setAside) setAsideBecause[reason]++;
   return {
     edits: new Set([...edits.map(({ id }) => id), ...unsavedIds]).size,
+    refused: refused.length,
     setAside: setAside.length,
+    setAsideBecause,
   };
 }
 
@@ -373,9 +435,21 @@ async function openAccount(userId: string) {
   async function askForEarlierPassword() {
     const question = ++latestQuestion;
     try {
-      const { length } = await findLockedEdits();
+      const locked = await findLockedEdits();
+      const refusals = await read(
+        db.refused.findByIds(locked.map(({ id }) => id))
+      );
       if (signal.aborted || question !== latestQuestion) return;
-      store.dispatch(setLockedEdits(length));
+      const isNew = ({ id }: LocalEntry) => {
+        const refusal = refusals.get(id);
+        return !refusal?.base && !refusal?.server;
+      };
+      store.dispatch(
+        setLockedEdits({
+          count: locked.length,
+          neverSynced: locked.filter(isNew).length,
+        })
+      );
     } catch (error) {
       if (signal.aborted) return;
       console.error("Unable to look for edits", (error as Error)?.name);
@@ -409,7 +483,7 @@ async function openAccount(userId: string) {
     stopListening();
     setNotReady();
     clearJournals();
-    store.dispatch(setLockedEdits(0));
+    store.dispatch(setLockedEdits({ count: 0, neverSynced: 0 }));
     resetSyncStatus();
   }
 
@@ -488,12 +562,10 @@ async function openAccount(userId: string) {
       const reasons = await read(
         db.refused.findByIds(edits.map(({ id }) => id))
       );
-      const refused = edits.flatMap(({ id, ciphertext }) => {
-        const reason = reasons.get(id)?.reason;
-        if (!reason || reason === "UNKNOWN_KEY" || !ciphertext) return [];
-        return [{ id, reason }];
-      });
-      return { waiting: edits.length - reasons.size, refused };
+      return {
+        waiting: edits.length - reasons.size,
+        refused: await findRefused(db, edits),
+      };
     },
     async close() {
       leave();

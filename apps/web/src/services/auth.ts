@@ -1,19 +1,31 @@
 import {
   authClient,
   getAccountUser,
+  getSessionId,
   getSessionUser,
-  refreshSession,
 } from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
 import { cryptoStore, journalStore } from "src/services/localForage";
 import {
+  forgetSignOut,
   needsCleanup,
   noteCleanedUp,
   noteLogout,
+  noteSignOut,
+  pendingSignOut,
 } from "src/services/logoutMarker";
-import { closeOtherTabs, saveInOtherTabs } from "src/services/logoutTabs";
+import {
+  askAboutSignOut,
+  closeOtherTabs,
+  hasTextElsewhere,
+  leavePage,
+  runLogout,
+  saveInOtherTabs,
+  settleSignOut,
+} from "src/services/logoutTabs";
+import { passwordChangeState } from "src/services/passwordChangeRecords";
 import { onConnectionChange } from "src/services/rpc";
-import { forgetUnsaved, saveTyped } from "src/services/unsaved";
+import { saveTyped } from "src/services/unsaved";
 import { store } from "src/store";
 import {
   hidePages,
@@ -30,7 +42,7 @@ const loadDatabase = () => import("src/services/sync/database");
 
 /** How long a logout waits for edits that are on their way to the server. */
 const SYNC_TIME = 3000;
-const SIGN_OUT_TIME = 10_000;
+const SIGN_OUT_TIME = 8000;
 
 const sleep = (time: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, time));
@@ -86,19 +98,25 @@ interface LogoutOptions {
 }
 
 let running: Promise<void> | null = null;
-/** How many entries' text the user was told would be lost. */
-let toldLost = 0;
+/** What the user was last told would be lost, or forgotten. */
+let told: Pick<Unsynced, "unsaved" | "isTabSilent" | "isPasswordUnknown"> = {
+  unsaved: 0,
+  isTabSilent: false,
+  isPasswordUnknown: false,
+};
 
 /**
  * Logs the user out in every tab, and removes the keys and entries from this
  * device. If something isn't synced, it only opens the warning, and with
  * `force` it keeps the entries, encrypted, until the user signs in again.
  *
- * Only the server can end the session. If it can't be reached, the user stays
- * logged in, and is told so.
+ * Only the server can end the session. If it doesn't confirm that, nothing is
+ * removed and the user is told so, until it's known whether it has.
  */
 export function logout({ force = false }: LogoutOptions = {}): Promise<void> {
-  running ??= tryLogout(force).finally(() => (running = null));
+  running ??= runLogout(() => tryLogout(force)).finally(
+    () => (running = null)
+  );
   return running;
 }
 
@@ -108,20 +126,20 @@ async function tryLogout(force: boolean) {
     store.dispatch(logoutFailed("offline"));
     return;
   }
-
-  const { otherTabs, ...unsynced } = await findUnsynced({ waitForSync: !force });
-  const { edits, setAside, unsaved, isCertain } = unsynced;
-  const isAllSynced = edits + setAside === 0 && isCertain;
-  if (!isAllSynced && !(force && unsaved <= toldLost)) {
-    toldLost = unsaved;
-    store.dispatch(warnBeforeLogout(unsynced));
-    store.dispatch(
-      setModal({ name: "LogoutWarning", isVisible: true, keepOpen: false })
-    );
+  const passwordChange = await passwordChangeState();
+  if (passwordChange === "running") {
+    store.dispatch(logoutFailed("passwordChange"));
     return;
   }
 
-  const user = getAccountUser();
+  const { otherTabs, ...found } = await findUnsynced({ waitForSync: !force });
+  const unsynced = { ...found, isPasswordUnknown: passwordChange === "unknown" };
+  if (hasToWarn({ unsynced, force })) {
+    warn(unsynced);
+    return;
+  }
+
+  const userId = getAccountUser()?.id;
   if (!(await endSession())) {
     store.dispatch(logoutFailed("server"));
     return;
@@ -129,15 +147,46 @@ async function tryLogout(force: boolean) {
   noteLogout();
   store.dispatch(hidePages());
   try {
-    await clearDevice({ userId: user?.id, otherTabs });
+    await clearDevice({ userId, otherTabs });
   } catch (error) {
     // The next page removes the keys, if that is what failed.
     console.error("Unable to clear the local data", (error as Error)?.name);
   }
-  // Or the browser would ask whether to leave the page.
-  forgetUnsaved();
-  // Reload, so nothing decrypted stays in memory.
-  window.location.assign("/");
+  leavePage();
+}
+
+function hasToWarn({
+  unsynced,
+  force,
+}: {
+  unsynced: Unsynced;
+  force: boolean;
+}) {
+  const { edits, setAside, unsaved, isCertain } = unsynced;
+  const { isTabSilent, isPasswordUnknown } = unsynced;
+  if (force) {
+    // Only if there is more to lose than the user agreed to.
+    return (
+      unsaved > told.unsaved ||
+      (isTabSilent && !told.isTabSilent) ||
+      (isPasswordUnknown && !told.isPasswordUnknown)
+    );
+  }
+  return edits + setAside > 0 || !isCertain || isPasswordUnknown;
+}
+
+function warn(unsynced: Unsynced) {
+  const { modal } = store.getState();
+  // One that asks for the password would be gone for good.
+  if (modal.isVisible && modal.keepOpen) {
+    store.dispatch(logoutFailed("dialog"));
+    return;
+  }
+  told = unsynced;
+  store.dispatch(warnBeforeLogout(unsynced));
+  store.dispatch(
+    setModal({ name: "LogoutWarning", isVisible: true, keepOpen: false })
+  );
 }
 
 /**
@@ -148,13 +197,19 @@ async function findUnsynced({
   waitForSync,
 }: {
   waitForSync: boolean;
-}): Promise<Unsynced & { otherTabs: string[] }> {
-  const [here, others] = await Promise.all([saveTyped(), saveInOtherTabs()]);
+}): Promise<
+  Omit<Unsynced, "isPasswordUnknown"> & { otherTabs: string[] }
+> {
+  const [here, others] = await Promise.all([
+    saveTyped(),
+    saveInOtherTabs(getAccountUser()?.id),
+  ]);
   const unsavedIds = [...new Set([...here, ...others.unsavedIds])];
   const found = {
     unsaved: unsavedIds.length,
     otherTabs: others.tabs,
     isCertain: others.isComplete,
+    isTabSilent: !others.isComplete,
   };
   try {
     if (waitForSync) await waitUntilSynced();
@@ -162,7 +217,14 @@ async function findUnsynced({
     return { ...found, ...(await countUnsynced(unsavedIds)) };
   } catch (error) {
     console.error("Unable to count the entries", (error as Error)?.name);
-    return { ...found, edits: unsavedIds.length, setAside: 0, isCertain: false };
+    return {
+      ...found,
+      edits: unsavedIds.length,
+      refused: 0,
+      setAside: 0,
+      setAsideBecause: { edited: 0, deleted: 0, locked: 0 },
+      isCertain: false,
+    };
   }
 }
 
@@ -185,17 +247,23 @@ async function waitUntilSynced() {
 
 /** Returns false if the user is still signed in, or that can't be told. */
 async function endSession() {
+  // Before the server has done it, because this tab can be closed any time.
+  noteSignOut(getSessionId());
+  let isRefused = false;
   try {
     const { error } = await authClient.signOut({
       fetchOptions: { timeout: SIGN_OUT_TIME },
     });
     if (!error) return true;
+    // After any other error, the server may still do it.
+    isRefused = error.status >= 400 && error.status < 500;
   } catch {
     // Asked for below.
   }
   // Only the answer may have been lost.
-  await refreshSession();
-  return !getSessionUser();
+  const outcome = await askAboutSignOut();
+  if (outcome === "signedIn" && isRefused) forgetSignOut();
+  return outcome === "loggedOut";
 }
 
 async function clearDevice({
@@ -217,7 +285,8 @@ async function clearDevice({
     closedOthers.status === "fulfilled" &&
     closedOthers.value;
   // Again, because of what was typed since. It stays until the next sign-in.
-  if (areClosed && userId && !(await hasUnsyncedEntries())) {
+  if (!areClosed || !userId || (await hasTextElsewhere(userId))) return;
+  if (!(await hasUnsyncedEntries())) {
     const { removeDatabase } = await loadDatabase();
     // It waits for ever if a frozen tab still has the database open. The
     // browser then removes it once that tab is gone.
@@ -233,13 +302,18 @@ async function removeStoredKeys() {
 }
 
 /**
- * Removes the keys if a logout couldn't, such as because the tab was closed.
- * Call it before any key is used.
+ * Finishes a logout that was interrupted, such as because the tab was closed:
+ * finds out whether the session has ended, and then removes the keys. Call it
+ * before any key is used. The entries stay, encrypted.
  */
 export async function finishLogout() {
+  const wasPending = !!pendingSignOut();
+  if (wasPending) await settleSignOut();
   if (!needsCleanup()) return;
   // The next page tries again if it fails.
   await removeStoredKeys().catch((error) =>
     console.error("Unable to remove the keys", error?.name)
   );
+  // It has loaded as if the user were still signed in.
+  if (wasPending && getAccountUser() && !getSessionUser()) leavePage();
 }

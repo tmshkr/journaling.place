@@ -13,11 +13,13 @@ it("asks for an earlier password only while no other dialog is open", () => {
     keepOpen: true,
   });
   const close = setModal({ isVisible: false });
+  const two = { count: 2, neverSynced: 1 };
+  const none = { count: 0, neverSynced: 0 };
   const previous = { name: "PreviousPassword", keepOpen: true };
 
-  expect(shown(setLockedEdits(2))).toEqual(previous);
-  expect(shown(setLockedEdits(2), askForPassword)?.name).toBe("PasswordInput");
-  expect(shown(askForPassword, setLockedEdits(2))?.name).toBe("PasswordInput");
-  expect(shown(askForPassword, setLockedEdits(2), close)).toEqual(previous);
-  expect(shown(setLockedEdits(2), setLockedEdits(0))).toBeNull();
+  expect(shown(setLockedEdits(two))).toEqual(previous);
+  expect(shown(setLockedEdits(two), askForPassword)?.name).toBe("PasswordInput");
+  expect(shown(askForPassword, setLockedEdits(two))?.name).toBe("PasswordInput");
+  expect(shown(askForPassword, setLockedEdits(two), close)).toEqual(previous);
+  expect(shown(setLockedEdits(two), setLockedEdits(none))).toBeNull();
 });

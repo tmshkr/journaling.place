@@ -20,12 +20,16 @@ const mocks = vi.hoisted(() => {
     isConnected: true,
     /** What an earlier page left in localStorage. */
     needsCleanup: false,
+    /** A sign-out whose end isn't known. */
+    isPending: false,
+    /** The dialog that is open. */
+    modal: { name: null as string | null, isVisible: false, keepOpen: false },
+    passwordChange: "none",
     dispatch: vi.fn(),
     cryptoStore: { clear: step("clear keys") },
     journalStore: { clear: step("clear old cache") },
     closeJournal: step("close"),
     signOut: step<{ error: unknown }>("sign out", { error: null }),
-    refreshSession: step("refresh", true),
     countUnsynced: step("count", { edits: 0, setAside: 0 }),
     countPendingEdits: step("count waiting", { waiting: 0, refused: [] }),
     removeDatabase: step("remove database"),
@@ -37,6 +41,14 @@ const mocks = vi.hoisted(() => {
       isComplete: true,
     }),
     closeOtherTabs: step("close other tabs", true),
+    hasTextElsewhere: vi.fn(async (_userId?: string) => false),
+    runLogout: vi.fn((task: () => Promise<void>) => task()),
+    settleSignOut: step("settle"),
+    /** What the server says about the session after a sign-out that failed. */
+    askAboutSignOut: vi.fn(async () => "signedIn"),
+    leavePage: vi.fn(() => void done.push("leave")),
+    noteSignOut: vi.fn((_sessionId) => void done.push("note sign-out")),
+    forgetSignOut: vi.fn(() => void done.push("forget sign-out")),
     noteLogout: vi.fn(() => void done.push("note logout")),
     noteCleanedUp: vi.fn(() => void done.push("note cleaned up")),
   };
@@ -47,14 +59,20 @@ vi.mock("src/services/crypto", () => mocks);
 vi.mock("src/services/logoutTabs", () => mocks);
 vi.mock("src/services/logoutMarker", () => ({
   noteLogout: mocks.noteLogout,
+  noteSignOut: mocks.noteSignOut,
+  forgetSignOut: mocks.forgetSignOut,
+  pendingSignOut: () => (mocks.isPending ? { sessionId: "it", at: 0 } : null),
   noteCleanedUp: mocks.noteCleanedUp,
   needsCleanup: () => mocks.needsCleanup,
 }));
 vi.mock("src/services/authClient", () => ({
   authClient: { signOut: mocks.signOut },
   getAccountUser: () => ({ id: "me" }),
+  getSessionId: () => "session",
   getSessionUser: () => mocks.session.user,
-  refreshSession: mocks.refreshSession,
+}));
+vi.mock("src/services/passwordChangeRecords", () => ({
+  passwordChangeState: async () => mocks.passwordChange,
 }));
 vi.mock("src/services/rpc", () => ({
   onConnectionChange(listener: (connected: boolean) => void) {
@@ -64,7 +82,12 @@ vi.mock("src/services/rpc", () => ({
 }));
 vi.mock("src/services/sync/account", () => mocks);
 vi.mock("src/services/sync/database", () => mocks);
-vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
+vi.mock("src/store", () => ({
+  store: {
+    dispatch: mocks.dispatch,
+    getState: () => ({ modal: mocks.modal }),
+  },
+}));
 
 const actions = (type: string) =>
   mocks.dispatch.mock.calls
@@ -84,7 +107,7 @@ function expectNothingChanged() {
   expect(mocks.done).not.toContain("clear keys");
   expect(mocks.done).not.toContain("remove database");
   expect(mocks.forgetUnsaved).not.toHaveBeenCalled();
-  expect(window.location.assign).not.toHaveBeenCalled();
+  expect(mocks.leavePage).not.toHaveBeenCalled();
 }
 
 beforeEach(() => {
@@ -93,8 +116,10 @@ beforeEach(() => {
   mocks.session.user = { id: "me" };
   mocks.isConnected = true;
   mocks.needsCleanup = false;
+  mocks.isPending = false;
+  mocks.modal = { name: null, isVisible: false, keepOpen: false };
+  mocks.passwordChange = "none";
   vi.spyOn(console, "error").mockImplementation(() => {});
-  vi.stubGlobal("window", { location: { assign: vi.fn() } });
   vi.stubGlobal("navigator", { onLine: true });
 });
 
@@ -103,7 +128,7 @@ describe("logout", () => {
     await logout();
     expect(isWarningOpen()).toBe(false);
     expect(mocks.removeDatabase).toHaveBeenCalledWith("me");
-    expect(window.location.assign).toHaveBeenCalledWith("/");
+    expect(mocks.leavePage).toHaveBeenCalled();
 
     // The server first, or a failure would leave the user signed in without
     // their entries. Every tab has to have closed the database before it's
@@ -112,6 +137,8 @@ describe("logout", () => {
     expect(mocks.done.filter((step) => !unordered.includes(step))).toEqual([
       "save",
       "count",
+      // Before the server, or closing the tab now would leave the keys.
+      "note sign-out",
       "sign out",
       "note logout",
       "close other tabs",
@@ -121,7 +148,9 @@ describe("logout", () => {
       // Once more, because something may have been typed since.
       "count",
       "remove database",
+      "leave",
     ]);
+    expect(mocks.noteSignOut).toHaveBeenCalledWith("session");
   });
 
   it("opens the warning, and does nothing else, when edits haven't synced", async () => {
@@ -135,7 +164,7 @@ describe("logout", () => {
 
     expect(mocks.countUnsynced).toHaveBeenCalledWith(["typed there"]);
     expect(isWarningOpen()).toBe(true);
-    expect(warning()).toEqual({
+    expect(warning()).toMatchObject({
       edits: 2,
       setAside: 1,
       unsaved: 1,
@@ -157,9 +186,8 @@ describe("logout", () => {
     expect(mocks.closeOtherTabs).toHaveBeenCalledWith(["other"]);
     expect(mocks.cryptoStore.clear).toHaveBeenCalled();
     expect(mocks.journalStore.clear).toHaveBeenCalled();
-    expect(mocks.forgetUnsaved).toHaveBeenCalled();
     expect(mocks.removeDatabase).not.toHaveBeenCalled();
-    expect(window.location.assign).toHaveBeenCalledWith("/");
+    expect(mocks.leavePage).toHaveBeenCalled();
   });
 
   it("warns again if more typed text would be lost than the user was told", async () => {
@@ -240,7 +268,7 @@ describe("logout", () => {
   it.each([
     [
       "answers with an error",
-      () => mocks.signOut.mockResolvedValueOnce({ error: { status: 500 } }),
+      () => mocks.signOut.mockResolvedValueOnce({ error: { status: 403 } }),
     ],
     [
       "can't be reached",
@@ -254,15 +282,12 @@ describe("logout", () => {
 
     // The user can try again.
     await logout();
-    expect(window.location.assign).toHaveBeenCalledWith("/");
+    expect(mocks.leavePage).toHaveBeenCalled();
   });
 
   it("goes on if only the server's answer was lost", async () => {
     mocks.signOut.mockRejectedValueOnce(new Error("Failed to fetch"));
-    mocks.refreshSession.mockImplementationOnce(async () => {
-      mocks.session.user = null;
-      return true;
-    });
+    mocks.askAboutSignOut.mockResolvedValueOnce("loggedOut");
     await logout();
     expect(failure()).toBeUndefined();
     expect(mocks.cryptoStore.clear).toHaveBeenCalled();
@@ -273,14 +298,14 @@ describe("logout", () => {
     await logout();
     expect(mocks.cryptoStore.clear).toHaveBeenCalled();
     expect(mocks.removeDatabase).not.toHaveBeenCalled();
-    expect(window.location.assign).toHaveBeenCalledWith("/");
+    expect(mocks.leavePage).toHaveBeenCalled();
   });
 
   it("has the next page remove the keys if that fails", async () => {
     mocks.cryptoStore.clear.mockRejectedValueOnce(new Error("blocked"));
     await logout();
     expect(mocks.noteCleanedUp).not.toHaveBeenCalled();
-    expect(window.location.assign).toHaveBeenCalledWith("/");
+    expect(mocks.leavePage).toHaveBeenCalled();
   });
 
   it("keeps the database if a tab may still use it, or saved something at last", async () => {
@@ -289,7 +314,7 @@ describe("logout", () => {
     mocks.countUnsynced.mockResolvedValueOnce({ edits: 0, setAside: 0 });
     mocks.countUnsynced.mockResolvedValueOnce({ edits: 1, setAside: 0 });
     await logout();
-    expect(window.location.assign).toHaveBeenCalledTimes(2);
+    expect(mocks.leavePage).toHaveBeenCalledTimes(2);
     expect(mocks.removeDatabase).not.toHaveBeenCalled();
   });
 
@@ -299,7 +324,124 @@ describe("logout", () => {
   });
 });
 
+describe("logout, while its end isn't known", () => {
+  it("forgets the sign-out only if the server has refused it", async () => {
+    mocks.signOut.mockResolvedValueOnce({ error: { status: 403 } });
+    await logout();
+    expect(mocks.forgetSignOut).toHaveBeenCalledOnce();
+
+    // The server may still do it.
+    mocks.forgetSignOut.mockClear();
+    for (const outcome of ["signedIn", "unknown"]) {
+      mocks.signOut.mockResolvedValueOnce({ error: { status: 0 } });
+      mocks.askAboutSignOut.mockResolvedValueOnce(outcome);
+      await logout();
+      expect(failure()).toBe("server");
+    }
+    // A proxy says so while the app behind it may go on.
+    mocks.signOut.mockResolvedValueOnce({ error: { status: 502 } });
+    await logout();
+    expect(mocks.forgetSignOut).not.toHaveBeenCalled();
+    expectNothingChanged();
+  });
+});
+
+describe("logout, when another tab is silent", () => {
+  const silent = { tabs: ["other"], unsavedIds: [], isComplete: false };
+
+  it("says that its text may be lost, and warns again if that is new", async () => {
+    mocks.countUnsynced.mockResolvedValueOnce({ edits: 1, setAside: 0 });
+    await logout();
+    expect(warning()).toMatchObject({ isTabSilent: false });
+
+    mocks.countUnsynced.mockResolvedValueOnce({ edits: 1, setAside: 0 });
+    mocks.saveInOtherTabs.mockResolvedValueOnce(silent);
+    await logout({ force: true });
+    expect(warning()).toMatchObject({ isTabSilent: true });
+    expectNothingChanged();
+
+    mocks.countUnsynced.mockResolvedValueOnce({ edits: 1, setAside: 0 });
+    mocks.saveInOtherTabs.mockResolvedValueOnce(silent);
+    await logout({ force: true });
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the database if a tab has got text since", async () => {
+    mocks.hasTextElsewhere.mockResolvedValueOnce(true);
+    await logout();
+    expect(mocks.leavePage).toHaveBeenCalled();
+    expect(mocks.hasTextElsewhere).toHaveBeenCalledWith("me");
+    expect(mocks.removeDatabase).not.toHaveBeenCalled();
+  });
+});
+
+describe("logout, around a password change", () => {
+  it("is refused while one is under way", async () => {
+    mocks.passwordChange = "running";
+    await logout({ force: true });
+    expect(failure()).toBe("passwordChange");
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expectNothingChanged();
+  });
+
+  it("warns if one may still go through, though everything has synced", async () => {
+    mocks.passwordChange = "unknown";
+    await logout();
+    expect(warning()).toMatchObject({ edits: 0, isPasswordUnknown: true });
+    expectNothingChanged();
+    await logout({ force: true });
+    expect(mocks.leavePage).toHaveBeenCalled();
+  });
+});
+
+it("doesn't put the warning over a dialog that needs an answer", async () => {
+  mocks.countUnsynced.mockResolvedValue({ edits: 1, setAside: 0 });
+  mocks.modal = { name: "PasswordInput", isVisible: true, keepOpen: true };
+  await logout();
+  expect(isWarningOpen()).toBe(false);
+  expect(failure()).toBe("dialog");
+  expectNothingChanged();
+
+  mocks.modal = { name: "LogoutWarning", isVisible: true, keepOpen: false };
+  await logout();
+  expect(isWarningOpen()).toBe(true);
+  mocks.countUnsynced.mockResolvedValue({ edits: 0, setAside: 0 });
+});
+
 describe("finishLogout", () => {
+  it("first finds out how a sign-out ended", async () => {
+    mocks.isPending = true;
+    mocks.settleSignOut.mockImplementationOnce(async () => {
+      mocks.needsCleanup = true;
+      mocks.isPending = false;
+    });
+    await finishLogout();
+    expect(mocks.cryptoStore.clear).toHaveBeenCalled();
+    expect(mocks.leavePage).not.toHaveBeenCalled();
+  });
+
+  it("removes nothing if the user is still signed in", async () => {
+    mocks.isPending = true;
+    await finishLogout();
+    expect(mocks.done).toEqual(["settle"]);
+  });
+
+  it("leaves a page whose user is logged out by then", async () => {
+    mocks.isPending = true;
+    mocks.session.user = null;
+    mocks.settleSignOut.mockImplementationOnce(async () => {
+      mocks.needsCleanup = true;
+      mocks.isPending = false;
+    });
+    await finishLogout();
+    expect(mocks.done).toEqual([
+      "clear keys",
+      "clear old cache",
+      "note cleaned up",
+      "leave",
+    ]);
+  });
+
   it("removes the keys that a logout which was interrupted left", async () => {
     await finishLogout();
     expect(mocks.done).toEqual([]);

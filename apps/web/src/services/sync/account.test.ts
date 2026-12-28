@@ -11,6 +11,7 @@ import * as keyring from "../keyring";
 import {
   countPendingEdits,
   countUnsynced,
+  findSamples,
   pauseSyncing,
   setAsideLockedEdits,
   startAccount,
@@ -199,7 +200,7 @@ describe("an open account", () => {
     await write("offline");
     await until(() => expect(status()).toBe("saved"));
     await until(() => expect(texts()).toEqual(["offline"]));
-    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
+    expect(await countUnsynced()).toMatchObject({ edits: 1, setAside: 0 });
 
     setConnected(true);
     expect(status()).toBe("pending");
@@ -210,7 +211,7 @@ describe("an open account", () => {
     await startAccount(userId);
     await write("longer than that");
     await until(() => expect(status()).toBe("failed"));
-    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
+    expect(await countUnsynced()).toMatchObject({ edits: 1, setAside: 0 });
   });
 
   it("lists an entry as deleted before the server knows", async () => {
@@ -226,7 +227,7 @@ describe("an open account", () => {
     );
     await deleteEntryForever(id);
     await until(() => expect(getJournalCache().journalsById).toEqual({}));
-    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
+    expect(await countUnsynced()).toMatchObject({ edits: 1, setAside: 0 });
   });
 });
 
@@ -435,21 +436,59 @@ describe("what only this device has", () => {
     await startAccount(userId);
     await pauseSyncing();
     const id = await write("stored");
-    expect(await countUnsynced([id, newId()])).toEqual({
+    expect(await countUnsynced([id, newId()])).toMatchObject({
       edits: 2,
       setAside: 0,
     });
   });
 
+  it("says why some of it is never synced", async () => {
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    await refuse("TOO_LARGE");
+    await refuse("BAD_REQUEST");
+    // It syncs once the user enters the password.
+    await refuse("UNKNOWN_KEY");
+    await write("waiting");
+    for (const reason of ["edited", "deleted", "deleted", "locked"] as const) {
+      const entry = { ...(await writtenElsewhere(reason)), dirty: true };
+      await setAside(db, entry, reason);
+    }
+    expect(await countUnsynced()).toEqual({
+      edits: 4,
+      refused: 2,
+      setAside: 4,
+      setAsideBecause: { edited: 1, deleted: 2, locked: 1 },
+    });
+  });
+
+  it("has what a password can be checked with, also while it isn't open", async () => {
+    expect(await findSamples(key.salt)).toEqual([]);
+    expect(await database.listAccounts()).not.toContain(userId);
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    await pauseSyncing();
+    await write("in place");
+    const entry = { ...(await writtenElsewhere("aside")), dirty: true };
+    await setAside(db, entry, "edited");
+    const earlier = { ...(await writtenElsewhere("earlier")), dirty: true };
+    await setAside(db, { ...earlier, salt: "an earlier one" }, "locked");
+    await stopAccount();
+
+    const samples = await findSamples(key.salt);
+    const texts = samples.map((sample) => read({ ...sample, salt: key.salt }));
+    expect((await Promise.all(texts)).sort()).toEqual(["aside", "in place"]);
+  });
+
   it("is counted while the account isn't open", async () => {
-    expect(await countUnsynced()).toEqual({ edits: 0, setAside: 0 });
+    expect(await countUnsynced()).toMatchObject({ edits: 0, setAside: 0 });
     // Nothing was stored just by counting.
     expect(await database.listAccounts()).not.toContain(userId);
     await startAccount(userId);
     await pauseSyncing();
     await write("text");
     await stopAccount();
-    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
+    expect(await countUnsynced()).toMatchObject({ edits: 1, setAside: 0 });
   });
 
   it("is encrypted with the new key after a password change, and the old one dropped", async () => {
@@ -504,7 +543,7 @@ describe("when the server refuses the connection's session", () => {
     expect(mocks.resetRpc).not.toHaveBeenCalled();
     await write("more");
     await until(() => expect(texts()).toEqual(["more", "text"]));
-    expect(await countUnsynced()).toEqual({ edits: 2, setAside: 0 });
+    expect(await countUnsynced()).toMatchObject({ edits: 2, setAside: 0 });
     expect(server.entries.has(id)).toBe(false);
   });
 
@@ -547,9 +586,14 @@ describe("edits that need an earlier password", () => {
     mocks.dispatch.mock.calls
       .map(([action]) => action)
       .filter(({ type }) => type === "modal/setLockedEdits")
-      .pop()?.payload ?? 0;
+      .pop()?.payload.count ?? 0;
   const untilAskedFor = (count: number) =>
     until(() => expect(lockedEdits()).toBe(count));
+  const neverSynced = () =>
+    mocks.dispatch.mock.calls
+      .map(([action]) => action)
+      .filter(({ type }) => type === "modal/setLockedEdits")
+      .pop()?.payload.neverSynced;
   const dirty = async () => (await countUnsynced()).edits;
   const versionOf = ({ id, contentId }: database.LocalEntry) =>
     `${id}:${contentId}`;
@@ -594,6 +638,8 @@ describe("edits that need an earlier password", () => {
     const [other] = await onServer("from elsewhere");
     await startAccount(userId);
     await untilAskedFor(2);
+    // The other one is on the server, whose version takes its place if skipped.
+    expect(neverSynced()).toBe(1);
     const id = await write("with the new key");
     await until(async () =>
       expect(await textOnServer(id)).toBe("with the new key")
@@ -744,7 +790,7 @@ describe("edits that need an earlier password", () => {
 
     async function expectSetAside() {
       await until(async () =>
-        expect(await countUnsynced()).toEqual({ edits: 0, setAside: 2 })
+        expect(await countUnsynced()).toMatchObject({ edits: 0, setAside: 2 })
       );
       await until(() => expect(texts()).toEqual(["original"]));
       expect(server.entries.has(added)).toBe(false);
@@ -776,7 +822,7 @@ describe("edits that need an earlier password", () => {
     it("aren't asked for again after a restart without a connection", async () => {
       connection.offline = true;
       await setAsideLockedEdits();
-      expect(await countUnsynced()).toEqual({ edits: 0, setAside: 2 });
+      expect(await countUnsynced()).toMatchObject({ edits: 0, setAside: 2 });
       await stopAccount();
       mocks.dispatch.mockClear();
       await startAccount(userId);
@@ -794,7 +840,7 @@ describe("edits that need an earlier password", () => {
       await editElsewhere(edited, "theirs");
       await setAsideLockedEdits();
       await until(() => expect(texts()).toEqual(["theirs"]));
-      expect(await countUnsynced()).toEqual({ edits: 0, setAside: 2 });
+      expect(await countUnsynced()).toMatchObject({ edits: 0, setAside: 2 });
     });
 
     // The disk is full, or the tab is closed, at each write one after another.

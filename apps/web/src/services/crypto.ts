@@ -251,6 +251,41 @@ function lookForKeyOnFocus({
   window.addEventListener("focus", look);
 }
 
+const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+/**
+ * Whether a key decrypts any of the user's most recent entries, on the server
+ * or on this device, which may have some that never synced. One is enough,
+ * because a single damaged or stale entry shouldn't reject the password. If
+ * there are no entries, any key is right.
+ */
+async function isRightKey(key: CryptoKey, salt: string) {
+  const decryptsAny = async (samples: { ciphertext: string; iv: string }[]) => {
+    for (const { ciphertext, iv } of samples) {
+      const encrypted = toArrayBuffer(Buffer.from(ciphertext, "base64"));
+      const isRight = await decrypt(encrypted, Buffer.from(iv, "base64"), key)
+        .then(() => true)
+        .catch(() => false);
+      if (isRight) return true;
+    }
+    return false;
+  };
+  const onServer = (await rpc.journal.getTestJournals()).flatMap(
+    ({ ciphertext, iv }) =>
+      ciphertext && iv
+        ? [{ ciphertext: textOf(ciphertext), iv: textOf(iv) }]
+        : []
+  );
+  if (await decryptsAny(onServer)) return true;
+  const { findSamples } = await loadAccount();
+  const here = await findSamples(salt);
+  if (await decryptsAny(here)) return true;
+  return !onServer.length && !here.length;
+}
+
+/** Bytes from the server, in base64. */
+const textOf = ({ data }: { data: number[] }) => toBase64(new Uint8Array(data));
+
 export async function createKey(password: string) {
   const user = getSessionUser();
   if (!user) {
@@ -264,30 +299,8 @@ export async function createKey(password: string) {
   const key = await cipher.deriveKey(password, salt);
 
   if (user.salt) {
-    // If user has salt, test the key against the user's most recent
-    // journals. One that decrypts proves the password; a single corrupt or
-    // stale journal shouldn't reject it (sync reports those separately).
-    const testJournals = (await rpc.journal.getTestJournals()).filter(
-      (j) => j.ciphertext && j.iv
-    );
-    if (testJournals.length > 0) {
-      let decrypted = false;
-      for (const j of testJournals) {
-        try {
-          await decrypt(
-            toArrayBuffer(j.ciphertext!.data),
-            new Uint8Array(j.iv!.data),
-            key
-          );
-          decrypted = true;
-          break;
-        } catch (err) {
-          console.error(`Unable to decrypt test journal ${j.id}`, err);
-        }
-      }
-      if (!decrypted) {
-        throw new Error("Decryption failed");
-      }
+    if (!(await isRightKey(key, toBase64(salt)))) {
+      throw new Error("Decryption failed");
     }
   } else {
     // It's a new account, so persist salt to DB

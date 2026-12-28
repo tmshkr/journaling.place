@@ -2,6 +2,7 @@
 // that was frozen, or in the back/forward cache, when the user logged out.
 const LAST_LOGOUT = "last-logout";
 const NEEDS_CLEANUP = "logout-needs-cleanup";
+const PENDING_SIGN_OUT = "pending-sign-out";
 
 function getItem(name: string) {
   try {
@@ -12,17 +13,57 @@ function getItem(name: string) {
   }
 }
 
-/** The last logout before this page was loaded. */
-const logoutBefore = getItem(LAST_LOGOUT);
-
-/** Notes that the user has logged out, and that the keys have to be removed. */
-export function noteLogout() {
+function setItem(name: string, value: string) {
   try {
-    localStorage.setItem(NEEDS_CLEANUP, "true");
-    localStorage.setItem(LAST_LOGOUT, String(Date.now()));
+    localStorage.setItem(name, value);
   } catch (error) {
     console.error("Unable to note the logout", (error as Error)?.name);
   }
+}
+
+/** The last logout that this page knew of when it was loaded. */
+let logoutBefore = getItem(LAST_LOGOUT);
+
+/** A sign-out that the server was asked for, and may have carried out. */
+export interface PendingSignOut {
+  /** The session that ends with it. It can't be used to sign in. */
+  sessionId: string | null;
+  /** When it was asked for, in milliseconds. */
+  at: number;
+}
+
+/**
+ * Notes that the server is about to be asked to end the session. If this tab is
+ * closed before the answer, another one or the next page finds out what
+ * happened.
+ */
+export function noteSignOut(sessionId: string | null) {
+  const signOut: PendingSignOut = { sessionId, at: Date.now() };
+  setItem(PENDING_SIGN_OUT, JSON.stringify(signOut));
+}
+
+/** The sign-out whose end isn't known, or null if there is none. */
+export function pendingSignOut(): PendingSignOut | null {
+  const text = getItem(PENDING_SIGN_OUT);
+  return text && JSON.parse(text);
+}
+
+/** Notes that the server hasn't carried it out, and won't any more. */
+export function forgetSignOut() {
+  localStorage.removeItem(PENDING_SIGN_OUT);
+}
+
+interface LogoutOptions {
+  /** This page has no entries open, and removes the keys itself. */
+  isPageUnaffected?: boolean;
+}
+
+/** Notes that the user has logged out, and that the keys have to be removed. */
+export function noteLogout({ isPageUnaffected = false }: LogoutOptions = {}) {
+  setItem(NEEDS_CLEANUP, "true");
+  setItem(LAST_LOGOUT, String(Date.now()));
+  if (getItem(PENDING_SIGN_OUT)) forgetSignOut();
+  if (isPageUnaffected) logoutBefore = getItem(LAST_LOGOUT);
 }
 
 /** Whether the user has logged out, in any tab, since this page was loaded. */

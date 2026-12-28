@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as cipher from "./cipher";
 import {
   closeJournal,
+  createKey,
   hidePasswordPrompt,
   isKeySet,
   setKey,
@@ -37,7 +38,12 @@ const mocks = vi.hoisted(() => {
     account: {
       startAccount: vi.fn(async (userId: string) => {}),
       stopAccount: vi.fn(async () => {}),
+      findSamples: vi.fn(
+        async (_salt: string): Promise<{ ciphertext: string; iv: string }[]> =>
+          []
+      ),
     },
+    getTestJournals: vi.fn(async (): Promise<any[]> => []),
   };
 });
 
@@ -49,7 +55,7 @@ vi.mock("src/services/authClient", () => ({
   refreshSession: mocks.refreshSession,
 }));
 vi.mock("src/services/rpc", () => ({
-  rpc: {},
+  rpc: { journal: { getTestJournals: mocks.getTestJournals } },
   resetRpc: mocks.resetRpc,
 }));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
@@ -277,6 +283,52 @@ it("asks for a password that another tab says was changed, on a new connection",
   await vi.waitFor(() => expect(passwordIsAskedFor()).toBe(true));
   // On the old one, the server refuses to help check the password.
   expect(mocks.resetRpc).toHaveBeenCalled();
+});
+
+describe("createKey", () => {
+  let salt: Uint8Array;
+  const sampleOf = async (password: string) => {
+    const key = await cipher.deriveKey(password, salt);
+    const { ciphertext, iv } = await cipher.encrypt("text", key);
+    return { ciphertext: base64(new Uint8Array(ciphertext)), iv: base64(iv) };
+  };
+  const onServer = async (password: string) => {
+    const { ciphertext, iv } = await sampleOf(password);
+    const bytes = (text: string) => Buffer.from(text, "base64").toJSON();
+    return { id: "id", ciphertext: bytes(ciphertext), iv: bytes(iv) };
+  };
+  beforeEach(() => {
+    salt = newSalt();
+    session.user = userWithSalt(salt);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("checks the password with this device's entries if the server has none", async () => {
+    mocks.account.findSamples.mockResolvedValue([await sampleOf("password")]);
+    await expect(createKey("wrong")).rejects.toThrow("Decryption failed");
+    expect(cryptoStore.items.size).toBe(0);
+    expect(mocks.account.findSamples).toHaveBeenCalledWith(base64(salt));
+    await createKey("password");
+    expect(isKeySet()).toBe(true);
+  });
+
+  it("accepts it if any entry decrypts, because others can be damaged", async () => {
+    const damaged = { ...(await sampleOf("password")), iv: base64(newSalt()) };
+    mocks.account.findSamples.mockResolvedValue([
+      damaged,
+      await sampleOf("password"),
+    ]);
+    mocks.getTestJournals.mockResolvedValue([await onServer("another")]);
+    await createKey("password");
+    expect(isKeySet()).toBe(true);
+  });
+
+  it("accepts any for an account without entries anywhere", async () => {
+    mocks.account.findSamples.mockResolvedValue([]);
+    mocks.getTestJournals.mockResolvedValue([]);
+    await createKey("anything");
+    expect(isKeySet()).toBe(true);
+  });
 });
 
 // The user may enter the password in one tab and go on in the other.

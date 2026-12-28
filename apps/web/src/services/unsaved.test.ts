@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FakeLocks } from "./fakeLocks";
+import { tabsWithUnsavedText, thisTab } from "./locks";
 import {
   createText,
   findUnsaved,
@@ -60,4 +62,35 @@ it("waits for the saves that are under way, not for those that failed", async ()
   noteFailed(text);
   await waiting;
   await waitForSaves();
+});
+
+// It tells a logout in another tab about the text, even if this tab is too busy
+// or frozen to answer. The browser releases it if the tab crashes.
+it("holds a lock from the first keystroke until everything is saved", async () => {
+  vi.stubGlobal("navigator", { locks: new FakeLocks() });
+  const [one, two] = [textOf("me", "one"), textOf("me", "two")];
+  noteUnsaved(one);
+  expect(await tabsWithUnsavedText("me")).toEqual([thisTab]);
+  expect(await tabsWithUnsavedText("someone else")).toEqual([]);
+
+  noteUnsaved(two);
+  noteSaved(one);
+  expect(await tabsWithUnsavedText("me")).toEqual([thisTab]);
+  noteSaved(two);
+  await vi.waitFor(async () =>
+    expect(await tabsWithUnsavedText("me")).toEqual([])
+  );
+
+  noteUnsaved(one);
+  expect(await tabsWithUnsavedText("me")).toEqual([thisTab]);
+  forgetUnsaved();
+  await vi.waitFor(async () =>
+    expect(await tabsWithUnsavedText("me")).toEqual([])
+  );
+});
+
+it("can't tell which tabs have such text in a browser without locks", async () => {
+  vi.stubGlobal("navigator", {});
+  noteUnsaved(textOf("me"));
+  expect(await tabsWithUnsavedText("me")).toBeNull();
 });

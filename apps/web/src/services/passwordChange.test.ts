@@ -6,7 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createObjectId } from "../utils/objectId";
 import { closeJournal, unlockAgain } from "./crypto";
 import { getJournalCache } from "./journal";
-import { dismissNotice, openPasswordChanges } from "./passwordChangeRecords";
+import {
+  dismissNotice,
+  openPasswordChanges,
+  passwordChangeState,
+} from "./passwordChangeRecords";
 import { saltText } from "./serverSalt";
 import * as keyring from "./keyring";
 import passwordChange, { passwordNotices } from "../store/passwordChange";
@@ -236,6 +240,17 @@ describe("changePassword", () => {
     expect(steps()).toEqual(["checking", "syncing", "encrypting", "sending"]);
     expect(step()).toBeUndefined();
     expect(told()).toEqual(["changed"]);
+  });
+
+  it("keeps the user from logging out until it's over", async () => {
+    await open("text");
+    expect(await passwordChangeState()).toBe("none");
+    const changing = change();
+    expect(await passwordChangeState()).toBe("running");
+    await changing;
+    await until(async () =>
+      expect(await passwordChangeState()).toBe("none")
+    );
   });
 
   it("refuses the wrong password", async () => {
