@@ -32,12 +32,12 @@ export const variables = {
     "Connection string of the MongoDB database. It has to be a replica set, which Prisma needs.",
   ),
   BETTER_AUTH_SECRET: text().describe(
-    "Signs session cookies. The web app and the tRPC server need the same one.",
+    "Signs session cookies. The web app and the API server need the same one.",
   ),
   BETTER_AUTH_URL: text()
     .url("must be a URL, such as http://localhost:8080")
     .describe(
-      "The site's address in the browser. Used in links and to name the session cookie, so the web app and the tRPC server need the same one.",
+      "The site's address in the browser. Used in links and to name the session cookie, so the web app and the API server need the same one.",
     ),
   EMAIL_SECRET: text().describe(
     "Encrypts the email address in unsubscribe links. Changing it breaks the links in emails already sent.",

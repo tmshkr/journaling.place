@@ -85,7 +85,7 @@ describe("appEnv", () => {
     });
   });
 
-  it("doesn't give the tRPC server the email settings", () => {
+  it("doesn't give the API server the email settings", () => {
     const { MONGO_URI, BETTER_AUTH_SECRET, BETTER_AUTH_URL } = webEnv;
     expect(appEnv("trpc-server", webEnv)).toEqual({
       MONGO_URI,
