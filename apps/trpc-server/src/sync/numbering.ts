@@ -99,7 +99,8 @@ function numbering(entry: JournalDocument, syncSeq: number) {
   };
 
   // writtenAt tells tabs from before sync to download an entry again. A first
-  // number changes nothing that they haven't found by its updatedAt.
+  // number doesn't need it: they already find the entry by its updatedAt, except
+  // after older code's password change, which has never told them.
   const { writtenAt, ...set } = stamped(fields, entry);
 
   return {

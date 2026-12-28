@@ -77,6 +77,9 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - A push of an entry whose text is too large for the database is refused as `TOO_LARGE`, with the
   entry's id. A client sets aside any entry that the server names in a refusal, and doesn't retry it
   forever.
+  The entry stays on the device, and the app tells the user that it isn't synced.
+- A client also limits each push by size, well under the WebSocket's 100 MiB message limit: a larger
+  message closes the connection without naming an entry.
 - Retried creates and lost acknowledgements don't create duplicates or false conflicts.
 
 **Conflicts**
