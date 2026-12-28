@@ -29,31 +29,58 @@ function getServerSalt() {
   return salt ? Buffer.from(salt.data).toString("base64") : null;
 }
 
+let latestSetKey = 0;
+
+/**
+ * Refreshes the session until that succeeds, waiting longer after each failure.
+ *
+ * @returns False if the user signs out first, or a newer call of setKey takes
+ *   over.
+ */
+async function waitForFreshSession(isOvertaken: () => boolean) {
+  for (let delay = 1000; ; delay = Math.min(delay * 2, 30_000)) {
+    const refreshed = await refreshSession();
+    if (isOvertaken() || !getSessionUser()) return false;
+    if (refreshed) return true;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (isOvertaken() || !getSessionUser()) return false;
+  }
+}
+
 export async function setKey() {
   if (!getSessionUser()) {
     throw new Error("No user session available");
   }
 
+  const call = ++latestSetKey;
+  const isOvertaken = () => call !== latestSetKey;
+  // Nothing may be encrypted while it isn't known which key to use
+  unsetCurrentKey();
   await loadKeys();
 
   let storedSalt = await getStoredSalt();
   let serverSalt = getServerSalt();
   if (serverSalt !== storedSalt) {
-    // The session may be older than a password change that was stored here
-    await refreshSession();
-    if (!getSessionUser()) return;
+    // The session may be older than a password change that was stored here, so
+    // nothing is decided until it has been reloaded.
+    if (!(await waitForFreshSession(isOvertaken))) return;
     serverSalt = getServerSalt();
     storedSalt = await getStoredSalt();
   }
 
+  if (isOvertaken()) return;
+
   // The password was changed elsewhere, or another account has signed in, so
-  // the cached entries may be out of date or someone else's.
-  if (serverSalt !== storedSalt) await clearCache();
+  // the cached entries may be out of date or someone else's. With no salt on
+  // either side, a logout that raced with a sync may have left some behind.
+  if (!serverSalt || serverSalt !== storedSalt) await clearCache();
+  if (isOvertaken()) return;
 
   // Only a key whose salt the server has may encrypt: with another, nothing
   // could decrypt the entries after a logout. Earlier keys are kept, to decrypt
   // with.
-  if (!serverSalt || !(await adoptKeyFor(serverSalt))) unsetCurrentKey();
+  if (serverSalt) await adoptKeyFor(serverSalt);
+  if (isOvertaken()) return;
 
   if (isKeySet()) {
     queryClient.fetchQuery({ queryKey: "journal" });

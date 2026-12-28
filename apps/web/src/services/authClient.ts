@@ -25,20 +25,26 @@ export function getSessionUser(): SessionUser | null {
 }
 
 /**
- * Reloads the session. Once it resolves, getSessionUser() returns the user
- * as it is in the database.
+ * Reloads the session. It doesn't throw if that fails.
+ *
+ * @returns True once getSessionUser() returns the user as it is in the
+ *   database. False if the session couldn't be reloaded, and getSessionUser()
+ *   returns the user from before, or null if the server refused the session.
  */
 export async function refreshSession() {
   await sessionStore.get().refetch();
 
   // Another refetch, such as the one when the window gets focus, cancels this
   // one, which then resolves early. Wait for whichever is still running.
-  if (!sessionStore.get().isRefetching) return;
-  await new Promise<void>((resolve) => {
-    const unsubscribe = sessionStore.listen(({ isRefetching }) => {
-      if (isRefetching) return;
-      unsubscribe();
-      resolve();
+  if (sessionStore.get().isRefetching) {
+    await new Promise<void>((resolve) => {
+      const unsubscribe = sessionStore.listen(({ isRefetching }) => {
+        if (isRefetching) return;
+        unsubscribe();
+        resolve();
+      });
     });
-  });
+  }
+  // A failed reload keeps the old user and only sets the error.
+  return !sessionStore.get().error;
 }

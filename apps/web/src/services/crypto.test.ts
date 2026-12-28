@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as cipher from "./cipher";
 import { isKeySet, setKey } from "./crypto";
 import { journalIndex, sync } from "./journal";
@@ -92,7 +92,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   vi.stubGlobal("document", { createElement: () => ({}) });
   mocks.getJournals.mockResolvedValue({ journals: [], ts: 2000 });
-  mocks.refreshSession.mockResolvedValue(undefined);
+  mocks.refreshSession.mockResolvedValue(true);
   keyring.forgetKeys();
   cryptoStore.items.clear();
   await sync({ reset: true });
@@ -123,6 +123,7 @@ describe("setKey", () => {
     session.user = userWithSalt(oldSalt);
     mocks.refreshSession.mockImplementation(async () => {
       session.user = userWithSalt(salt);
+      return true;
     });
     cryptoStore.setItem.mockClear();
 
@@ -138,6 +139,9 @@ describe("setKey", () => {
     await storeKey("password");
     await cacheEntry("stale");
     session.user = userWithSalt(serverSalt);
+    // The reload confirms that the session's salt, though older than the stored
+    // one, is the server's.
+    mocks.refreshSession.mockResolvedValue(true);
 
     await setKey();
 
@@ -187,12 +191,27 @@ describe("setKey", () => {
     await expect(keyring.decryptEntry(entry)).resolves.toBe("text");
   });
 
+  it("leaves no key usable when a refresh ends signed out", async () => {
+    await storeKey("password");
+    session.user = userWithSalt(newSalt());
+    mocks.refreshSession.mockImplementation(async () => {
+      session.user = null;
+      return false;
+    });
+
+    await setKey();
+
+    expect(isKeySet()).toBe(false);
+    expect(passwordIsAskedFor()).toBe(false);
+  });
+
   it("uses the stored key when a refresh supplies its salt", async () => {
     const salt = await storeKey("password");
     await cacheEntry("kept");
     session.user = {};
     mocks.refreshSession.mockImplementation(async () => {
       session.user = userWithSalt(salt);
+      return true;
     });
 
     await setKey();
@@ -202,7 +221,9 @@ describe("setKey", () => {
     expect(journalStore.items.has("entry")).toBe(true);
   });
 
-  it("asks a new account for a password, clearing nothing", async () => {
+  // A logout that raced with a sync can leave the last account's entries.
+  it("asks a new account for a password, and clears the cache", async () => {
+    journalStore.items.set("entry", { id: "entry" });
     journalStore.items.set("ts", 1000);
     session.user = {};
 
@@ -211,6 +232,127 @@ describe("setKey", () => {
     expect(passwordIsAskedFor()).toBe(true);
     expect(isKeySet()).toBe(false);
     expect(mocks.refreshSession).not.toHaveBeenCalled();
-    expect(journalStore.items).toEqual(new Map([["ts", 1000]]));
+    expect(journalStore.items).toEqual(new Map([["ts", 0]]));
+  });
+});
+
+// Another tab has stored a newer key, and the session can't be reloaded, so it
+// may be the session that is out of date.
+describe("setKey, when the session can't be refreshed", () => {
+  let oldSalt: Uint8Array;
+  let salt: Uint8Array;
+
+  beforeEach(async () => {
+    oldSalt = await storeKey("old password");
+    salt = await storeKey("new password");
+    await cacheEntry("kept");
+    session.user = userWithSalt(oldSalt);
+    mocks.refreshSession.mockResolvedValue(false);
+    cryptoStore.setItem.mockClear();
+    journalStore.setItem.mockClear();
+    // Loading the cached entry reported the network status.
+    mocks.dispatch.mockClear();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  const recover = () =>
+    mocks.refreshSession.mockImplementation(async () => {
+      session.user = userWithSalt(salt);
+      return true;
+    });
+
+  function expectNothingDecided() {
+    expect(isKeySet()).toBe(false);
+    expect(cryptoStore.setItem).not.toHaveBeenCalled();
+    expect(journalStore.setItem).not.toHaveBeenCalled();
+    expect(journalStore.items.has("entry")).toBe(true);
+    expect(journalIndex.search("kept")).toEqual(["entry"]);
+    expect(keyring.hasKeyFor(base64(oldSalt))).toBe(true);
+    expect(keyring.hasKeyFor(base64(salt))).toBe(true);
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+    expect(mocks.fetchQuery).not.toHaveBeenCalled();
+  }
+
+  it("changes nothing, and waits twice as long after each failure", async () => {
+    const call = setKey();
+    // Not vi.waitFor, which would move the clock on as it polls.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    expectNothingDecided();
+
+    let calls = 1;
+    for (const delay of [1, 2, 4, 8, 16, 30, 30]) {
+      await vi.advanceTimersByTimeAsync(delay * 1000 - 1);
+      expect(mocks.refreshSession).toHaveBeenCalledTimes(calls);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.refreshSession).toHaveBeenCalledTimes(++calls);
+    }
+    expectNothingDecided();
+
+    recover();
+    await vi.advanceTimersByTimeAsync(30_000);
+    await call;
+  });
+
+  it("adopts the other tab's key once a refresh succeeds", async () => {
+    const call = setKey();
+    await vi.waitFor(() => expect(mocks.refreshSession).toHaveBeenCalled());
+    recover();
+    await vi.advanceTimersByTimeAsync(1000);
+    await call;
+
+    expect(keyring.currentSalt()).toBe(base64(salt));
+    expect(cryptoStore.setItem).not.toHaveBeenCalled();
+    expect(journalStore.items.has("entry")).toBe(true);
+    expect(mocks.fetchQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops retrying once the user is signed out", async () => {
+    const call = setKey();
+    await vi.waitFor(() => expect(mocks.refreshSession).toHaveBeenCalled());
+    session.user = null;
+    await vi.advanceTimersByTimeAsync(60_000);
+    await call;
+
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
+    expectNothingDecided();
+  });
+
+  it("ends in one result when it is called again meanwhile", async () => {
+    const first = setKey();
+    await vi.waitFor(() =>
+      expect(mocks.refreshSession).toHaveBeenCalledTimes(1)
+    );
+    const second = setKey();
+    await vi.waitFor(() =>
+      expect(mocks.refreshSession).toHaveBeenCalledTimes(2)
+    );
+    recover();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.all([first, second]);
+
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(3);
+    expect(mocks.fetchQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the answer of a call that a newer one has overtaken", async () => {
+    let answerFirst = (refreshed: boolean) => {};
+    mocks.refreshSession.mockImplementationOnce(
+      () => new Promise((resolve) => (answerFirst = resolve))
+    );
+    const first = setKey();
+    await vi.waitFor(() => expect(mocks.refreshSession).toHaveBeenCalled());
+
+    session.user = userWithSalt(salt);
+    await setKey();
+    session.user = userWithSalt(oldSalt);
+    answerFirst(true);
+    await first;
+
+    expect(keyring.currentSalt()).toBe(base64(salt));
+    expect(cryptoStore.setItem).not.toHaveBeenCalled();
+    expect(mocks.fetchQuery).toHaveBeenCalledTimes(1);
   });
 });
