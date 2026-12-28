@@ -1,5 +1,6 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { RouterClient } from "@orpc/server";
@@ -117,6 +118,18 @@ describe("/orpc", () => {
     await expect(
       connect().journal.updateJournal({ id: 5 } as any)
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  // The input holds entries, and the error carries all of it.
+  it("doesn't log the input of a call it refuses", async () => {
+    await expect(
+      connect().sync.push({ salt: "c2FsdA==", rows: ["secret"] } as any),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    expect(consoleError).toHaveBeenCalled();
+    expect(inspect(consoleError.mock.calls, { depth: 10 })).not.toContain(
+      "secret",
+    );
   });
 
   it("logs an unexpected error, and hides its message", async () => {

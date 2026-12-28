@@ -1,5 +1,5 @@
 import { createServer as createHttpServer, type Server } from "node:http";
-import { onError } from "@orpc/server";
+import { onError, ORPCError, ValidationError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/ws";
 import { applyWSSHandler } from "@trpc/server/adapters/ws";
 import { WebSocketServer } from "ws";
@@ -33,7 +33,7 @@ export function createServer(): Server {
 
 function createOrpcServer() {
   const handler = new RPCHandler(appRouter, {
-    interceptors: [onError((error) => console.error(error))],
+    interceptors: [onError(logError)],
   });
   const server = new WebSocketServer({ noServer: true });
   server.on("connection", (ws, req) => {
@@ -47,6 +47,16 @@ function createOrpcServer() {
     context.session.catch(() => ws.close(1011, "Couldn't load the session"));
   });
   return server;
+}
+
+// The error of refused input carries all of it, such as the entries of a push,
+// which are never logged. Its data only says what is wrong.
+function logError(error: unknown) {
+  if (error instanceof ORPCError && error.cause instanceof ValidationError) {
+    console.error(error.message, error.data);
+  } else {
+    console.error(error);
+  }
 }
 
 function createLegacyServer() {
