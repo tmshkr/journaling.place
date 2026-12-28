@@ -1,0 +1,798 @@
+import "fake-indexeddb/auto";
+import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ORPCError } from "@orpc/server";
+import type { SyncEntry } from "common/sync/schemas.ts";
+import { deriveKey, encrypt } from "../cipher";
+import * as keyring from "../keyring";
+import {
+  type JournalDatabase,
+  type LocalEntry,
+  openDatabase,
+  removeDatabase,
+} from "./database";
+import { type Connection, FakeServer } from "./fakeServer";
+import { startReplication } from "./replication";
+
+const cryptoItems = vi.hoisted(() => new Map<string, unknown>());
+vi.mock("../localForage", () => ({
+  cryptoStore: {
+    getItem: async (name: string) => cryptoItems.get(name) ?? null,
+    setItem: async (name: string, value: unknown) =>
+      void cryptoItems.set(name, value),
+    removeItem: async (name: string) => void cryptoItems.delete(name),
+    keys: async () => [...cryptoItems.keys()],
+  },
+}));
+
+const base64 = (bytes: ArrayBuffer | Uint8Array) =>
+  Buffer.from(bytes as Uint8Array).toString("base64");
+
+async function newKey(password: string) {
+  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+  const key = await deriveKey(password, saltBytes);
+  return { key, saltBytes, salt: base64(saltBytes) };
+}
+type Key = Awaited<ReturnType<typeof newKey>>;
+const makeCurrent = ({ key, saltBytes }: Key) =>
+  keyring.saveKey(key, saltBytes);
+
+let ids = 0;
+const newId = () => (++ids).toString(16).padStart(24, "0");
+
+let key: Key;
+let server: FakeServer;
+let userId: string;
+const running: { shutDown(): Promise<void> }[] = [];
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  cryptoItems.clear();
+  keyring.forgetKeys();
+  key = await newKey("password");
+  await makeCurrent(key);
+  server = new FakeServer(key.salt);
+  userId = newId();
+});
+
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((tab) => tab.shutDown()));
+  vi.restoreAllMocks();
+});
+
+/** An entry as another device sends it to the server. */
+async function writtenElsewhere(
+  text: string,
+  fields: Partial<SyncEntry> = {}
+): Promise<SyncEntry> {
+  const { ciphertext, iv } = await encrypt(text, key.key);
+  const now = new Date().toISOString();
+  return {
+    id: newId(),
+    contentId: crypto.randomUUID(),
+    status: "ACTIVE",
+    ciphertext: base64(ciphertext),
+    iv: base64(iv),
+    salt: key.salt,
+    prompt: null,
+    version: 1,
+    trashedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    ...fields,
+  };
+}
+
+/** Puts entries on the server, and returns their ids. */
+async function onServer(...texts: string[]) {
+  const written = await Promise.all(
+    texts.map((text) => writtenElsewhere(text))
+  );
+  written.forEach((entry) => server.write(entry));
+  return written.map(({ id }) => id);
+}
+
+async function editElsewhere(id: string, text: string) {
+  const { ciphertext, iv, contentId } = await writtenElsewhere(text);
+  server.write({ ...server.entries.get(id)!, ciphertext, iv, contentId });
+  server.signal();
+}
+
+function deleteElsewhere(id: string) {
+  server.write({
+    ...server.entries.get(id)!,
+    status: "DELETED",
+    ciphertext: null,
+    iv: null,
+  });
+  server.signal();
+}
+
+/** Opens the user's database, as a tab does, without syncing it yet. */
+async function openTab() {
+  const db = await openDatabase(userId);
+  const connection: Connection = {};
+  const pullsAfter = new Map<number, number>();
+  const on = { staleKey: vi.fn(), error: vi.fn() };
+  let replication: ReturnType<typeof startReplication> | undefined;
+
+  const tab = {
+    db,
+    connection,
+    on,
+    sync() {
+      const api = server.connect(connection);
+      replication = startReplication(
+        db,
+        {
+          push: api.push,
+          changes: api.changes,
+          async pull(input, options) {
+            const page = await api.pull(input, options);
+            pullsAfter.set(input.after, (pullsAfter.get(input.after) ?? 0) + 1);
+            return page;
+          },
+        },
+        on,
+        { retryTime: 10 }
+      );
+      return replication;
+    },
+    /** How often the page after a checkpoint has been pulled. */
+    pullsAfter: (checkpoint: number) => pullsAfter.get(checkpoint) ?? 0,
+    async shutDown() {
+      await replication?.stop();
+      await db.close();
+    },
+    find: async (id: string) =>
+      (await db.entries.findOne(id).exec())?.toMutableJSON(),
+    async create(text: string, fields: Partial<LocalEntry> = {}) {
+      const entry = await writtenElsewhere(text, { version: 0, ...fields });
+      await db.entries.insert({ ...entry, dirty: true });
+      return entry.id;
+    },
+    async change(id: string, fields: Partial<LocalEntry>) {
+      const doc = await db.entries.findOne(id).exec();
+      await doc!.incrementalPatch({
+        ...fields,
+        dirty: true,
+        updatedAt: new Date().toISOString(),
+      });
+    },
+    edit: async (id: string, text: string) =>
+      tab.change(id, await keyring.encryptEntry(text)),
+  };
+  running.push(tab);
+  return tab;
+}
+
+async function openSyncedTab() {
+  const tab = await openTab();
+  const { firstPull } = tab.sync();
+  await firstPull;
+  return tab;
+}
+
+const read = (entry?: {
+  ciphertext: string | null;
+  iv: string | null;
+  salt: string;
+}) =>
+  entry?.ciphertext
+    ? keyring.decryptEntry(entry as Parameters<typeof keyring.decryptEntry>[0])
+    : undefined;
+const textOnServer = (id: string) => read(server.entries.get(id));
+
+const setAsideTexts = async (db: JournalDatabase) =>
+  Promise.all(
+    (await db.setAside.find().exec()).map((row) => read(row.toJSON().entry))
+  );
+const dirtyIds = async (db: JournalDatabase) =>
+  (await db.entries.find({ selector: { dirty: true } }).exec()).map(
+    ({ id }) => id
+  );
+const refusals = async (db: JournalDatabase) =>
+  (await db.refused.find().exec()).map((row) => row.toMutableJSON());
+
+const until = (check: () => unknown) =>
+  vi.waitFor(check, { interval: 5, timeout: 4000 });
+const untilClean = (db: JournalDatabase) =>
+  until(async () => expect(await dirtyIds(db)).toEqual([]));
+
+/** A promise to wait at, and the function that lets everyone through. */
+function gate() {
+  let open = () => {};
+  const opened = new Promise<void>((resolve) => (open = resolve));
+  let reach = () => {};
+  const reached = new Promise<void>((resolve) => (reach = resolve));
+  return {
+    open,
+    reached,
+    wait() {
+      reach();
+      return opened;
+    },
+  };
+}
+
+describe("pulling", () => {
+  it("pulls 250 entries and marks them clean", async () => {
+    const texts = Array.from({ length: 250 }, (_, i) => `entry ${i}`);
+    const written = await onServer(...texts);
+    const { db } = await openSyncedTab();
+
+    const entries = await db.entries.find().exec();
+    expect(entries.map(({ id }) => id).sort()).toEqual(written.sort());
+    expect(entries.every(({ dirty }) => dirty === false)).toBe(true);
+  });
+
+  it("goes on after a page of exactly 100 entries", async () => {
+    await onServer(...Array.from({ length: 100 }, (_, i) => `entry ${i}`));
+    const tab = await openSyncedTab();
+    expect(await tab.db.entries.find().exec()).toHaveLength(100);
+
+    const [id] = await onServer("one more");
+    server.signal();
+    await until(async () => expect(await tab.find(id)).toBeDefined());
+  });
+
+  it("removes an entry that was deleted elsewhere", async () => {
+    const [id] = await onServer("gone soon");
+    const tab = await openSyncedTab();
+    deleteElsewhere(id);
+    await until(async () => expect(await tab.find(id)).toBeUndefined());
+  });
+
+  it("ignores a pull that finishes after stop()", async () => {
+    await onServer("late");
+    const tab = await openTab();
+    const { wait, open, reached } = gate();
+    tab.connection.beforePull = wait;
+    const { stop } = tab.sync();
+    await reached;
+
+    await stop();
+    open();
+    // A turn of the event loop for whatever would still be done with the reply.
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(await tab.db.entries.find().exec()).toEqual([]);
+
+    // The next one gets it.
+    tab.connection.beforePull = undefined;
+    await tab.sync().firstPull;
+    expect(await tab.db.entries.find().exec()).toHaveLength(1);
+  });
+
+  it("watches for changes again after losing the connection", async () => {
+    const tab = await openSyncedTab();
+    tab.connection.offline = true;
+    // Ends every device's watch, as losing the connection does.
+    server.signal();
+    await until(() => expect(tab.on.error).toHaveBeenCalled());
+
+    const [id] = await onServer("written meanwhile");
+    tab.connection.offline = false;
+    await until(async () => expect(await tab.find(id)).toBeDefined());
+    await until(() => expect(tab.on.error).toHaveBeenLastCalledWith(null));
+  });
+});
+
+describe("pushing", () => {
+  it("sends an offline edit when the connection returns, once, and marks it clean", async () => {
+    const [id] = await onServer("before");
+    const tab = await openSyncedTab();
+    tab.connection.offline = true;
+    await tab.edit(id, "after");
+    expect(await dirtyIds(tab.db)).toEqual([id]);
+
+    tab.connection.offline = false;
+    await untilClean(tab.db);
+    expect(await textOnServer(id)).toBe("after");
+    expect(server.entries.get(id)!.version).toBe(2);
+    expect(server.received).toHaveLength(1);
+    expect(await read(await tab.find(id))).toBe("after");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+    await until(async () =>
+      expect(await tab.db.sent.find().exec()).toHaveLength(0)
+    );
+  });
+
+  it("a lost reply, a restart and another edit cause no conflict and no second entry", async () => {
+    const [edited] = await onServer("original");
+    await (await openSyncedTab()).shutDown();
+    const tab = await openTab();
+    tab.connection.losesReplies = true;
+    await tab.edit(edited, "first edit");
+    const created = await tab.create("first save");
+    tab.sync();
+    await until(async () => {
+      expect(await textOnServer(edited)).toBe("first edit");
+      expect(await textOnServer(created)).toBe("first save");
+    });
+    await tab.shutDown();
+
+    const restarted = await openTab();
+    await restarted.edit(edited, "second edit");
+    await restarted.edit(created, "second save");
+    restarted.sync();
+    await untilClean(restarted.db);
+    expect(await textOnServer(edited)).toBe("second edit");
+    expect(await textOnServer(created)).toBe("second save");
+    expect(server.entries.size).toBe(2);
+    expect(await setAsideTexts(restarted.db)).toEqual([]);
+  });
+
+  it("trashes and deletes an entry while offline", async () => {
+    const [id] = await onServer("unwanted");
+    const tab = await openSyncedTab();
+    tab.connection.offline = true;
+    const trashedAt = new Date().toISOString();
+    await tab.change(id, { status: "TRASHED", trashedAt });
+    await tab.change(id, { status: "DELETED", ciphertext: null, iv: null });
+    // Still counted until the server knows.
+    expect(await dirtyIds(tab.db)).toEqual([id]);
+
+    tab.connection.offline = false;
+    await until(async () => expect(await tab.find(id)).toBeUndefined());
+    expect(server.entries.get(id)).toMatchObject({
+      status: "DELETED",
+      version: 3,
+    });
+  });
+
+  it("sends a batch of over 32 MB in parts", async () => {
+    const tab = await openTab();
+    const text = "x".repeat(9_000_000);
+    const created = [
+      await tab.create(text),
+      await tab.create(text),
+      await tab.create(text),
+    ];
+    tab.sync();
+    await untilClean(tab.db);
+    expect(server.pushes).toEqual([created.slice(0, 2), created.slice(2)]);
+  });
+
+  it("reports an error it can't attribute, retries, and reports the end of it", async () => {
+    const tab = await openSyncedTab();
+    const failure = new ORPCError("INTERNAL_SERVER_ERROR");
+    tab.connection.pushError = failure;
+    const id = await tab.create("patience");
+    await until(() => expect(tab.on.error).toHaveBeenCalledWith(failure));
+    expect(await dirtyIds(tab.db)).toEqual([id]);
+    expect(await refusals(tab.db)).toEqual([]);
+
+    tab.connection.pushError = undefined;
+    await untilClean(tab.db);
+    expect(tab.on.error).toHaveBeenLastCalledWith(null);
+  });
+
+  it("stores no plaintext", async () => {
+    const tab = await openSyncedTab();
+    const id = await tab.create("secret words");
+    await untilClean(tab.db);
+    await editElsewhere(id, "secret words, elsewhere");
+    tab.connection.offline = true;
+    await tab.edit(id, "secret words, here");
+    tab.connection.offline = false;
+    await until(async () =>
+      expect(await setAsideTexts(tab.db)).toHaveLength(1)
+    );
+
+    const stored = await dumpIndexedDb();
+    expect(stored).toContain(id);
+    expect(stored).not.toContain("secret words");
+    expect(JSON.stringify(server.received)).not.toContain("secret words");
+  });
+});
+
+describe("conflicts", () => {
+  /** Edits an entry here and does something to it elsewhere, both unseen. */
+  async function editedInBoth(elsewhere: (id: string) => unknown) {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    await tab.shutDown();
+    const restarted = await openTab();
+    await restarted.edit(id, "mine");
+    await elsewhere(id);
+    return { id, tab: restarted };
+  }
+
+  it("sets my version aside when both devices changed the text", async () => {
+    const { id, tab } = await editedInBoth((id) => editElsewhere(id, "theirs"));
+    tab.sync();
+    await until(async () => {
+      expect(await read(await tab.find(id))).toBe("theirs");
+      expect(await setAsideTexts(tab.db)).toEqual(["mine"]);
+    });
+    expect((await tab.find(id))!.dirty).toBe(false);
+    expect(await textOnServer(id)).toBe("theirs");
+    expect((await tab.db.setAside.findOne().exec())!.toJSON()).toMatchObject({
+      entryId: id,
+      reason: "edited",
+    });
+  });
+
+  it("doesn't bring back an entry deleted elsewhere, and sets my edit of it aside", async () => {
+    const { id, tab } = await editedInBoth(deleteElsewhere);
+    tab.sync();
+    await until(async () => {
+      expect(await tab.find(id)).toBeUndefined();
+      expect(await setAsideTexts(tab.db)).toEqual(["mine"]);
+    });
+    expect(server.entries.get(id)!.status).toBe("DELETED");
+    expect((await tab.db.setAside.findOne().exec())!.reason).toBe("deleted");
+  });
+
+  it("loses nothing if the tab closes between setting aside and accepting the server's version", async () => {
+    const { id, tab } = await editedInBoth((id) => editElsewhere(id, "theirs"));
+    const { bulkWrite } = RxStorageInstanceDexie.prototype;
+    const closing = vi
+      .spyOn(RxStorageInstanceDexie.prototype, "bulkWrite")
+      .mockImplementation(function (this: any, rows, context) {
+        if (context === "replication-up-write-conflict") {
+          return Promise.reject(new Error("The tab closed"));
+        }
+        return bulkWrite.call(this, rows, context);
+      });
+    tab.sync();
+    await until(async () =>
+      expect(await setAsideTexts(tab.db)).toEqual(["mine"])
+    );
+    await tab.shutDown();
+    closing.mockRestore();
+
+    const restarted = await openTab();
+    expect(await read(await restarted.find(id))).toBe("mine");
+    restarted.sync();
+    await untilClean(restarted.db);
+    expect(await read(await restarted.find(id))).toBe("theirs");
+    expect(await setAsideTexts(restarted.db)).toEqual(["mine"]);
+  });
+
+  it("doesn't take an entry that was being stored as the tab closed for an edit", async () => {
+    const [id] = await onServer("original");
+    const tab = await openTab();
+    const { bulkWrite } = RxStorageInstanceDexie.prototype;
+    const closing = vi
+      .spyOn(RxStorageInstanceDexie.prototype, "bulkWrite")
+      .mockImplementation(function (this: any, rows, context) {
+        return context === "replication-down-write-meta"
+          ? Promise.reject(new Error("The tab closed"))
+          : bulkWrite.call(this, rows, context);
+      });
+    tab.sync();
+    await until(async () => expect(await tab.find(id)).toBeDefined());
+    await tab.shutDown();
+    closing.mockRestore();
+
+    await editElsewhere(id, "theirs");
+    const restarted = await openSyncedTab();
+    await until(async () =>
+      expect(await read(await restarted.find(id))).toBe("theirs")
+    );
+    expect(await setAsideTexts(restarted.db)).toEqual([]);
+    expect(server.pushes).toEqual([]);
+  });
+});
+
+describe("refused entries", () => {
+  /** A synced entry with an edit that is too large, and that was refused. */
+  async function withRefusedEdit() {
+    const [id] = await onServer("small");
+    const tab = await openSyncedTab();
+    server.maxCiphertextBytes = 1000;
+    await tab.edit(id, "large".repeat(1000));
+    await until(async () =>
+      expect(await refusals(tab.db)).toMatchObject([
+        { id, reason: "TOO_LARGE" },
+      ])
+    );
+    return { id, tab };
+  }
+
+  it("don't block others, stay dirty, and sync without a copy once edited to fit", async () => {
+    const [large, small] = await onServer("large", "small");
+    const tab = await openSyncedTab();
+    await tab.shutDown();
+    server.maxCiphertextBytes = 1000;
+    const restarted = await openTab();
+    await restarted.edit(large, "large".repeat(1000));
+    await restarted.edit(small, "small edit");
+    restarted.sync();
+    await until(async () => {
+      expect(await textOnServer(small)).toBe("small edit");
+      expect(await dirtyIds(restarted.db)).toEqual([large]);
+    });
+    expect(await textOnServer(large)).toBe("large");
+    const pushes = server.pushes.length;
+
+    // Not retried by another entry's edit, or by a restart.
+    await restarted.edit(small, "small again");
+    await until(async () =>
+      expect(await dirtyIds(restarted.db)).toEqual([large])
+    );
+    await restarted.shutDown();
+    const again = await openSyncedTab();
+    expect(server.pushes.slice(pushes)).toEqual([[small]]);
+
+    await again.edit(large, "now it fits");
+    await untilClean(again.db);
+    expect(await textOnServer(large)).toBe("now it fits");
+    expect(await setAsideTexts(again.db)).toEqual([]);
+    expect(await refusals(again.db)).toEqual([]);
+  });
+
+  it("are refused on the device if no server would take them", async () => {
+    const tab = await openTab();
+    const large = await tab.create("x".repeat(17 * 1024 * 1024));
+    const small = await tab.create("small");
+    tab.sync();
+    await until(async () => expect(await textOnServer(small)).toBe("small"));
+    expect(await refusals(tab.db)).toMatchObject([
+      { id: large, reason: "TOO_LARGE", base: null },
+    ]);
+    expect(server.pushes).toEqual([[small]]);
+  });
+
+  it("are told apart by their position when the server names no id", async () => {
+    const tab = await openTab();
+    const valid = await tab.create("valid");
+    const invalid = await tab.create("invalid", { createdAt: "yesterday" });
+    const missing = await tab.create("not yours");
+    server.notYours.add(missing);
+    tab.sync();
+    await until(async () => expect(await textOnServer(valid)).toBe("valid"));
+    expect(await refusals(tab.db)).toMatchObject([
+      { id: invalid, reason: "BAD_REQUEST" },
+      { id: missing, reason: "NOT_FOUND" },
+    ]);
+    await until(async () =>
+      expect(await dirtyIds(tab.db)).toEqual([invalid, missing])
+    );
+  });
+
+  it("aren't overwritten when the server's version comes again", async () => {
+    const { id, tab } = await withRefusedEdit();
+    // As a password change or an acknowledgement does.
+    server.write(server.entries.get(id)!);
+    const [other] = await onServer("pulled after it");
+    server.signal();
+    await until(async () => expect(await tab.find(other)).toBeDefined());
+
+    expect(await read(await tab.find(id))).toBe("large".repeat(1000));
+    expect(await dirtyIds(tab.db)).toEqual([id]);
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("are set aside when the text changes elsewhere", async () => {
+    const { id, tab } = await withRefusedEdit();
+    await editElsewhere(id, "theirs");
+    await until(async () =>
+      expect(await read(await tab.find(id))).toBe("theirs")
+    );
+    expect(await setAsideTexts(tab.db)).toEqual(["large".repeat(1000)]);
+    await untilClean(tab.db);
+    await until(async () => expect(await refusals(tab.db)).toEqual([]));
+
+    // From here on it's an ordinary entry.
+    await editElsewhere(id, "theirs again");
+    await until(async () =>
+      expect(await read(await tab.find(id))).toBe("theirs again")
+    );
+  });
+
+  it("are set aside when the entry is deleted elsewhere", async () => {
+    const { id, tab } = await withRefusedEdit();
+    deleteElsewhere(id);
+    await until(async () => expect(await tab.find(id)).toBeUndefined());
+    expect(await setAsideTexts(tab.db)).toEqual(["large".repeat(1000)]);
+    expect(server.entries.get(id)!.status).toBe("DELETED");
+  });
+});
+
+describe("keys", () => {
+  /** Changes the password elsewhere. This device still has only the old key. */
+  async function changePasswordElsewhere() {
+    const next = await newKey("new password");
+    await server.changePassword(key.key, next.key, next.salt);
+    return next;
+  }
+
+  it("stops and reports a stale key, and the edits are still there after a restart", async () => {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    tab.connection.offline = true;
+    await tab.edit(id, "with the old key");
+    await changePasswordElsewhere();
+    tab.connection.offline = false;
+    await until(() => expect(tab.on.staleKey).toHaveBeenCalledOnce());
+    const pushes = server.pushes.length;
+    await tab.shutDown();
+
+    const restarted = await openTab();
+    expect(await read(await restarted.find(id))).toBe("with the old key");
+    expect(await dirtyIds(restarted.db)).toEqual([id]);
+    expect(server.pushes).toHaveLength(pushes);
+    expect(
+      await Promise.resolve(textOnServer(id)).catch(() => "unreadable")
+    ).toBe("unreadable");
+  });
+
+  it("reports a stale key once a pull brings a new one, and stores the pull", async () => {
+    const written = await onServer("one", "two");
+    const tab = await openSyncedTab();
+    const next = await changePasswordElsewhere();
+    await until(() => expect(tab.on.staleKey).toHaveBeenCalledOnce());
+    for (const id of written) {
+      expect((await tab.find(id))!.salt).toBe(next.salt);
+    }
+  });
+
+  it.each([{ losesReplies: false }, { losesReplies: true }])(
+    "re-encrypts edits made with the old key as it sends them, without a conflict ($losesReplies)",
+    async ({ losesReplies }) => {
+      const [id] = await onServer("original");
+      const tab = await openSyncedTab();
+      tab.connection.offline = true;
+      await tab.edit(id, "with the old key");
+      const created = await tab.create("new, with the old key");
+      const next = await changePasswordElsewhere();
+      tab.connection.offline = false;
+      await until(() => expect(tab.on.staleKey).toHaveBeenCalled());
+
+      await makeCurrent(next);
+      tab.connection.losesReplies = losesReplies;
+      tab.sync();
+      await until(async () => {
+        expect(await textOnServer(id)).toBe("with the old key");
+        expect(await textOnServer(created)).toBe("new, with the old key");
+      });
+      tab.connection.losesReplies = false;
+      await untilClean(tab.db);
+      expect((await tab.find(id))!.salt).toBe(next.salt);
+      expect(await read(await tab.find(id))).toBe("with the old key");
+      expect(await setAsideTexts(tab.db)).toEqual([]);
+    }
+  );
+
+  it("sends a change of status without its text, which may have an unknown key", async () => {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    await tab.shutDown();
+    const next = await changePasswordElsewhere();
+    keyring.forgetKeys();
+    cryptoItems.clear();
+    await makeCurrent(next);
+
+    const restarted = await openTab();
+    const trashedAt = new Date().toISOString();
+    await restarted.change(id, { status: "TRASHED", trashedAt });
+    restarted.sync();
+    await untilClean(restarted.db);
+    expect(server.entries.get(id)!.status).toBe("TRASHED");
+    expect(await textOnServer(id)).toBe("original");
+    expect(server.received.at(-1)!.entry).toMatchObject({
+      ciphertext: null,
+      iv: null,
+      salt: next.salt,
+    });
+  });
+
+  it("an entry with an unknown key doesn't block others, and syncs once its key is known", async () => {
+    const [locked, other] = await onServer("original", "other");
+    const tab = await openSyncedTab();
+    tab.connection.offline = true;
+    await tab.edit(locked, "locked edit");
+    const next = await changePasswordElsewhere();
+    await tab.shutDown();
+    keyring.forgetKeys();
+    cryptoItems.clear();
+    await makeCurrent(next);
+
+    const restarted = await openTab();
+    await restarted.edit(other, "other edit");
+    restarted.sync();
+    await until(async () => {
+      expect(await textOnServer(other)).toBe("other edit");
+      expect(await dirtyIds(restarted.db)).toEqual([locked]);
+    });
+    expect(await refusals(restarted.db)).toMatchObject([
+      { id: locked, reason: "UNKNOWN_KEY" },
+    ]);
+    expect(server.received.map(({ entry }) => entry.id)).not.toContain(locked);
+
+    // The user enters the earlier password, and syncing starts again.
+    const { ciphertext, iv } = (await restarted.find(locked))!;
+    const sample = { ciphertext: ciphertext!, iv: iv! };
+    await restarted.shutDown();
+    await keyring.addPreviousPassword("password", key.salt, sample);
+    const unlocked = await openTab();
+    unlocked.sync();
+    await untilClean(unlocked.db);
+    expect(await textOnServer(locked)).toBe("locked edit");
+    expect(await setAsideTexts(unlocked.db)).toEqual([]);
+    expect(await refusals(unlocked.db)).toEqual([]);
+  });
+});
+
+describe("a pull and a push at the same time", () => {
+  it("marks an entry clean though it's pulled before the reply to its push", async () => {
+    const [id] = await onServer("original");
+    await (await openSyncedTab()).shutDown();
+    await onServer(...Array.from({ length: 20 }, (_, i) => `entry ${i}`));
+
+    const tab = await openTab();
+    const secondPage = gate();
+    const reply = gate();
+    tab.connection.beforePull = ({ after }) =>
+      after === 21 && secondPage.wait();
+    tab.connection.beforePushReply = reply.wait;
+    tab.sync();
+    await secondPage.reached;
+    await tab.edit(id, "edited");
+    await reply.reached;
+    // The rest of the pull has the edit, whose push has had no reply.
+    secondPage.open();
+    await until(() => expect(tab.pullsAfter(21)).toBeGreaterThan(0));
+    reply.open();
+
+    await untilClean(tab.db);
+    expect(await read(await tab.find(id))).toBe("edited");
+  });
+});
+
+describe("storage that fails", () => {
+  it("leaves no page out, and tells when it works again", async () => {
+    await onServer(...Array.from({ length: 150 }, (_, i) => `entry ${i}`));
+    const { bulkWrite } = RxStorageInstanceDexie.prototype;
+    let failed = false;
+    vi.spyOn(RxStorageInstanceDexie.prototype, "bulkWrite").mockImplementation(
+      function (this: any, rows, context) {
+        if (failed || !context.startsWith("replication-downstream")) {
+          return bulkWrite.call(this, rows, context);
+        }
+        failed = true;
+        return Promise.reject(new DOMException("Full", "QuotaExceededError"));
+      }
+    );
+    const tab = await openSyncedTab();
+    expect(await tab.db.entries.find().exec()).toHaveLength(150);
+    expect(tab.on.error.mock.calls).toEqual([
+      [new Error("Storing entries failed: QuotaExceededError")],
+      [null],
+    ]);
+  });
+});
+
+describe("removeDatabase", () => {
+  it("removes everything that was stored for the account", async () => {
+    await onServer("original");
+    const tab = await openSyncedTab();
+    await tab.shutDown();
+    await removeDatabase(userId);
+    const names = (await indexedDB.databases()).map(({ name }) => name!);
+    const own = `rxdb-dexie-journal-${userId}`;
+    expect(names.filter((name) => name.startsWith(own))).toEqual([]);
+  });
+});
+
+/** Everything in every IndexedDB database, as text. */
+async function dumpIndexedDb() {
+  const result = <T>(request: IDBRequest<T>) =>
+    new Promise<T>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  const values: unknown[] = [];
+  for (const { name } of await indexedDB.databases()) {
+    const db = await result(indexedDB.open(name!));
+    for (const store of db.objectStoreNames) {
+      values.push(
+        await result(db.transaction(store).objectStore(store).getAll())
+      );
+    }
+    db.close();
+  }
+  return JSON.stringify(values);
+}

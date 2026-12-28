@@ -1,0 +1,221 @@
+// The `sync` procedures with entries kept in memory, for the tests. It decides
+// about each pushed row, and validates input, with the server's own code.
+import { createRouterClient, eventIterator, ORPCError, os } from "@orpc/server";
+import {
+  base64Schema,
+  MAX_CIPHERTEXT_BYTES,
+  pushRowSchema,
+  type PushRow,
+  type SyncEntry,
+} from "common/sync/schemas.ts";
+import { decidePush } from "trpc-server/src/sync/decidePush.ts";
+import { z } from "zod";
+import { decrypt, encrypt } from "../cipher";
+import type { SyncApi } from "./replication";
+
+type Stored = SyncEntry & { syncSeq: number };
+
+/** One device's connection to the server, and what goes wrong with it. */
+export interface Connection {
+  offline?: boolean;
+  /** Saves what is pushed, but the device never hears of it. */
+  losesReplies?: boolean;
+  /** Runs before the server handles a pull or a push. */
+  beforePull?: (input: { after: number }) => unknown;
+  /** Runs between saving what is pushed and replying. */
+  beforePushReply?: () => unknown;
+  /** Thrown in place of handling a push. */
+  pushError?: Error;
+}
+
+export class FakeServer {
+  entries = new Map<string, Stored>();
+  /** Ids of entries that belong to another account. */
+  notYours = new Set<string>();
+  maxCiphertextBytes = MAX_CIPHERTEXT_BYTES;
+  /** The ids in each push that was let through or refused. */
+  pushes: string[][] = [];
+  /** Every row that was pushed, as it was sent. */
+  received: PushRow[] = [];
+  private seq = 0;
+  private watchers = new Set<() => void>();
+
+  constructor(public salt: string) {}
+
+  /** Saves an entry as another device would, or an acknowledgement of it. */
+  write(entry: SyncEntry, versions = 1) {
+    const { version = 0 } = this.entries.get(entry.id) ?? {};
+    this.entries.set(entry.id, {
+      ...entry,
+      version: version + versions,
+      syncSeq: ++this.seq,
+    });
+  }
+
+  signal() {
+    this.watchers.forEach((wake) => wake());
+  }
+
+  /** What another device's password change does to every entry. */
+  async changePassword(oldKey: CryptoKey, newKey: CryptoKey, newSalt: string) {
+    const bytes = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
+    const text = (data: ArrayBuffer | Uint8Array) =>
+      Buffer.from(data as Uint8Array).toString("base64");
+    for (const entry of [...this.entries.values()]) {
+      if (!entry.ciphertext || !entry.iv) continue;
+      const plaintext = await decrypt(
+        bytes(entry.ciphertext),
+        bytes(entry.iv),
+        oldKey
+      );
+      const { ciphertext, iv } = await encrypt(plaintext, newKey);
+      this.write({ ...entry, ciphertext: text(ciphertext), iv: text(iv) });
+    }
+    this.salt = newSalt;
+    this.signal();
+  }
+
+  connect(connection: Connection): SyncApi {
+    const online = () => {
+      if (connection.offline) throw new Error("offline");
+    };
+    const router = {
+      pull: os
+        .input(
+          z.object({
+            after: z.number().int().nonnegative(),
+            limit: z.number().int().min(1).max(100),
+          })
+        )
+        .handler(async ({ input }) => {
+          online();
+          await connection.beforePull?.(input);
+          return this.pull(input);
+        }),
+      push: os
+        .input(
+          z.object({
+            salt: base64Schema,
+            rows: z
+              .array(pushRowSchema)
+              .max(20)
+              .refine(
+                (rows) =>
+                  new Set(rows.map(({ entry }) => entry.id)).size ===
+                  rows.length,
+                "The same entry twice"
+              ),
+          })
+        )
+        .handler(async ({ input }) => {
+          online();
+          if (connection.pushError) throw connection.pushError;
+          const conflicts = this.push(input);
+          this.signal();
+          await connection.beforePushReply?.();
+          if (connection.losesReplies) throw new Error("connection lost");
+          return { conflicts };
+        }),
+      changes: os
+        .output(eventIterator(z.literal("changed")))
+        .handler(({ signal }) => {
+          online();
+          return this.changes(signal);
+        }),
+    };
+    return createRouterClient(router);
+  }
+
+  private async *changes(signal?: AbortSignal) {
+    let waiting = true;
+    let wake = () => {};
+    const onChange = () => {
+      waiting = true;
+      wake();
+    };
+    signal?.addEventListener("abort", () => wake());
+    this.watchers.add(onChange);
+    try {
+      while (!signal?.aborted) {
+        if (!waiting) {
+          await new Promise<void>((resolve) => (wake = resolve));
+          continue;
+        }
+        waiting = false;
+        yield "changed" as const;
+      }
+    } finally {
+      this.watchers.delete(onChange);
+    }
+  }
+
+  private pull({ after, limit }: { after: number; limit: number }) {
+    const entries = [...this.entries.values()]
+      .filter(({ syncSeq }) => syncSeq > after)
+      .sort((a, b) => a.syncSeq - b.syncSeq)
+      .slice(0, limit);
+    return {
+      entries: entries.map((entry) => this.toSyncEntry(entry)),
+      checkpoint:
+        entries.length === limit ? entries[limit - 1].syncSeq : this.seq,
+      salt: this.salt as string | null,
+    };
+  }
+
+  private toSyncEntry({ syncSeq, ...entry }: Stored): SyncEntry {
+    return { ...entry, salt: this.salt };
+  }
+
+  private push({ salt, rows }: { salt: string; rows: PushRow[] }) {
+    this.pushes.push(rows.map(({ entry }) => entry.id));
+    this.received.push(...rows);
+    if (salt !== this.salt || rows.some(({ entry }) => entry.salt !== salt)) {
+      throw new ORPCError("CONFLICT", { data: { reason: "STALE_KEY" } });
+    }
+    const tooLarge = rows.find(
+      ({ entry }) =>
+        Buffer.byteLength(entry.ciphertext ?? "", "base64") >
+        this.maxCiphertextBytes
+    );
+    if (tooLarge) {
+      throw new ORPCError("PAYLOAD_TOO_LARGE", {
+        data: { reason: "TOO_LARGE", id: tooLarge.entry.id },
+      });
+    }
+
+    // All or nothing, as in a transaction.
+    const before = { entries: new Map(this.entries), seq: this.seq };
+    try {
+      return rows.flatMap((row) => this.applyRow(row) ?? []);
+    } catch (error) {
+      this.entries = before.entries;
+      this.seq = before.seq;
+      throw error;
+    }
+  }
+
+  /** Returns the server's version of the entry if the row conflicts with it. */
+  private applyRow(row: PushRow) {
+    const { entry } = row;
+    if (this.notYours.has(entry.id)) {
+      throw new ORPCError("NOT_FOUND", { data: { id: entry.id } });
+    }
+    const current = this.entries.get(entry.id) ?? null;
+    const decision = decidePush(current, row);
+    if (decision === "conflict") return this.toSyncEntry(current!);
+    if (decision === "acknowledge") return this.write(current!, 0);
+
+    const keepsText = current?.contentId === entry.contentId;
+    if (entry.status !== "DELETED" && !keepsText) {
+      if (!entry.ciphertext || !entry.iv) {
+        throw new ORPCError("BAD_REQUEST", { data: { id: entry.id } });
+      }
+    }
+    const { ciphertext, iv } =
+      entry.status !== "DELETED" && keepsText ? current : entry;
+    this.write(
+      { ...entry, ciphertext, iv },
+      decision === "trashThenDelete" ? 2 : 1
+    );
+  }
+}

@@ -1,0 +1,156 @@
+// The encrypted entries on this device, in one RxDB database per account.
+// It holds ciphertext and metadata only, never plaintext.
+import type { PushRow, SyncEntry } from "common/sync/schemas.ts";
+import {
+  createRxDatabase,
+  type RxCollection,
+  type RxDatabase,
+  type RxJsonSchema,
+} from "rxdb/plugins/core";
+import { getRxStorageDexie } from "rxdb/plugins/storage-dexie";
+
+/**
+ * An entry as this device has it. `dirty` means it has changes that the server
+ * hasn't confirmed: every local write has to set it, or it isn't sent.
+ *
+ * An entry deleted here keeps its row, with the status `DELETED`, until the
+ * server confirms that. Only then is it removed from `entries`.
+ */
+export type LocalEntry = SyncEntry & { dirty: boolean };
+
+/** A version of an entry that lost a conflict, kept for the user to review. */
+export interface SetAsideEntry {
+  id: string;
+  entryId: string;
+  entry: LocalEntry;
+  /** What happened to the entry elsewhere. */
+  reason: "edited" | "deleted";
+  createdAt: string;
+}
+
+/** A version of an entry that was sent and that may be on the server. */
+export interface SentVersion {
+  /** `<entry id>:<contentId>:<status>` */
+  id: string;
+}
+
+export type RefusalReason =
+  /** The text is over the size that the server takes. */
+  | "TOO_LARGE"
+  /** The server found something wrong with the entry. */
+  | "BAD_REQUEST"
+  /** The entry's id belongs to someone else. */
+  | "NOT_FOUND"
+  /** This device can't decrypt the entry, so it can't use the current key. */
+  | "UNKNOWN_KEY";
+
+/** An entry whose last edit can't be synced. It stays `dirty` in `entries`. */
+export interface RefusedEntry {
+  id: string;
+  reason: RefusalReason;
+  /** The version that the server really had when it was refused. */
+  base: PushRow["base"];
+  /** The server's version, if that has changed since. */
+  server: SyncEntry | null;
+}
+
+export type JournalDatabase = RxDatabase<{
+  entries: RxCollection<LocalEntry>;
+  setAside: RxCollection<SetAsideEntry>;
+  sent: RxCollection<SentVersion>;
+  refused: RxCollection<RefusedEntry>;
+}>;
+
+const text = { type: "string" } as const;
+const nullableText = { type: ["string", "null"] };
+const nullableObject = { type: ["object", "null"], additionalProperties: true };
+const primaryKey = { type: "string", maxLength: 200 } as const;
+
+const entrySchema = {
+  version: 0,
+  primaryKey: "id",
+  type: "object",
+  properties: {
+    id: { type: "string", maxLength: 24 },
+    contentId: text,
+    status: text,
+    ciphertext: nullableText,
+    iv: nullableText,
+    salt: text,
+    prompt: nullableObject,
+    version: { type: "number" },
+    trashedAt: nullableText,
+    createdAt: text,
+    updatedAt: text,
+    dirty: { type: "boolean" },
+  },
+  required: ["id", "contentId", "status", "salt", "version", "dirty"],
+} as RxJsonSchema<LocalEntry>;
+
+const setAsideSchema = {
+  version: 0,
+  primaryKey: "id",
+  type: "object",
+  properties: {
+    id: primaryKey,
+    entryId: text,
+    entry: { type: "object", additionalProperties: true },
+    reason: text,
+    createdAt: text,
+  },
+  required: ["id", "entryId", "entry", "reason", "createdAt"],
+} as RxJsonSchema<SetAsideEntry>;
+
+const sentSchema: RxJsonSchema<SentVersion> = {
+  version: 0,
+  primaryKey: "id",
+  type: "object",
+  properties: { id: primaryKey },
+  required: ["id"],
+};
+
+const refusedSchema = {
+  version: 0,
+  primaryKey: "id",
+  type: "object",
+  properties: {
+    id: { type: "string", maxLength: 24 },
+    reason: text,
+    base: nullableObject,
+    server: nullableObject,
+  },
+  required: ["id", "reason"],
+} as RxJsonSchema<RefusedEntry>;
+
+/**
+ * Opens the account's database, creating it if there is none. One that this tab
+ * already has open is closed.
+ */
+export async function openDatabase(userId: string): Promise<JournalDatabase> {
+  const db: JournalDatabase = await createRxDatabase({
+    name: `journal-${userId}`,
+    storage: getRxStorageDexie(),
+    closeDuplicates: true,
+  });
+  await db.addCollections({
+    entries: { schema: entrySchema },
+    setAside: { schema: setAsideSchema },
+    sent: { schema: sentSchema },
+    refused: { schema: refusedSchema },
+  });
+  // RxDB only marks what is removed. Rows of `sent` come and go with every
+  // save, and the others hold whole entries.
+  for (const collection of [db.setAside, db.sent, db.refused]) {
+    await collection.storageInstance.cleanup(0);
+  }
+  return db;
+}
+
+/**
+ * Deletes everything stored for the account, unsynced edits included, and
+ * closes the database in every tab that has it open.
+ */
+export async function removeDatabase(userId: string) {
+  const db = await openDatabase(userId);
+  await db.remove();
+}
