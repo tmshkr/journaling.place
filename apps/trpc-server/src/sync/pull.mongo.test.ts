@@ -1,6 +1,6 @@
 import { syncEntrySchema } from "common/sync/schemas.ts";
-import { Binary, ObjectId } from "mongodb";
-import { describe, expect, it } from "vitest";
+import { Binary, Collection, FindCursor, ObjectId } from "mongodb";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
 
 const {
@@ -25,6 +25,45 @@ const syncSeqOf = async (userId: ObjectId) =>
   (await users.findOne({ _id: userId }))!.syncSeq;
 
 const ids = (entries: { id: string }[]) => entries.map(({ id }) => id);
+
+/**
+ * Runs `write` between pull's two reads: as soon as it has read the user or
+ * the entries, whichever comes first.
+ */
+function betweenReads(write: () => Promise<unknown>) {
+  let written = false;
+  async function after<T>(collection: string, read: Promise<T>) {
+    const result = await read;
+    if (!written && ["User", "Journal"].includes(collection)) {
+      written = true;
+      await write();
+    }
+    return result;
+  }
+
+  // pull reads the user with findOne, and the entries with toArray.
+  const { findOne } = Collection.prototype;
+  vi.spyOn(Collection.prototype, "findOne").mockImplementation(function (
+    this: Collection,
+    ...args: any[]
+  ) {
+    const read = findOne.apply(this, args as Parameters<typeof findOne>);
+    // Only the user, because stampJournals looks for an entry this way first.
+    return this.collectionName === "User"
+      ? after(this.collectionName, read)
+      : read;
+  });
+  const { toArray } = FindCursor.prototype;
+  vi.spyOn(FindCursor.prototype, "toArray").mockImplementation(function (
+    this: FindCursor,
+  ) {
+    return after(this.namespace.collection!, toArray.call(this));
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("sync.pull", () => {
   it("returns 250 entries with equal updatedAt in three pages, each exactly once", async () => {
@@ -68,6 +107,29 @@ describe("sync.pull", () => {
     expect(ids(second.entries)).toContain(written.id);
     expect(second.entries).toHaveLength(2);
     expect(second.checkpoint).toBe(await syncSeqOf(user._id));
+  });
+
+  // Otherwise the checkpoint could pass an entry that the page doesn't have.
+  it("reads the user and the entries as they were at one moment", async () => {
+    const { user, client, pull } = await account();
+    const before = await insertJournal(user._id);
+    // Numbered now, or the write below would run while pull's numbering holds
+    // the user, and wait for it forever.
+    await pull();
+    let written = "";
+    betweenReads(async () => {
+      ({ id: written } = await client.journal.createJournal({
+        ciphertext: Buffer.from("text").toJSON(),
+        iv: Buffer.from("iv").toJSON(),
+      }));
+    });
+
+    const page = await pull();
+
+    expect(written).not.toBe("");
+    expect(ids(page.entries)).toEqual([before._id.toString()]);
+    expect(page.checkpoint).toBe(1);
+    expect(ids((await pull(page.checkpoint)).entries)).toEqual([written]);
   });
 
   it("returns an entry as it is sent, with the user's salt and the prompt", async () => {
