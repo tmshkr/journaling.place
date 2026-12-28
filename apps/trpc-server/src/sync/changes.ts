@@ -1,13 +1,13 @@
 import { eventIterator } from "@orpc/server";
 import { z } from "zod";
-import { authorizedProcedure } from "../index.ts";
+import { sessionProcedure } from "../index.ts";
 
 /**
  * Sends an event when the user's entries may have changed: one as soon as it's
  * watching for changes, and one after each. An event carries nothing, and only
  * means "pull from your own checkpoint".
  */
-export const changes = authorizedProcedure
+export const changes = sessionProcedure
   .output(eventIterator(z.literal("changed")))
   .handler(async function* ({ context, signal }) {
     // One event waits at most, however slowly the client takes them.

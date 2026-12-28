@@ -90,10 +90,7 @@ describe("sync.changePassword", () => {
 
     const result = await change();
 
-    // The connection from before the change is refused, so the device makes a
-    // new one.
-    const reconnected = createClient({ ...user, salt: binary(newSalt) });
-    const after = await reconnected.sync.pull({ after: 0, limit: 100 });
+    const after = await pull();
     expect(result).toEqual({ checkpoint: checkpoint + 2 });
     expect(after).toMatchObject({
       checkpoint: result.checkpoint,
@@ -119,6 +116,35 @@ describe("sync.changePassword", () => {
       expect(entry.writtenAt!.getTime()).toBeGreaterThanOrEqual(started);
     }
     expect(await journals.findOne({ _id: deleted._id })).toEqual(storedDeleted);
+  });
+
+  // As a second device, which has to learn that it needs the new password.
+  it("lets a client that connected before the change sync, on the same connection", async () => {
+    const { user, change, active } = await account();
+    const other = createClient(user);
+    await change();
+
+    await expect(
+      other.sync.push({ salt, rows: [newRow()] }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      data: { reason: "STALE_KEY" },
+    });
+    const page = await other.sync.pull({ after: 0, limit: 100 });
+    expect(page.salt).toBe(newSalt);
+    expect(
+      page.entries.find(({ id }) => id === active._id.toString()),
+    ).toMatchObject({
+      ciphertext: base64("new key"),
+      iv: ivOf(2),
+      salt: newSalt,
+    });
+    await expect(
+      other.journal.createJournal({
+        ciphertext: Buffer.from("old key").toJSON(),
+        iv: Buffer.alloc(12, 1).toJSON(),
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
   it("refuses with CONFLICT OUT_OF_DATE if anything was written after the checkpoint", async () => {
@@ -300,13 +326,9 @@ describe("sync.changePassword", () => {
         ciphertext ? [Buffer.from(ciphertext.buffer).toString()] : [],
       );
       if (changed.status === "fulfilled") {
-        // As STALE_KEY in its transaction, or, if the change was saved before
-        // it was authorized, as unauthorized.
         expect(push).toMatchObject({
           status: "rejected",
-          reason: {
-            code: expect.stringMatching(/^(CONFLICT|UNAUTHORIZED)$/),
-          },
+          reason: { code: "CONFLICT", data: { reason: "STALE_KEY" } },
         });
         expect(saved!.salt).toEqual(binary(newSalt));
         expect(texts).toEqual(["new key", "new key"]);

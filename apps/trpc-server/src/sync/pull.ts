@@ -1,6 +1,6 @@
 import { ObjectId } from "mongodb";
 import { z } from "zod";
-import { authorizedProcedure } from "../index.ts";
+import { sessionProcedure } from "../index.ts";
 import { stampJournals } from "./stamp.ts";
 import { toSyncEntries } from "./toSyncEntries.ts";
 import type { JournalDocument, UserDocument } from "./userWrite.ts";
@@ -9,7 +9,7 @@ import type { JournalDocument, UserDocument } from "./userWrite.ts";
  * The user's entries written after the checkpoint `after`, in the order they
  * were written, and the checkpoint to ask from next.
  */
-export const pull = authorizedProcedure
+export const pull = sessionProcedure
   .input(
     z.object({
       after: z.number().int().nonnegative(),

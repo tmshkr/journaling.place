@@ -87,8 +87,8 @@ export function createMongoTest() {
       // All that authorizing reads with Prisma.
       const interrupted = {
         user: {
-          async findUniqueOrThrow(args: { where: { id: string } }) {
-            const found = await prisma.user.findUniqueOrThrow(args);
+          async findUnique(args: { where: { id: string } }) {
+            const found = await prisma.user.findUnique(args);
             await afterAuthorize!();
             return found;
           },

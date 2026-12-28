@@ -6,7 +6,7 @@ import {
 } from "common/sync/schemas.ts";
 import { Binary, type MongoClient, ObjectId } from "mongodb";
 import { z } from "zod";
-import { authorizedProcedure } from "../index.ts";
+import { sessionProcedure } from "../index.ts";
 import { decidePush } from "./decidePush.ts";
 import { stamped } from "./numbering.ts";
 import { type PromptDocument, toSyncEntries } from "./toSyncEntries.ts";
@@ -21,7 +21,7 @@ import {
  * conflicts with the server's version isn't saved, and that version is
  * returned.
  */
-export const push = authorizedProcedure
+export const push = sessionProcedure
   .input(
     z.object({
       salt: base64Schema,

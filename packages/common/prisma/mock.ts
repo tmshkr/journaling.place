@@ -58,6 +58,12 @@ prismaMock.user.findUniqueOrThrow.mockImplementation((args): any => {
   return user;
 });
 
+prismaMock.user.findUnique.mockImplementation((args): any => {
+  const { where } = args!;
+  if (!where?.id) throw new Error("Only ID lookup supported");
+  return db.users[where.id] ?? null;
+});
+
 prismaMock.journal.create.mockImplementation((args): any => {
   const { data } = args!;
   const journal: Journal = {

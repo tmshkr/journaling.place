@@ -2,7 +2,7 @@ import { ORPCError } from "@orpc/server";
 import { JournalStatus } from "@prisma/client";
 import { changePasswordSchema } from "common/sync/schemas.ts";
 import { Binary, ObjectId } from "mongodb";
-import { authorizedProcedure } from "../index.ts";
+import { sessionProcedure } from "../index.ts";
 import { stamped } from "./numbering.ts";
 import { userWrite } from "./userWrite.ts";
 
@@ -11,7 +11,7 @@ import { userWrite } from "./userWrite.ts";
  * key, in one transaction. Each entry keeps its contentId, because its text is
  * the same. Returns the checkpoint that includes the new versions.
  */
-export const changePassword = authorizedProcedure
+export const changePassword = sessionProcedure
   .input(changePasswordSchema)
   .handler(async ({ context, input }) => {
     const { user, mongoClient } = context;
