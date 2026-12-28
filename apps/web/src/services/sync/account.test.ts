@@ -1,4 +1,6 @@
 import "fake-indexeddb/auto";
+import { ORPCError } from "@orpc/client";
+import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getJournalCache,
@@ -10,8 +12,10 @@ import {
   countPendingEdits,
   countUnsynced,
   pauseSyncing,
+  setAsideLockedEdits,
   startAccount,
   stopAccount,
+  unlockEdits,
 } from "./account";
 import * as database from "./database";
 import { createObjectId } from "../../utils/objectId";
@@ -42,6 +46,10 @@ const mocks = vi.hoisted(() => ({
   journalStore: { clear: vi.fn(async () => {}) },
   rpc: {} as { sync: unknown },
   listeners: new Set<(connected: boolean) => void>(),
+  user: null as { id: string } | null,
+  session: null as { id: string } | null,
+  refreshSession: vi.fn(async () => true),
+  resetRpc: vi.fn(async () => {}),
 }));
 vi.mock("../localForage", async () => ({
   ...(await import("./memoryStorage")),
@@ -52,8 +60,14 @@ vi.mock("src/services/localForage", async () => ({
   journalStore: mocks.journalStore,
 }));
 vi.mock("src/services/crypto", () => ({ unlockAgain: mocks.unlockAgain }));
+vi.mock("src/services/authClient", () => ({
+  getAccountUser: () => mocks.user,
+  getSessionUser: () => mocks.session,
+  refreshSession: mocks.refreshSession,
+}));
 vi.mock("src/services/rpc", () => ({
   rpc: mocks.rpc,
+  resetRpc: mocks.resetRpc,
   onConnectionChange(listener: (connected: boolean) => void) {
     mocks.listeners.add(listener);
     listener(true);
@@ -105,6 +119,10 @@ beforeEach(() => {
   mocks.dispatch.mockClear();
   mocks.unlockAgain.mockReset().mockResolvedValue(undefined);
   mocks.journalStore.clear.mockClear();
+  mocks.user = { id: userId };
+  mocks.session = mocks.user;
+  mocks.refreshSession.mockReset().mockResolvedValue(true);
+  mocks.resetRpc.mockClear();
   connection = {};
   reached = server;
   const call = (name: string) => (...args) =>
@@ -181,7 +199,7 @@ describe("an open account", () => {
     await write("offline");
     await until(() => expect(status()).toBe("saved"));
     await until(() => expect(texts()).toEqual(["offline"]));
-    expect(await countUnsynced()).toBe(1);
+    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
 
     setConnected(true);
     expect(status()).toBe("pending");
@@ -192,7 +210,7 @@ describe("an open account", () => {
     await startAccount(userId);
     await write("longer than that");
     await until(() => expect(status()).toBe("failed"));
-    expect(await countUnsynced()).toBe(1);
+    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
   });
 
   it("lists an entry as deleted before the server knows", async () => {
@@ -208,7 +226,7 @@ describe("an open account", () => {
     );
     await deleteEntryForever(id);
     await until(() => expect(getJournalCache().journalsById).toEqual({}));
-    expect(await countUnsynced()).toBe(1);
+    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
   });
 });
 
@@ -366,10 +384,10 @@ describe("what only this device has", () => {
       return opened;
     });
   });
-  const counts = async () => [
-    await countPendingEdits(),
-    await countUnsynced(),
-  ];
+  const counts = async () => {
+    const { edits, setAside } = await countUnsynced();
+    return [await countPendingEdits(), edits, setAside];
+  };
   /** Makes the server refuse the text of an entry that is about to be sent. */
   const refuse = async (reason: database.RefusalReason) => {
     await pauseSyncing();
@@ -383,7 +401,7 @@ describe("what only this device has", () => {
     await until(() => expect(status()).toBe("succeeded"));
     const entry = { ...(await writtenElsewhere("mine")), dirty: true };
     await setAside(db, entry, "edited");
-    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1]);
+    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 0, 1]);
   });
 
   it("tells edits that will be synced from those that the server refuses", async () => {
@@ -392,7 +410,7 @@ describe("what only this device has", () => {
     const id = await refuse("TOO_LARGE");
     await write("waiting");
     const refused = [{ id, reason: "TOO_LARGE" }];
-    expect(await counts()).toEqual([{ waiting: 1, refused }, 2]);
+    expect(await counts()).toEqual([{ waiting: 1, refused }, 2, 0]);
   });
 
   // Nothing of it is encrypted, and the user can't do more than delete it.
@@ -402,7 +420,7 @@ describe("what only this device has", () => {
     const id = await refuse("NOT_FOUND");
     await trashEntry(id);
     await deleteEntryForever(id);
-    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1]);
+    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1, 0]);
   });
 
   // It needs an earlier password, and a new one changes nothing about that.
@@ -410,7 +428,28 @@ describe("what only this device has", () => {
     await startAccount(userId);
     await until(() => expect(status()).toBe("succeeded"));
     await refuse("UNKNOWN_KEY");
-    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1]);
+    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1, 0]);
+  });
+
+  it("counts an entry once, whether its edit is stored, only typed or both", async () => {
+    await startAccount(userId);
+    await pauseSyncing();
+    const id = await write("stored");
+    expect(await countUnsynced([id, newId()])).toEqual({
+      edits: 2,
+      setAside: 0,
+    });
+  });
+
+  it("is counted while the account isn't open", async () => {
+    expect(await countUnsynced()).toEqual({ edits: 0, setAside: 0 });
+    // Nothing was stored just by counting.
+    expect(await database.listAccounts()).not.toContain(userId);
+    await startAccount(userId);
+    await pauseSyncing();
+    await write("text");
+    await stopAccount();
+    expect(await countUnsynced()).toEqual({ edits: 1, setAside: 0 });
   });
 
   it("is encrypted with the new key after a password change, and the old one dropped", async () => {
@@ -444,5 +483,341 @@ describe("what only this device has", () => {
       const doc = await db.entries.findOne(entryId).exec();
       expect(await read(doc!.toJSON())).toBe(text);
     }
+  });
+});
+
+describe("when the server refuses the connection's session", () => {
+  const refuse = () => {
+    connection.pushError = new ORPCError("UNAUTHORIZED");
+  };
+
+  it("finds out that it has expired, and goes on saving", async () => {
+    await startAccount(userId);
+    await untilLoaded();
+    mocks.refreshSession.mockImplementation(async () => {
+      mocks.session = null;
+      return true;
+    });
+    refuse();
+    const id = await write("text");
+    await until(() => expect(mocks.refreshSession).toHaveBeenCalled());
+    expect(mocks.resetRpc).not.toHaveBeenCalled();
+    await write("more");
+    await until(() => expect(texts()).toEqual(["more", "text"]));
+    expect(await countUnsynced()).toEqual({ edits: 2, setAside: 0 });
+    expect(server.entries.has(id)).toBe(false);
+  });
+
+  it("reconnects if the user has signed in again", async () => {
+    await startAccount(userId);
+    await untilLoaded();
+    mocks.resetRpc.mockImplementationOnce(async () => {
+      connection.pushError = undefined;
+    });
+    refuse();
+    await write("text");
+    await until(() => expect(mocks.resetRpc).toHaveBeenCalled());
+  });
+
+  it("doesn't use another account's session", async () => {
+    await startAccount(userId);
+    await untilLoaded();
+    mocks.refreshSession.mockImplementation(async () => {
+      mocks.session = { id: "another" };
+      return true;
+    });
+    refuse();
+    await write("text");
+    await until(() => expect(mocks.refreshSession).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mocks.resetRpc).not.toHaveBeenCalled();
+  });
+});
+
+// They were kept at a logout, which removed the keys, and the password was
+// changed on another device before the user signed in here again.
+describe("edits that need an earlier password", () => {
+  let db!: database.JournalDatabase;
+  /** Ids of an entry that the server has too, and of one that it doesn't. */
+  let edited: string;
+  let added: string;
+  let lockedVersions: string[];
+
+  const lockedEdits = () =>
+    mocks.dispatch.mock.calls
+      .map(([action]) => action)
+      .filter(({ type }) => type === "modal/setLockedEdits")
+      .pop()?.payload ?? 0;
+  const untilAskedFor = (count: number) =>
+    until(() => expect(lockedEdits()).toBe(count));
+  const dirty = async () => (await countUnsynced()).edits;
+  const versionOf = ({ id, contentId }: database.LocalEntry) =>
+    `${id}:${contentId}`;
+  const setAsideTexts = async () =>
+    Promise.all(
+      (await db.setAside.find().exec()).map((row) => read(row.toJSON().entry))
+    );
+
+  async function loseKeysAndChangePassword(password: string) {
+    await stopAccount();
+    keyring.forgetKeys();
+    cryptoItems.clear();
+    await changePasswordElsewhere(await newKey(password));
+    await makeCurrent(key);
+  }
+
+  beforeEach(async () => {
+    const { openDatabase } = database;
+    vi.spyOn(database, "openDatabase").mockImplementation(async (user) => {
+      const opened = await openDatabase(user);
+      if (user === userId) db = opened;
+      return opened;
+    });
+    [edited] = await onServer("original");
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    await pauseSyncing();
+    const { contentId } = server.entries.get(edited)!;
+    await saveEntry({
+      id: edited,
+      plaintext: "locked edit",
+      prompt: null,
+      baseContentId: contentId,
+    });
+    added = await write("locked entry");
+    const docs = await db.entries.find().exec();
+    lockedVersions = docs.map((doc) => versionOf(doc.toMutableJSON()));
+  });
+
+  it("are asked for, and don't keep the rest from syncing", async () => {
+    await loseKeysAndChangePassword("new password");
+    const [other] = await onServer("from elsewhere");
+    await startAccount(userId);
+    await untilAskedFor(2);
+    const id = await write("with the new key");
+    await until(async () =>
+      expect(await textOnServer(id)).toBe("with the new key")
+    );
+    await until(() => expect(texts()).toContain("from elsewhere"));
+    expect(getJournalCache().journalsById[other]).toBeDefined();
+    await until(async () => expect(await dirty()).toBe(2));
+  });
+
+  it("aren't asked for while a kept key fits", async () => {
+    await stopAccount();
+    await changePasswordElsewhere(await newKey("new password"));
+    await makeCurrent(key);
+    await startAccount(userId);
+    await until(async () => expect(await dirty()).toBe(0));
+    expect(await textOnServer(edited)).toBe("locked edit");
+    expect(lockedEdits()).toBe(0);
+  });
+
+  it("aren't asked for if only the status changed, which syncs without the key", async () => {
+    await startAccount(userId);
+    await until(async () => expect(await dirty()).toBe(0));
+    await pauseSyncing();
+    await trashEntry(edited);
+    await loseKeysAndChangePassword("new password");
+    await startAccount(userId);
+    await until(() => expect(server.entries.get(edited)!.status).toBe("TRASHED"));
+    await until(async () => expect(await dirty()).toBe(0));
+    expect(lockedEdits()).toBe(0);
+  });
+
+  it("sync once the password is right, and a wrong one can be tried again", async () => {
+    await loseKeysAndChangePassword("new password");
+    await startAccount(userId);
+    await untilAskedFor(2);
+
+    expect(await unlockEdits("new password")).toBe(false);
+    expect(await dirty()).toBe(2);
+    expect(lockedEdits()).toBe(2);
+
+    expect(await unlockEdits("password")).toBe(true);
+    await untilAskedFor(0);
+    await until(async () => expect(await dirty()).toBe(0));
+    expect(await textOnServer(edited)).toBe("locked edit");
+    expect(await textOnServer(added)).toBe("locked entry");
+    await until(() => expect(texts()).toEqual(["locked edit", "locked entry"]));
+    expect(await setAsideTexts()).toEqual([]);
+  });
+
+  it("can need several earlier passwords", async () => {
+    await loseKeysAndChangePassword("second password");
+    await startAccount(userId);
+    await untilAskedFor(2);
+    await pauseSyncing();
+    const later = await write("locked later");
+    await loseKeysAndChangePassword("new password");
+    await startAccount(userId);
+    await untilAskedFor(3);
+
+    expect(await unlockEdits("second password")).toBe(true);
+    await untilAskedFor(2);
+    await until(async () =>
+      expect(await textOnServer(later)).toBe("locked later")
+    );
+    expect(await unlockEdits("password")).toBe(true);
+    await untilAskedFor(0);
+    await until(async () => expect(await dirty()).toBe(0));
+  });
+
+  it("are set aside, readable, if the entry changed elsewhere too", async () => {
+    await loseKeysAndChangePassword("new password");
+    await editElsewhere(edited, "theirs");
+    await startAccount(userId);
+    await untilAskedFor(2);
+    await unlockEdits("password");
+    await until(async () => expect(await dirty()).toBe(0));
+    expect(await textOnServer(edited)).toBe("theirs");
+    expect(await setAsideTexts()).toEqual(["locked edit"]);
+  });
+
+  it("stay in place if the entry changes elsewhere while the app asks", async () => {
+    await loseKeysAndChangePassword("new password");
+    await startAccount(userId);
+    await untilAskedFor(2);
+    await editElsewhere(edited, "theirs");
+    const [other] = await onServer("pulled after that");
+    server.signal();
+    await until(() => expect(getJournalCache().journalsById[other]).toBeDefined());
+    expect(await dirty()).toBe(2);
+    expect(lockedEdits()).toBe(2);
+
+    await unlockEdits("password");
+    await until(async () => expect(await dirty()).toBe(0));
+    expect(await textOnServer(edited)).toBe("theirs");
+    expect(await setAsideTexts()).toEqual(["locked edit"]);
+  });
+
+  describe("when the user skips that", () => {
+    /**
+     * Notes any moment at which a locked edit isn't stored anywhere. Writes to
+     * a collection for which `shouldFail` returns true fail.
+     *
+     * It follows the writes and never reads, because RxDB can't close the
+     * database during a write, and a read may never end while that closes.
+     */
+    function watchForLoss(shouldFail = (collection: string) => false) {
+      const missing: string[] = [];
+      const inPlace = new Map(
+        lockedVersions.map((version) => [version.split(":")[0], version])
+      );
+      const aside = new Set<string>();
+      const { bulkWrite } = RxStorageInstanceDexie.prototype;
+      vi.spyOn(
+        RxStorageInstanceDexie.prototype,
+        "bulkWrite"
+      ).mockImplementation(async function (this: any, rows, context) {
+        if (shouldFail(this.collectionName)) {
+          throw new DOMException("Full", "QuotaExceededError");
+        }
+        const result = await bulkWrite.call(this, rows, context);
+        const failed = new Set(result.error.map((error) => error.documentId));
+        for (const { document } of rows as { document: any }[]) {
+          if (failed.has(document.id)) continue;
+          if (this.collectionName === "setAside") aside.add(document.id);
+          if (this.collectionName === "entries") {
+            inPlace.set(document.id, versionOf(document));
+          }
+        }
+        missing.push(
+          ...lockedVersions.filter(
+            (version) =>
+              !aside.has(version) && ![...inPlace.values()].includes(version)
+          )
+        );
+        return result;
+      });
+      return missing;
+    }
+    async function findMissing() {
+      const inPlace = (await db.entries.find().exec()).map((doc) =>
+        versionOf(doc.toMutableJSON())
+      );
+      const aside = (await db.setAside.find().exec()).map(({ id }) => id);
+      return lockedVersions.filter(
+        (version) => !inPlace.includes(version) && !aside.includes(version)
+      );
+    }
+
+    async function expectSetAside() {
+      await until(async () =>
+        expect(await countUnsynced()).toEqual({ edits: 0, setAside: 2 })
+      );
+      await until(() => expect(texts()).toEqual(["original"]));
+      expect(server.entries.has(added)).toBe(false);
+      expect(await textOnServer(edited)).toBe("original");
+      expect(await findMissing()).toEqual([]);
+      // Still encrypted, for whoever remembers the password later.
+      const [row] = await db.setAside.find().exec();
+      expect(row.entry.ciphertext).toBeTruthy();
+      await expect(read(row.toJSON().entry)).rejects.toThrow("No key");
+    }
+
+    beforeEach(async () => {
+      await loseKeysAndChangePassword("new password");
+      await startAccount(userId);
+      await untilAskedFor(2);
+    });
+
+    it("are set aside, and the server's versions take their place", async () => {
+      const missing = watchForLoss();
+      const other = await write("not locked");
+      await setAsideLockedEdits();
+      expect(lockedEdits()).toBe(0);
+      await until(async () => expect(await textOnServer(other)).toBe("not locked"));
+      await deleteElsewhere(other);
+      await expectSetAside();
+      expect(missing).toEqual([]);
+    });
+
+    it("aren't asked for again after a restart without a connection", async () => {
+      connection.offline = true;
+      await setAsideLockedEdits();
+      expect(await countUnsynced()).toEqual({ edits: 0, setAside: 2 });
+      await stopAccount();
+      mocks.dispatch.mockClear();
+      await startAccount(userId);
+      await until(() => expect(getJournalCache().loaded).toBe(true));
+      expect(lockedEdits()).toBe(0);
+      expect(await findMissing()).toEqual([]);
+
+      await stopAccount();
+      connection.offline = false;
+      await startAccount(userId);
+      await expectSetAside();
+    });
+
+    it("keeps a version of the server's that changed or was deleted meanwhile", async () => {
+      await editElsewhere(edited, "theirs");
+      await setAsideLockedEdits();
+      await until(() => expect(texts()).toEqual(["theirs"]));
+      expect(await countUnsynced()).toEqual({ edits: 0, setAside: 2 });
+    });
+
+    // The disk is full, or the tab is closed, at each write one after another.
+    it.each([
+      ["the first copy", "setAside", 1],
+      ["the second copy", "setAside", 2],
+      ["the note that the user has answered", "refused", 1],
+      ["the server's version", "entries", 1],
+    ])("loses nothing if %s can't be written", async (_, name, nth) => {
+      let writes = 0;
+      const missing = watchForLoss(
+        (collection) => collection === name && ++writes === nth
+      );
+      await setAsideLockedEdits().catch(() => {});
+      await until(() => expect(writes).toBeGreaterThanOrEqual(nth));
+      expect(await findMissing()).toEqual([]);
+
+      await stopAccount();
+      await startAccount(userId);
+      await until(() => expect(getJournalCache().loaded).toBe(true));
+      await setAsideLockedEdits();
+      await expectSetAside();
+      expect(missing).toEqual([]);
+    });
   });
 });

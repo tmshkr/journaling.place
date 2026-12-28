@@ -251,25 +251,35 @@ export async function reencryptEntry(entry: EncryptedEntry) {
   return encryptWithCurrentKey(await decryptEntry(entry));
 }
 
+interface PreviousPassword {
+  password: string;
+  salt: string;
+  /** Entries encrypted with its key, to check the password with. */
+  samples: { ciphertext: string; iv: string }[];
+}
+
 /**
  * Adds the key of an earlier password, without making it current.
  *
- * @param sample An entry encrypted with that key, to check the password.
- * @returns False, having added nothing, if the key doesn't decrypt the sample.
+ * @returns False, having added nothing, if the key decrypts none of the
+ *   samples. One is enough, because another can be damaged.
  */
-export async function addPreviousPassword(
-  password: string,
-  salt: string,
-  sample: { ciphertext: string; iv: string }
-) {
+export async function addPreviousPassword({
+  password,
+  salt,
+  samples,
+}: PreviousPassword) {
   const key = await deriveKey(password, fromBase64(salt));
-  try {
-    await decrypt(fromBase64(sample.ciphertext), fromBase64(sample.iv), key);
-  } catch {
-    return false;
+  for (const { ciphertext, iv } of samples) {
+    try {
+      await decrypt(fromBase64(ciphertext), fromBase64(iv), key);
+    } catch {
+      continue;
+    }
+    await addKey(salt, key);
+    return true;
   }
-  await addKey(salt, key);
-  return true;
+  return false;
 }
 
 interface AdoptOptions {

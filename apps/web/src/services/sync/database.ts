@@ -24,8 +24,11 @@ export interface SetAsideEntry {
   id: string;
   entryId: string;
   entry: LocalEntry;
-  /** What happened to the entry elsewhere. */
-  reason: "edited" | "deleted";
+  /**
+   * What happened to the entry elsewhere, or `locked`: the user doesn't have
+   * the earlier password that this version needs.
+   */
+  reason: "edited" | "deleted" | "locked";
   createdAt: string;
 }
 
@@ -59,6 +62,11 @@ export interface RefusedEntry {
   base: PushRow["base"];
   /** The server's version, if that has changed since. */
   server: SyncEntry | null;
+  /**
+   * The user has entered the password that it needs, or has given it up. The
+   * tab that syncs then tries it again.
+   */
+  isAnswered?: boolean;
 }
 
 export type JournalDatabase = RxDatabase<{
@@ -134,6 +142,7 @@ const refusedSchema = {
     reason: text,
     base: nullableObject,
     server: nullableObject,
+    isAnswered: { type: "boolean" },
   },
   required: ["id", "reason"],
 } as RxJsonSchema<RefusedEntry>;

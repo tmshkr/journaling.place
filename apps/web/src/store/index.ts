@@ -2,6 +2,7 @@ import { configureStore, ThunkAction, Action } from "@reduxjs/toolkit";
 import { TypedUseSelectorHook, useDispatch, useSelector } from "react-redux";
 
 import loadingReducer from "./loading";
+import logoutReducer from "./logout";
 import modalReducer from "./modal";
 import networkReducer from "./network";
 import passwordChangeReducer from "./passwordChange";
@@ -10,6 +11,7 @@ export function makeStore() {
   return configureStore({
     reducer: {
       loading: loadingReducer,
+      logout: logoutReducer,
       modal: modalReducer,
       network: networkReducer,
       passwordChange: passwordChangeReducer,

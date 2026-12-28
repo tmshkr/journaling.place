@@ -32,7 +32,7 @@ export interface EntryText {
   /** Settles when everything in `contents` is saved. */
   saving: Promise<void> | null;
   /** Tells the editor that has the entry open now, if any. */
-  editor: { onSaved(): void; onDeleted(): void } | null;
+  editor: { save(): void; onSaved(): void; onDeleted(): void } | null;
 }
 
 type Owner = Pick<EntryText, "userId" | "id">;
@@ -110,6 +110,17 @@ export function noteSaved(text: EntryText) {
   if (!isUnsaved(text)) return;
   unsaved.delete(keyOf(text));
   noteChange();
+}
+
+/**
+ * Saves at once what is typed, instead of waiting until the user stops.
+ *
+ * @returns The entries with text that couldn't be saved, or not within a time.
+ */
+export async function saveTyped() {
+  for (const { editor } of unsaved.values()) editor?.save();
+  await waitForSaves();
+  return [...unsaved.values()].map(({ id }) => id);
 }
 
 /** Gives up what isn't saved, such as when the user logs out. */

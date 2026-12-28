@@ -83,7 +83,12 @@ export class FakeServer {
           oldKey
         );
         const { ciphertext, iv } = await encrypt(plaintext, newKey);
-        changed.push({ ...entry, ciphertext: text(ciphertext), iv: text(iv) });
+        changed.push({
+          ...entry,
+          ciphertext: text(ciphertext),
+          iv: text(iv),
+          salt: newSalt,
+        });
       }
     } while (seq !== this.seq);
     changed.forEach((entry) => this.write(entry));

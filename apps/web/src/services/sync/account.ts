@@ -1,6 +1,7 @@
 // Opens the signed-in account's entries on this device and keeps them synced.
 // Only load this with import() once a user has signed in, because it brings
 // RxDB along.
+import { ORPCError } from "@orpc/client";
 import { filter } from "rxjs";
 import type { RxCollection, RxDocumentData } from "rxdb/plugins/core";
 import { unlockAgain } from "src/services/crypto";
@@ -11,10 +12,19 @@ import {
   markLoaded,
   retryDecryption,
 } from "src/services/journal";
-import { hasKeyFor } from "src/services/keyring";
-import { journalStore } from "src/services/localForage";
-import { onConnectionChange, rpc } from "src/services/rpc";
 import {
+  getAccountUser,
+  getSessionUser,
+  refreshSession,
+} from "src/services/authClient";
+import { addPreviousPassword, hasKeyFor } from "src/services/keyring";
+import { journalStore } from "src/services/localForage";
+import { onConnectionChange, resetRpc, rpc } from "src/services/rpc";
+import { store } from "src/store";
+import { setLockedEdits } from "src/store/modal";
+import {
+  type JournalDatabase,
+  listAccounts,
   type LocalEntry,
   openDatabase,
   read,
@@ -22,6 +32,7 @@ import {
 } from "./database";
 import { setNotReady, setReady } from "./ready";
 import { type Replication, startReplication } from "./replication";
+import { findSetAside, isLocked, setAside } from "./setAside";
 import { resetSyncStatus, updateSyncStatus } from "./status";
 import { tidyKeys } from "./tidyKeys";
 
@@ -84,12 +95,74 @@ function fromAccount<T>(task: (account: Account) => Promise<T>): Promise<T> {
   });
 }
 
+export interface UnsyncedCount {
+  /** Entries with changes that the server hasn't confirmed. */
+  edits: number;
+  /** Versions that were set aside, which the server is never sent. */
+  setAside: number;
+}
+
 /**
- * How many versions only this device has: changes that the server hasn't
- * confirmed, and versions that were set aside, which it's never sent.
+ * Counts what only this device has of the user's account, also while that isn't
+ * open, such as because the app is still looking for the key.
+ *
+ * @param unsavedIds Entries with typed text that isn't stored, to count too.
  */
-export function countUnsynced(): Promise<number> {
-  return fromAccount((account) => account.countUnsynced());
+export function countUnsynced(
+  unsavedIds: string[] = []
+): Promise<UnsyncedCount> {
+  return inTurn(async () => {
+    if (account && !account.isClosed()) {
+      return countIn(account.db, unsavedIds);
+    }
+    const userId = getAccountUser()?.id;
+    const isStored = userId && (await listAccounts()).includes(userId);
+    if (!isStored) return { edits: new Set(unsavedIds).size, setAside: 0 };
+    const db = await openDatabase(userId);
+    try {
+      return await countIn(db, unsavedIds);
+    } finally {
+      await db.close();
+    }
+  });
+}
+
+const findDirty = (db: JournalDatabase) =>
+  read(db.entries.find({ selector: { dirty: true } }));
+
+async function countIn(
+  db: JournalDatabase,
+  unsavedIds: string[]
+): Promise<UnsyncedCount> {
+  // In this order, because an edit that is set aside moves the same way.
+  const dirty = (await findDirty(db)).map((doc) => doc.toMutableJSON());
+  const setAside = await read(db.setAside.find());
+  const isCounted = new Set(await findSetAside(db, dirty));
+  const edits = dirty.filter((entry) => !isCounted.has(entry));
+  return {
+    edits: new Set([...edits.map(({ id }) => id), ...unsavedIds]).size,
+    setAside: setAside.length,
+  };
+}
+
+/**
+ * Tries a password on the edits that need an earlier one. Those that it
+ * decrypts are synced.
+ *
+ * @returns False if it decrypts none of them.
+ */
+export function unlockEdits(password: string): Promise<boolean> {
+  return fromAccount((account) => account.unlockEdits(password));
+}
+
+/**
+ * Gives up the edits that need an earlier password: keeps each one for review,
+ * still encrypted, and then has the server's version take its place. Closing
+ * the tab or a full disk loses none, because an edit stays in place until its
+ * copy is stored.
+ */
+export function setAsideLockedEdits(): Promise<void> {
+  return fromAccount((account) => account.setAsideLockedEdits());
 }
 
 export interface PendingEdits {
@@ -176,6 +249,10 @@ async function openAccount(userId: string) {
   follow(db.refused, signal, (rows) => {
     updateSet(refused, rows, () => true);
     updateSyncStatus({ refused: refused.size });
+    askForEarlierPassword();
+    if (rows.some(({ isAnswered, _deleted }) => isAnswered && !_deleted)) {
+      tryAgain();
+    }
   });
   follow(db.entries, signal, (rows) => {
     updateSet(dirty, rows, (entry) => entry.dirty);
@@ -252,11 +329,78 @@ async function openAccount(userId: string) {
     findCurrentKey();
   }
 
+  /**
+   * The connection has no valid session. The app asks the user to sign in again
+   * if theirs has expired. If they have done so, it takes a new connection.
+   */
+  async function renewSession() {
+    if (!getSessionUser()) return;
+    await refreshSession();
+    if (signal.aborted || getSessionUser()?.id !== userId) return;
+    await resetRpc();
+  }
+
   function findCurrentKey() {
     awaitKey();
     unlockAgain().catch((error) =>
       console.error("Unable to find the current key", error)
     );
+  }
+
+  /**
+   * The edits that no key on this device decrypts. The tab that syncs has found
+   * that it can't send them. Those that the user has given up are left out.
+   */
+  async function findLockedEdits() {
+    const refusals = await read(
+      db.refused.find({ selector: { reason: "UNKNOWN_KEY" } })
+    );
+    const docs = await read(
+      db.entries.findByIds(refusals.map(({ id }) => id))
+    );
+    const locked: LocalEntry[] = [];
+    for (const doc of docs.values()) {
+      const entry = doc.toMutableJSON();
+      if (entry.dirty && (await isLocked(entry))) locked.push(entry);
+    }
+    const givenUp = new Set(await findSetAside(db, locked));
+    return locked.filter((entry) => !givenUp.has(entry));
+  }
+
+  let latestQuestion = 0;
+
+  /** Asks for an earlier password while an edit needs one. */
+  async function askForEarlierPassword() {
+    const question = ++latestQuestion;
+    try {
+      const { length } = await findLockedEdits();
+      if (signal.aborted || question !== latestQuestion) return;
+      store.dispatch(setLockedEdits(length));
+    } catch (error) {
+      if (signal.aborted) return;
+      console.error("Unable to look for edits", (error as Error)?.name);
+    }
+  }
+
+  /** Has the tab that syncs, which may be another one, try edits again. */
+  async function noteAnswered(entries: LocalEntry[]) {
+    const refusals = await read(
+      db.refused.findByIds(entries.map(({ id }) => id))
+    );
+    for (const refusal of refusals.values()) {
+      await refusal.incrementalPatch({ isAnswered: true });
+    }
+    await askForEarlierPassword();
+  }
+
+  /** Starts syncing again, which tries the entries that were refused. */
+  function tryAgain() {
+    if (!replication || !db.isLeader()) return;
+    inTurn(async () => {
+      if (signal.aborted || !replication) return;
+      await stopSyncing();
+      startSyncing();
+    }).catch(() => {});
   }
 
   function leave() {
@@ -265,6 +409,7 @@ async function openAccount(userId: string) {
     stopListening();
     setNotReady();
     clearJournals();
+    store.dispatch(setLockedEdits(0));
     resetSyncStatus();
   }
 
@@ -274,47 +419,72 @@ async function openAccount(userId: string) {
     await stopping?.stop();
   }
 
-  const findDirty = () => read(db.entries.find({ selector: { dirty: true } }));
+  function startSyncing() {
+    // Writes may have waited for the key that there is now.
+    setReady({ userId, db });
+    updateSyncStatus({});
+    // Also in a tab that isn't the one that syncs, and never stopped.
+    retryDecryption();
+    if (replication) return;
+
+    const started = startReplication(db, rpc.sync, {
+      staleKey() {
+        if (replication === started) replication = null;
+        if (!signal.aborted) findCurrentKey();
+      },
+      error(error) {
+        if (signal.aborted) return;
+        if (error) console.error("Syncing failed", error);
+        updateSyncStatus({ syncFailed: error !== null });
+        if (error instanceof ORPCError && error.code === "UNAUTHORIZED") {
+          renewSession().catch(() => {});
+        }
+      },
+    });
+    replication = started;
+    started.firstPull
+      .then(finishFirstPull)
+      .catch((error) =>
+        console.error("Unable to finish loading", (error as Error)?.name)
+      );
+    waitForSyncingTab().catch(() => {});
+  }
 
   return {
     userId,
+    db,
     leave,
+    startSyncing,
     stopSyncing,
     /** Another tab may have closed it by removing the database. */
     isClosed: () => db.closed,
-    startSyncing() {
-      // Writes may have waited for the key that there is now.
-      setReady({ userId, db });
-      updateSyncStatus({});
-      // Also in a tab that isn't the one that syncs, and never stopped.
+    async unlockEdits(password: string) {
+      const locked = await findLockedEdits();
+      const unlocked: LocalEntry[] = [];
+      for (const salt of new Set(locked.map((entry) => entry.salt))) {
+        const samples = locked.filter((entry) => entry.salt === salt);
+        const isRight = await addPreviousPassword({
+          password,
+          salt,
+          samples: samples.map(({ ciphertext, iv }) => ({
+            ciphertext: ciphertext!,
+            iv: iv!,
+          })),
+        });
+        if (isRight) unlocked.push(...samples);
+      }
+      if (!unlocked.length) return false;
       retryDecryption();
-      if (replication) return;
-
-      const started = startReplication(db, rpc.sync, {
-        staleKey() {
-          if (replication === started) replication = null;
-          if (!signal.aborted) findCurrentKey();
-        },
-        error(error) {
-          if (signal.aborted) return;
-          if (error) console.error("Syncing failed", error);
-          updateSyncStatus({ syncFailed: error !== null });
-        },
-      });
-      replication = started;
-      started.firstPull
-        .then(finishFirstPull)
-        .catch((error) =>
-          console.error("Unable to finish loading", (error as Error)?.name)
-        );
-      waitForSyncingTab().catch(() => {});
+      await noteAnswered(unlocked);
+      return true;
     },
-    async countUnsynced() {
-      const setAside = await read(db.setAside.find());
-      return (await findDirty()).length + setAside.length;
+    async setAsideLockedEdits() {
+      const locked = await findLockedEdits();
+      for (const entry of locked) await setAside(db, entry, "locked");
+      await noteAnswered(locked);
     },
     async countPendingEdits() {
-      const edits = await findDirty();
+      const edits = await findDirty(db);
       const reasons = await read(
         db.refused.findByIds(edits.map(({ id }) => id))
       );

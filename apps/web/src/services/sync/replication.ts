@@ -37,7 +37,7 @@ import {
   type RefusalReason,
 } from "./database";
 import { Refusals } from "./refusals";
-import { setAside as keepSetAside } from "./setAside";
+import { isGivenUp, setAside as keepSetAside } from "./setAside";
 
 /** The procedures of `rpc.sync` that the replication calls. */
 export type SyncApi = Pick<
@@ -454,11 +454,14 @@ async function replicate({
   /** Sends rows in one message, and returns the conflicts. */
   async function sendPart(part: Outgoing[], salt: string) {
     let rows: PushRow[] = [];
+    const givenUp: SyncEntry[] = [];
     for (const row of part) {
+      const { entry, base } = row;
       const prepared = await toPushRow(row, salt);
       if (typeof prepared !== "string") rows.push(prepared);
-      else {
-        const { entry, base } = row;
+      else if (prepared === "UNKNOWN_KEY" && (await isGivenUp(db, entry))) {
+        givenUp.push(await fetchServerVersion(entry, salt));
+      } else {
         await refusals.add({ id: entry.id, reason: prepared, base });
       }
     }
@@ -477,7 +480,7 @@ async function replicate({
           // resolve() still needs the base of one that conflicts.
           if (!conflicting.has(entry.id)) await refusals.remove(entry.id);
         }
-        return conflicts;
+        return [...givenUp, ...conflicts];
       } catch (error) {
         if (isStaleKey(error)) throw staleKey();
         const refused = refusedIn(error, rows);
@@ -489,7 +492,44 @@ async function replicate({
         rows = rows.filter(({ entry }) => !refused.has(entry.id));
       }
     }
-    return [];
+    return givenUp;
+  }
+
+  /**
+   * The server's version of an entry, or a deleted one if it has none. It's
+   * asked for with a row that can't be saved: it's based on no version, so it
+   * conflicts with any that is there, and without text it can't become a new
+   * entry.
+   */
+  async function fetchServerVersion(
+    { dirty, ...entry }: LocalEntry,
+    salt: string
+  ): Promise<SyncEntry> {
+    const noText = { ciphertext: null, iv: null };
+    const { _deleted, ...fields } = entry as typeof entry & {
+      _deleted?: boolean;
+    };
+    const row: PushRow = {
+      entry: {
+        ...fields,
+        ...noText,
+        contentId: crypto.randomUUID(),
+        status: "ACTIVE",
+        salt,
+      },
+      base: null,
+    };
+    try {
+      const { conflicts } = await callServer(() =>
+        api.push({ salt, rows: [row] }, { signal })
+      );
+      if (conflicts.length) return conflicts[0];
+      throw new Error("The server didn't say which version it has");
+    } catch (error) {
+      if (isStaleKey(error)) throw staleKey();
+      if (!refusedIn(error, [row]).size) throw error;
+      return { ...fields, ...noText, status: "DELETED", prompt: null };
+    }
   }
 
   // ---- Conflicts ----
@@ -517,6 +557,8 @@ async function replicate({
     realMasterState: server,
     assumedMasterState,
   }: RxConflictHandlerInput<LocalEntry>) {
+    // A copy of mine is kept already, and nothing here can read it.
+    if (await isGivenUp(db, mine)) return server;
     const versions = await sentVersions(`${server.id}:${server.contentId}`);
     const sentThis = versions.some(({ id }) => id === sentId(server));
     const { entry, setAside } = resolveConflict({

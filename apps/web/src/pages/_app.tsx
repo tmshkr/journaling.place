@@ -2,7 +2,7 @@ import "src/styles/globals.css";
 import "src/styles/notebook.scss";
 import "src/styles/entry.scss";
 import type { AppProps } from "next/app";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useSession } from "src/services/authClient";
 import { useRouter } from "next/router";
 import { getJournalCache } from "src/services/journal";
@@ -15,11 +15,15 @@ import SEO from "../../next-seo.config";
 import { QueryClient, QueryClientProvider } from "react-query";
 
 import store from "src/store";
-import { useAppDispatch } from "src/store";
+import { useAppDispatch, useAppSelector } from "src/store";
 import { setLoading } from "src/store/loading";
+import { selectLogout } from "src/store/logout";
 import { AppShell } from "src/components/AppShell";
+import { ClosedNotebook } from "src/components/ClosedNotebook";
 import { LoadingScreen } from "src/components/LoadingScreen";
-import { closeJournal, setKey } from "src/services/crypto";
+import { finishLogout } from "src/services/auth";
+import { hidePasswordPrompt, setKey } from "src/services/crypto";
+import { checkForLogout, watchLogouts } from "src/services/logoutTabs";
 import { watchTheme } from "src/services/theme";
 
 import { Modal } from "src/components/modals/ModalWrapper";
@@ -38,6 +42,7 @@ export const queryClient = new QueryClient({
 
 function App({ Component, pageProps: { ...pageProps } }: AppProps) {
   useEffect(() => watchTheme(), []);
+  useEffect(() => watchLogouts(), []);
 
   return (
     <>
@@ -58,14 +63,13 @@ function PageAuth({ Component, pageProps }) {
   const dispatch = useAppDispatch();
   const router = useRouter();
 
-  // Whether this tab has had someone's entries open.
-  const wasSignedIn = useRef(false);
+  const { arePagesHidden } = useAppSelector(selectLogout);
 
   const handleSession = async () => {
     switch (status) {
       case "authenticated":
         dispatch(setLoading({ user: false }));
-        wasSignedIn.current = true;
+        await finishLogout();
         await setKey();
         break;
       case "unauthenticated":
@@ -73,10 +77,11 @@ function PageAuth({ Component, pageProps }) {
         if (Component.auth) {
           router.push("/");
         }
-        if (wasSignedIn.current) {
-          wasSignedIn.current = false;
-          await closeJournal();
-        }
+        await finishLogout();
+        break;
+      case "expired":
+        hidePasswordPrompt();
+        await checkForLogout();
         break;
       default:
         break;
@@ -90,7 +95,20 @@ function PageAuth({ Component, pageProps }) {
     // Also if another account has signed in, perhaps in another tab.
   }, [status, user?.id]);
 
-  if (user) {
+  if (arePagesHidden) {
+    return (
+      <ClosedNotebook>
+        <h1 className="font-print text-[32px] leading-[34px]">
+          Logging out...
+        </h1>
+      </ClosedNotebook>
+    );
+  }
+
+  // The sign-in page is also for a user whose session has expired.
+  const isSigningInAgain =
+    status === "expired" && router.pathname === "/signin";
+  if (user && !isSigningInAgain) {
     return (
       <>
         <LoadingScreen />

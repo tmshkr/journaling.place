@@ -44,11 +44,13 @@ export class Refusals {
   /**
    * Notes the server's version of an entry, if it's refused and that version
    * isn't the one it was refused with. Returns whether that is so: the entry
-   * then has to be pushed, for the change to be handled as a conflict.
+   * then has to be pushed, for the change to be handled as a conflict. One that
+   * needs an earlier password waits for that instead, and the server reports
+   * the conflict when it's sent.
    */
   async noteChange(server: SyncEntry) {
     const refusal = this.rows.get(server.id);
-    if (!refusal) return false;
+    if (!refusal || refusal.reason === "UNKNOWN_KEY") return false;
     const { id, reason, base } = refusal;
     if (base?.contentId === server.contentId && base.status === server.status) {
       return false;

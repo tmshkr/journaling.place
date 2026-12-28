@@ -29,11 +29,13 @@ import { NotebookIcon } from "./NotebookIcon";
 import { PasswordChangeNotice } from "./PasswordChangeNotice";
 import { SearchBar } from "./SearchBar";
 import { SearchResults } from "./SearchResults";
+import { SessionNotices } from "./SessionNotices";
 import { FloatingActionButton } from "src/components/FloatingActionButton";
 
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { logout } from "src/services/auth";
+import { selectLogout } from "src/store/logout";
 
 import styles from "./AppShell.module.css";
 
@@ -57,6 +59,7 @@ export function AppShell({ children }) {
   const networkStatus = useAppSelector(selectNetworkStatus);
   const isWaitingForServer = useAppSelector(selectIsWaitingForServer);
   const hasFailedSave = useAppSelector(selectHasFailedSave);
+  const { isRunning: isLoggingOut } = useAppSelector(selectLogout);
   const statusLabel = hasFailedSave
     ? "Couldn't save on this device"
     : statusLabels[statusIcon];
@@ -133,8 +136,8 @@ export function AppShell({ children }) {
       current: pathRoot === "/settings",
     },
     {
-      name: "Log Out",
-      onClick: logout,
+      name: isLoggingOut ? "Logging out…" : "Log Out",
+      onClick: () => logout(),
       icon: LockClosedIcon,
     },
   ];
@@ -245,6 +248,7 @@ export function AppShell({ children }) {
                 Waiting for a connection to open your journal.
               </p>
             )}
+            <SessionNotices />
             <PasswordChangeNotice />
             {hasFailedSave && (
               <p

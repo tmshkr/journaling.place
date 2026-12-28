@@ -178,7 +178,11 @@ describe("keyring", () => {
 
       if (how === "saveKey") await usePassword("old password", salt);
       else {
-        await keyring.addPreviousPassword("old password", sample.salt, sample);
+        await keyring.addPreviousPassword({
+        password: "old password",
+        salt: sample.salt,
+        samples: [sample],
+      });
       }
 
       await expect(keyring.decryptEntry(sample)).resolves.toBe("text");
@@ -249,7 +253,11 @@ describe("keyring", () => {
     const sample = await entryFromElsewhere("old password", "written offline");
 
     await expect(
-      keyring.addPreviousPassword("old password", sample.salt, sample)
+      keyring.addPreviousPassword({
+        password: "old password",
+        salt: sample.salt,
+        samples: [sample],
+      })
     ).resolves.toBe(true);
 
     expect(keyring.currentSalt()).toBe(current);
@@ -262,7 +270,11 @@ describe("keyring", () => {
     const sample = await entryFromElsewhere("old password", "written offline");
 
     await expect(
-      keyring.addPreviousPassword("wrong password", sample.salt, sample)
+      keyring.addPreviousPassword({
+        password: "wrong password",
+        salt: sample.salt,
+        samples: [sample],
+      })
     ).resolves.toBe(false);
 
     expect(keyring.hasKeyFor(sample.salt)).toBe(false);
@@ -441,7 +453,11 @@ describe("keyring", () => {
     await usePassword("old password");
     await usePassword("new password");
     const sample = await entryFromElsewhere("previous password", "text");
-    await keyring.addPreviousPassword("previous password", sample.salt, sample);
+    await keyring.addPreviousPassword({
+      password: "previous password",
+      salt: sample.salt,
+      samples: [sample],
+    });
 
     const keys = [...items.values()].filter((item) => item instanceof CryptoKey);
 

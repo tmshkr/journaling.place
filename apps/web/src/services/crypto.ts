@@ -37,10 +37,6 @@ export function isKeySet() {
   return !!getCurrentKey();
 }
 
-export function clearKey() {
-  forgetKeys();
-}
-
 let latestSetKey = 0;
 /** The user that setKey() was last called for. */
 let lastUserId: string | null = null;
@@ -114,6 +110,16 @@ export function setKey() {
  */
 export function unlockAgain() {
   return openWithKey({ isStale: true });
+}
+
+/**
+ * Closes the dialog that asks for the password, which only a signed-in user can
+ * answer, so that one whose session has expired can sign in again. setKey()
+ * then opens it again.
+ */
+export function hidePasswordPrompt() {
+  if (isAskingForPassword) store.dispatch(setModal({ isVisible: false }));
+  isAskingForPassword = false;
 }
 
 async function openWithKey({ isStale }: { isStale: boolean }) {
@@ -212,8 +218,7 @@ async function findKey({
   if (isOvertaken()) return;
 
   if (isKeySet()) {
-    if (isAskingForPassword) store.dispatch(setModal({ isVisible: false }));
-    isAskingForPassword = false;
+    hidePasswordPrompt();
     store.dispatch(setNetworkStatus(NetworkStatus.pending));
     const { startAccount } = await loadAccount();
     if (isOvertaken()) return;

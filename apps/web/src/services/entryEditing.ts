@@ -1,5 +1,5 @@
 import type { SyncEntry } from "common/sync/schemas.ts";
-import { getSessionUser } from "src/services/authClient";
+import { getAccountUser } from "src/services/authClient";
 import { saveText } from "src/services/autosave";
 import { loadEntry } from "src/services/sync/entries";
 import { createText, findUnsaved, noteUnsaved } from "src/services/unsaved";
@@ -43,7 +43,7 @@ export function openEntry({
 }: EntryEditingOptions) {
   // Before the first save, so that a slow one can't create a second entry.
   const id = existingId ?? createObjectId();
-  const userId = getSessionUser()?.id;
+  const userId = getAccountUser()?.id;
   const unsaved = findUnsaved({ userId, id });
   const text = unsaved ?? createText({ userId, id });
   let state: EntryState = existingId ? "loading" : "editable";
@@ -120,6 +120,7 @@ export function openEntry({
   }
 
   const editor = {
+    save: () => void save(),
     // Something may have changed elsewhere while there was unsaved typing.
     onSaved: () => void refresh(),
     onDeleted: () => setState("deleted"),

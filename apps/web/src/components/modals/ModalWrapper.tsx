@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useRef } from "react";
 import { clsx } from "clsx";
 import { Dialog, Transition } from "@headlessui/react";
 
@@ -7,28 +7,36 @@ import { selectModal, setModal } from "src/store/modal";
 import { CreateNewEntryModal } from "./CreateNewEntryModal";
 import { DecryptionError } from "./DecryptionError";
 import { DeleteEntryModal } from "./DeleteEntryModal";
+import { LogoutWarning } from "./LogoutWarning";
 import { PasswordInput } from "./PasswordInput";
+import { PreviousPassword } from "./PreviousPassword";
 import { UndecryptableJournals } from "./UndecryptableJournals";
 
 const modals = {
   CreateNewEntryModal,
   DecryptionError,
   DeleteEntryModal,
+  LogoutWarning,
   PasswordInput,
+  PreviousPassword,
   UndecryptableJournals,
 };
 
 export function Modal() {
   const dispatch = useAppDispatch();
   const modal = useAppSelector(selectModal);
-  if (!modal.name) return null;
+  // A dialog stays the same while it fades out.
+  const shownName = useRef(modal.name);
+  if (modal.isVisible) shownName.current = modal.name;
+  const name = shownName.current;
+  if (!name) return null;
   // Render the modal as its own component. Passing the function itself as
   // Dialog.Panel's child makes Headless UI call it as a render prop, so its
   // hooks run in the panel's render and switching modals crashes React
   // ("Rendered fewer hooks than expected").
-  const ModalContent = modals[modal.name];
+  const ModalContent = modals[name];
   // On phones it slides up from the bottom, within reach of the thumb.
-  const isSheet = modal.name === "CreateNewEntryModal";
+  const isSheet = name === "CreateNewEntryModal";
 
   return (
     <Transition.Root show={modal.isVisible} as={Fragment}>
@@ -37,7 +45,7 @@ export function Modal() {
         className="relative z-50"
         onClose={() => {
           if (modal.keepOpen) return;
-          dispatch(setModal({ ...modal, isVisible: false }));
+          dispatch(setModal({ isVisible: false }));
         }}
       >
         <Transition.Child

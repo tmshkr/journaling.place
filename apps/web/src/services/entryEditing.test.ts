@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type EntryState, openEntry } from "./entryEditing";
-import { forgetUnsaved } from "./unsaved";
+import { forgetUnsaved, hasUnsaved, saveTyped } from "./unsaved";
 import * as entries from "./sync/entries";
 import { setNotReady, setReady } from "./sync/ready";
 import {
@@ -20,7 +20,7 @@ import {
 vi.mock("./localForage", () => import("./sync/memoryStorage"));
 const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), userId: "me" }));
 vi.mock("src/services/authClient", () => ({
-  getSessionUser: () => ({ id: mocks.userId }),
+  getAccountUser: () => ({ id: mocks.userId }),
 }));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
 
@@ -101,6 +101,20 @@ describe("openEntry", () => {
     editor.type("edited");
     await until(async () => expect(await textOf(id)).toBe("edited"));
     expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("can be told to store what was just typed, at once", async () => {
+    const editor = open(id);
+    await until(() => expect(editor.text()).toBe("original"));
+    editor.type("edited");
+    expect(await saveTyped()).toEqual([]);
+    expect(await textOf(id)).toBe("edited");
+    expect(hasUnsaved()).toBe(false);
+
+    failStorage("bulkWrite", (collection) => collection === "entries");
+    editor.type("edited again");
+    expect(await saveTyped()).toEqual([id]);
+    expect(await textOf(id)).toBe("edited");
   });
 
   it("saves a new entry once, under the id it was given at the start", async () => {

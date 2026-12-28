@@ -1,4 +1,8 @@
-import { createSlice } from "@reduxjs/toolkit";
+import {
+  createSelector,
+  createSlice,
+  type PayloadAction,
+} from "@reduxjs/toolkit";
 import type { AppState } from "./index";
 
 export interface ModalState {
@@ -7,6 +11,8 @@ export interface ModalState {
   keepOpen: boolean;
   // The entry that DeleteEntryModal is about.
   journalId: string | null;
+  // How many edits on this device need an earlier password to be synced.
+  lockedEdits: number;
 }
 
 const initialState: ModalState = {
@@ -14,6 +20,7 @@ const initialState: ModalState = {
   isVisible: false,
   keepOpen: false,
   journalId: null,
+  lockedEdits: 0,
 };
 
 export const modalSlice = createSlice({
@@ -25,9 +32,27 @@ export const modalSlice = createSlice({
         state[key] = action.payload[key];
       }
     },
+    setLockedEdits: (state, action: PayloadAction<number>) => {
+      state.lockedEdits = action.payload;
+    },
   },
 });
 
-export const { setModal } = modalSlice.actions;
-export const selectModal = (state: AppState) => state.modal;
+export const { setLockedEdits, setModal } = modalSlice.actions;
+/**
+ * The dialog to show. The one that asks for an earlier password waits until no
+ * other is open, such as the one that asks for the current password.
+ */
+export const selectModal = createSelector(
+  (state: AppState) => state.modal,
+  (modal): ModalState =>
+    modal.isVisible || !modal.lockedEdits
+      ? modal
+      : {
+          ...modal,
+          name: "PreviousPassword",
+          isVisible: true,
+          keepOpen: true,
+        }
+);
 export default modalSlice.reducer;

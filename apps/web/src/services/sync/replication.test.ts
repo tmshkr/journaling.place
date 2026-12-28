@@ -779,10 +779,18 @@ describe("keys", () => {
     expect(server.received.map(({ entry }) => entry.id)).not.toContain(locked);
 
     // The user enters the earlier password, and syncing starts again.
-    const { ciphertext, iv } = (await restarted.find(locked))!;
+    const {
+      ciphertext,
+      iv,
+      salt: earlierSalt,
+    } = (await restarted.find(locked))!;
     const sample = { ciphertext: ciphertext!, iv: iv! };
     await restarted.shutDown();
-    await keyring.addPreviousPassword("password", key.salt, sample);
+    await keyring.addPreviousPassword({
+      password: "password",
+      salt: earlierSalt,
+      samples: [sample],
+    });
     const unlocked = await openTab();
     unlocked.sync();
     await untilClean(unlocked.db);

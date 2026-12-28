@@ -6,17 +6,38 @@ export const authClient = createAuthClient({ plugins: [magicLinkClient()] });
 
 const sessionStore = authClient.$store.atoms.session;
 
-export type SessionStatus = "loading" | "authenticated" | "unauthenticated";
+/**
+ * `expired` means that the user was signed in on this page, and hasn't logged
+ * out. The entries stay open, and the app asks them to sign in again.
+ */
+export type SessionStatus =
+  | "loading"
+  | "authenticated"
+  | "expired"
+  | "unauthenticated";
+
+/** The user who was signed in last. A logout reloads the page. */
+let accountUser: SessionUser | null = null;
 
 export function useSession() {
   const { data, isPending } = authClient.useSession();
   const user = (data?.user ?? null) as SessionUser | null;
+  if (user) accountUser = user;
 
   let status: SessionStatus = "unauthenticated";
   if (user) status = "authenticated";
+  else if (accountUser) status = "expired";
   else if (isPending) status = "loading";
 
-  return { user, status };
+  return { user: accountUser, status };
+}
+
+/**
+ * The user whose entries are open, for code outside of React components. Unlike
+ * getSessionUser(), it returns them too when their session has expired.
+ */
+export function getAccountUser(): SessionUser | null {
+  return getSessionUser() ?? accountUser;
 }
 
 /** The signed-in user, for code outside of React components. */

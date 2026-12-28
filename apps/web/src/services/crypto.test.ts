@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as cipher from "./cipher";
 import {
   closeJournal,
+  hidePasswordPrompt,
   isKeySet,
   setKey,
   unlockAgain,
@@ -305,6 +306,17 @@ describe("while the password is asked for", () => {
     await vi.waitFor(() => expect(startAccount).toHaveBeenCalledOnce());
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(modal()).toMatchObject({ isVisible: false });
+  });
+
+  it("lets the user sign in again first if their session expires", async () => {
+    session.user = null;
+    hidePasswordPrompt();
+    expect(modal()).toMatchObject({ isVisible: false });
+
+    // Another dialog that is open by then stays.
+    mocks.dispatch.mockClear();
+    hidePasswordPrompt();
+    expect(modal()).toBeUndefined();
   });
 
   it("goes on asking if there is none", async () => {
