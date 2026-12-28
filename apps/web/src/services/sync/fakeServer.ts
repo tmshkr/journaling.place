@@ -205,16 +205,35 @@ export class FakeServer {
     if (decision === "conflict") return this.toSyncEntry(current!);
     if (decision === "acknowledge") return this.write(current!, 0);
 
+    const isDeleted = entry.status === "DELETED";
     const keepsText = current?.contentId === entry.contentId;
-    if (entry.status !== "DELETED" && !keepsText) {
-      if (!entry.ciphertext || !entry.iv) {
-        throw new ORPCError("BAD_REQUEST", { data: { id: entry.id } });
-      }
+    const hasNewText =
+      entry.ciphertext && Buffer.from(entry.iv ?? "", "base64").length === 12;
+    if (!isDeleted && !keepsText && !hasNewText) {
+      throw new ORPCError("BAD_REQUEST", { data: { id: entry.id } });
     }
-    const { ciphertext, iv } =
-      entry.status !== "DELETED" && keepsText ? current : entry;
+    const { ciphertext, iv } = isDeleted
+      ? { ciphertext: null, iv: null }
+      : keepsText
+        ? current
+        : entry;
+    // A device's clock can be wrong.
+    const now = new Date().toISOString();
+    const notAfterNow = (date: string) => (date < now ? date : now);
+    const updatedAt = notAfterNow(entry.updatedAt);
+    const trashedAt = entry.trashedAt
+      ? notAfterNow(entry.trashedAt)
+      : (current?.trashedAt ?? (entry.status === "TRASHED" ? updatedAt : null));
     this.write(
-      { ...entry, ciphertext, iv },
+      {
+        ...entry,
+        ciphertext,
+        iv,
+        updatedAt,
+        trashedAt: entry.status === "ACTIVE" ? null : trashedAt,
+        createdAt: current?.createdAt ?? notAfterNow(entry.createdAt),
+        prompt: isDeleted ? null : current ? current.prompt : entry.prompt,
+      },
       decision === "trashThenDelete" ? 2 : 1
     );
   }

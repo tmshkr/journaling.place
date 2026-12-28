@@ -12,12 +12,14 @@ import {
   type SyncEntry,
 } from "common/sync/schemas.ts";
 import {
+  cancelRxStorageReplication,
   getAssumedMasterState,
   type RxConflictHandlerInput,
   type RxError,
   type RxReplicationWriteToMasterRow,
-  type RxTypeError,
+  type RxStorageInstanceReplicationState,
   type WithDeleted,
+  type WrappedRxStorageInstance,
 } from "rxdb/plugins/core";
 import { replicateRxCollection } from "rxdb/plugins/replication";
 import { Subject } from "rxjs";
@@ -28,11 +30,12 @@ import {
 } from "src/services/keyring";
 import type { AppRouter } from "trpc-server/src/router";
 import { resolveConflict, sameVersion } from "./conflicts";
-import type {
-  JournalDatabase,
-  LocalEntry,
-  RefusalReason,
-  RefusedEntry,
+import {
+  type JournalDatabase,
+  type LocalEntry,
+  read,
+  type RefusalReason,
+  type RefusedEntry,
 } from "./database";
 
 /** The procedures of `rpc.sync` that the replication calls. */
@@ -71,6 +74,7 @@ const SERVER_PULL_PAGE = 20;
 const PUSH_ROWS = 20;
 // Well under the 100 MiB at which the server closes the connection.
 const MAX_PUSH_LENGTH = 32_000_000;
+const MAX_RETRY_TIME = 60_000;
 
 type Stored = WithDeleted<LocalEntry>;
 type Checkpoint = { seq: number };
@@ -99,10 +103,144 @@ export function startReplication(
   const { signal } = stopping;
   const resyncs = new Subject<"RESYNC">();
   const failing = new Set<Part>();
-  /** Writes of ours that RxDB doesn't wait for. */
-  const pendingWrites = new Set<Promise<unknown>>();
   let stoppedByCaller = false;
-  let stopped: Promise<void> | undefined;
+  let keyIsStale = false;
+  /** How often in a row RxDB's replication ended because of a failure. */
+  let failures = 0;
+
+  let finishFirstPull = () => {};
+  const firstPull = new Promise<void>((resolve) => (finishFirstPull = resolve));
+
+  function reportSuccess(part: Part) {
+    if (signal.aborted || !failing.delete(part)) return;
+    if (!failing.size) on.error(null);
+  }
+
+  function reportFailure(part: Part, error: unknown) {
+    if (signal.aborted) return;
+    failing.add(part);
+    on.error(error);
+  }
+
+  /** Pulls each time the server says that something changed. */
+  async function watchForChanges() {
+    while (!signal.aborted) {
+      try {
+        const changes = await unlessAborted(signal, () =>
+          api.changes(undefined, { signal })
+        );
+        // The first one comes as soon as the server is watching.
+        while (!(await unlessAborted(signal, () => changes.next())).done) {
+          reportSuccess("changes");
+          resyncs.next("RESYNC");
+        }
+      } catch (error) {
+        reportFailure("changes", error);
+      }
+      await wait(retryTime, signal);
+    }
+  }
+
+  /**
+   * Runs RxDB's replication, and starts a new one if a failure ends it. The old
+   * one has stopped completely by then.
+   */
+  async function run() {
+    let watching: Promise<void> | undefined;
+    while (!signal.aborted) {
+      try {
+        await replicate({
+          db,
+          api,
+          signal,
+          resyncs,
+          retryTime,
+          reportSuccess,
+          reportFailure,
+          onLeading: () => (watching ??= watchForChanges()),
+          onSynced: () => (failures = 0),
+          onLastPage: finishFirstPull,
+          onStaleKey() {
+            keyIsStale = true;
+            stopping.abort();
+          },
+        });
+      } catch (error) {
+        reportFailure("storage", storageError(error));
+        await wait(
+          Math.min(retryTime * 2 ** failures++, MAX_RETRY_TIME),
+          signal
+        );
+      }
+    }
+    await watching;
+  }
+
+  // When the database is closed or removed, perhaps by another tab.
+  const { onClose } = db.entries;
+  const stopOnClose = () => stopping.abort();
+  onClose.push(stopOnClose);
+
+  const ended = run().then(() => {
+    if (onClose.includes(stopOnClose)) {
+      onClose.splice(onClose.indexOf(stopOnClose), 1);
+    }
+    if (keyIsStale && !stoppedByCaller) on.staleKey();
+  });
+
+  return {
+    resync: () => resyncs.next("RESYNC"),
+    firstPull,
+    stop() {
+      stoppedByCaller = true;
+      stopping.abort();
+      return ended;
+    },
+  };
+}
+
+interface ReplicateOptions {
+  db: JournalDatabase;
+  api: SyncApi;
+  /** Ends it. */
+  signal: AbortSignal;
+  resyncs: Subject<"RESYNC">;
+  retryTime: number;
+  reportSuccess(part: Part): void;
+  reportFailure(part: Part, error: unknown): void;
+  /** This tab is now the one that syncs. */
+  onLeading(): void;
+  /** Everything here was sent, and a page of what is on the server stored. */
+  onSynced(): void;
+  /** All that is on the server was stored. */
+  onLastPage(): void;
+  /** Has to abort the signal. */
+  onStaleKey(): void;
+}
+
+/**
+ * Runs RxDB's replication until the signal is aborted, or throws the error if
+ * it can't go on. Either way it writes nothing any more once this settles.
+ */
+async function replicate({
+  db,
+  api,
+  signal: stopSignal,
+  resyncs,
+  retryTime,
+  reportSuccess,
+  reportFailure,
+  onLeading,
+  onSynced,
+  onLastPage,
+  onStaleKey,
+}: ReplicateOptions) {
+  // Aborted when this ends, whatever the reason.
+  const ending = new AbortController();
+  const { signal } = ending;
+  let failure: { error: unknown } | undefined;
+  /** Work of ours that RxDB may not wait for when it's canceled. */
+  const pending = new Set<Promise<unknown>>();
   let pulledStaleKey = false;
   // What has come of the pull that RxDB is doing.
   let pulled: "nothing" | "a full page" | "the last page" = "nothing";
@@ -119,40 +257,15 @@ export function startReplication(
   let clock = 0;
   const pushedAt = new Map<string, number>();
 
-  /** Waits for something, but no longer than until the replication stops. */
-  function untilStopped<T>(work: Promise<T>) {
-    return new Promise<T>((resolve, reject) => {
-      const stop = () => reject(new Error("The replication has stopped"));
-      signal.addEventListener("abort", stop, { once: true });
-      if (signal.aborted) stop();
-      work
-        .then(resolve, reject)
-        .finally(() => signal.removeEventListener("abort", stop));
-    });
-  }
+  const untilEnding = <T>(work: () => Promise<T>) =>
+    unlessAborted(signal, work);
 
-  function waitToRetry() {
-    return new Promise<void>((resolve) => {
-      const finish = () => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", finish);
-        resolve();
-      };
-      const timer = setTimeout(finish, retryTime);
-      signal.addEventListener("abort", finish);
-      if (signal.aborted) finish();
-    });
-  }
-
-  function reportSuccess(part: Part) {
-    if (signal.aborted || !failing.delete(part)) return;
-    if (!failing.size) on.error(null);
-  }
-
-  function reportFailure(part: Part, error: unknown) {
-    if (signal.aborted) return;
-    failing.add(part);
-    on.error(error);
+  function track<T>(work: Promise<T>) {
+    const settled: Promise<unknown> = work
+      .catch(() => {})
+      .then(() => pending.delete(settled));
+    pending.add(settled);
+    return work;
   }
 
   /** Reports how a handler does. RxDB calls it again after it throws. */
@@ -160,18 +273,21 @@ export function startReplication(
     part: Part,
     handler: (...args: Args) => Promise<Result>
   ) {
-    return async (...args: Args) => {
+    const handle = async (...args: Args) => {
       try {
         const result = await handler(...args);
         reportSuccess(part);
         return result;
       } catch (error) {
-        reportFailure(part, error);
+        if (!signal.aborted) {
+          reportFailure(part, isRxError(error) ? storageError(error) : error);
+        }
         // Here and not in RxDB, whose wait can't be ended by stopping.
-        await waitToRetry();
+        await wait(retryTime, signal);
         throw error;
       }
     };
+    return (...args: Args) => track(handle(...args));
   }
 
   /**
@@ -194,25 +310,32 @@ export function startReplication(
 
   async function removeRefusal(id: string) {
     if (!refusals.has(id)) return;
-    await db.refused.findOne(id).remove();
+    await (await read(db.refused.findOne(id)))?.remove();
     refusals.delete(id);
   }
 
   /** Writes the entry again, unchanged, for RxDB to consider pushing it. */
   async function touch(id: string) {
-    const doc = await db.entries.findOne(id).exec();
+    const doc = await read(db.entries.findOne(id));
     await doc?.incrementalModify((entry) => entry);
   }
+
+  /** The rows of `sent` whose id is `prefix` and more. */
+  const sentVersions = (prefix: string) =>
+    // ";" comes right after ":".
+    read(
+      db.sent.find({
+        selector: { id: { $gt: `${prefix}:`, $lt: `${prefix};` } },
+      })
+    );
 
   /** Forgets which versions were sent, if the entry is synced. */
   async function forgetSentVersions(id: string) {
     if (!withSentVersions.has(id)) return;
     // Read before the entry: an edit made after it's found to be synced can
     // only have added versions that aren't among these.
-    const versions = await db.sent
-      .find({ selector: { id: { $gt: `${id}:`, $lt: `${id};` } } })
-      .exec();
-    const doc = await db.entries.findOne(id).exec();
+    const versions = await sentVersions(id);
+    const doc = await read(db.entries.findOne(id));
     if (doc?.dirty) return;
     withSentVersions.delete(id);
     await db.sent.bulkRemove(versions);
@@ -232,21 +355,26 @@ export function startReplication(
     for (;;) {
       const startedAt = ++clock;
       const page = await fetchPage(checkpoint?.seq ?? 0, pageSize);
-      if (page.entries.some(({ id }) => (pushedAt.get(id) ?? 0) > startedAt)) {
-        // The page may have an entry as it was just pushed. RxDB would skip it,
-        // because it hasn't noted yet that the push succeeded, and the entry
-        // would stay dirty for ever. So this page is asked for again.
-        await untilStopped(pushesAreNoted());
-        continue;
-      }
+      // The page may have an entry as it was just pushed. RxDB would skip it,
+      // because it hasn't noted yet that the push succeeded, and the entry
+      // would stay dirty for ever. Or it has the version from before the push,
+      // which RxDB would put back. So this page is asked for again.
+      const isOutdated = () =>
+        page.entries.some(({ id }) => (pushedAt.get(id) ?? 0) > startedAt);
 
-      await noteStoredEntries(page.entries.map(({ id }) => id));
-      for (const entry of page.entries) await noteChangeOfRefused(entry);
-      pulled = page.isLast ? "the last page" : "a full page";
-      return {
-        documents: page.entries.map(stored),
-        checkpoint: { seq: page.checkpoint },
-      };
+      if (!isOutdated()) {
+        await noteStoredEntries(page.entries.map(({ id }) => id));
+        for (const entry of page.entries) await noteChangeOfRefused(entry);
+      }
+      // Again, and last, because that took a while.
+      if (!isOutdated()) {
+        pulled = page.isLast ? "the last page" : "a full page";
+        return {
+          documents: page.entries.map(stored),
+          checkpoint: { seq: page.checkpoint },
+        };
+      }
+      await untilEnding(pushesAreNoted);
     }
   }
 
@@ -256,7 +384,7 @@ export function startReplication(
     let checkpoint = after;
     let isLast = false;
     while (!isLast && entries.length < pageSize) {
-      const page = await untilStopped(
+      const page = await untilEnding(() =>
         api.pull({ after: checkpoint, limit: SERVER_PULL_PAGE }, { signal })
       );
       entries.push(...page.entries);
@@ -274,7 +402,7 @@ export function startReplication(
    * dirty, makes it note that.
    */
   async function noteStoredEntries(ids: string[]) {
-    const docs = await db.entries.findByIds(ids).exec();
+    const docs = await read(db.entries.findByIds(ids));
     const noted = await getAssumedMasterState(
       replication.internalReplicationState!,
       [...docs.keys()]
@@ -284,7 +412,7 @@ export function startReplication(
     );
     if (!missed.length) return;
     await Promise.all(missed.map(({ id }) => touch(id)));
-    await untilStopped(pushesAreNoted());
+    await untilEnding(pushesAreNoted);
   }
 
   /**
@@ -308,7 +436,7 @@ export function startReplication(
 
   async function push(rows: RxReplicationWriteToMasterRow<LocalEntry>[]) {
     const salt = currentSalt();
-    if (!salt) throw stopForStaleKey();
+    if (!salt) throw staleKey();
 
     const conflicts: SyncEntry[] = [];
     const outgoing: Outgoing[] = [];
@@ -350,7 +478,9 @@ export function startReplication(
     // The server saves nothing if it refuses one, so the rest is sent again.
     while (rows.length) {
       try {
-        const { conflicts } = await untilStopped(api.push({ salt, rows }));
+        const { conflicts } = await untilEnding(() =>
+          api.push({ salt, rows }, { signal })
+        );
         const conflicting = new Set(conflicts.map(({ id }) => id));
         for (const { entry } of rows) {
           // resolve() still needs the base of one that conflicts.
@@ -358,7 +488,7 @@ export function startReplication(
         }
         return conflicts;
       } catch (error) {
-        if (isStaleKey(error)) throw stopForStaleKey();
+        if (isStaleKey(error)) throw staleKey();
         const refused = refusedIn(error, rows);
         if (!refused.size) throw error;
         for (const row of rows) {
@@ -399,35 +529,43 @@ export function startReplication(
       if (context === "upstream-check-if-equal" && refusal?.retry) return false;
       return sameVersion(a, b, context);
     },
-    async resolve({
-      newDocumentState: mine,
-      realMasterState: server,
-      assumedMasterState,
-    }: RxConflictHandlerInput<LocalEntry>) {
-      const { entry, setAside } = resolveConflict({
-        mine,
-        server,
-        base: baseOf(mine.id, assumedMasterState),
-        alreadySent: !!(await db.sent.findOne(sentId(server)).exec()),
-      });
-      if (setAside) {
-        // Before RxDB replaces it, so that closing the tab can't lose it. This
-        // can run again for the same version, which has the same id.
-        const { _deleted, ...version } = setAside as Stored;
-        await db.setAside.insertIfNotExists({
-          id: `${version.id}:${version.contentId}`,
-          entryId: version.id,
-          entry: version,
-          reason: server.status === "DELETED" ? "deleted" : "edited",
-          createdAt: new Date().toISOString(),
-        });
-      }
-      return {
-        ...entry,
-        _deleted: entry.status === "DELETED" && !entry.dirty,
-      };
-    },
+    resolve: (conflict) => track(resolve(conflict)),
   };
+
+  async function resolve({
+    newDocumentState: mine,
+    realMasterState: server,
+    assumedMasterState,
+  }: RxConflictHandlerInput<LocalEntry>) {
+    const versions = await sentVersions(`${server.id}:${server.contentId}`);
+    const sentThis = versions.some(({ id }) => id === sentId(server));
+    const { entry, setAside } = resolveConflict({
+      mine,
+      server,
+      base: baseOf(mine.id, assumedMasterState),
+      sent: sentThis
+        ? "this version"
+        : versions.length
+          ? "this text"
+          : "nothing",
+    });
+    if (setAside) {
+      // Before RxDB replaces it, so that closing the tab can't lose it. This
+      // can run again for the same version, which has the same id.
+      const { _deleted, ...version } = setAside as Stored;
+      await db.setAside.insertIfNotExists({
+        id: `${version.id}:${version.contentId}`,
+        entryId: version.id,
+        entry: version,
+        reason: server.status === "DELETED" ? "deleted" : "edited",
+        createdAt: new Date().toISOString(),
+      });
+    }
+    return {
+      ...entry,
+      _deleted: entry.status === "DELETED" && !entry.dirty,
+    };
+  }
 
   // ---- Running it ----
 
@@ -448,28 +586,20 @@ export function startReplication(
     toggleOnDocumentVisible: false,
   });
 
-  // Not always an RxDB error, whatever its type says.
-  replication.error$.subscribe((error: Partial<RxError | RxTypeError>) => {
-    // Those of the handlers have been reported.
-    if (error.parameters?.direction) return;
+  replication.error$.subscribe((error) => {
+    const { code, parameters } = error as Partial<RxError>;
+    // Those of the handlers have been reported, and start() throws its own.
+    if (parameters?.direction || code === "RC_START") return;
     // Another write came first, and RxDB deals with that.
-    if (error.parameters?.writeError?.status === 409) return;
+    if (parameters?.writeError?.status === 409) return;
+    if (signal.aborted) return;
     storageFailed = true;
-    // Not the error itself, which can have entries in it.
-    const cause = error.parameters ? error.code : error.name;
-    reportFailure("storage", new Error(`Storing entries failed: ${cause}`));
-    waitToRetry().then(() => resyncs.next("RESYNC"));
+    reportFailure("storage", storageError(error));
+    wait(retryTime, signal).then(() => resyncs.next("RESYNC"));
   });
   replication.received$.subscribe(({ id }) => {
-    const write = forgetSentVersions(id).catch(() => {});
-    pendingWrites.add(write);
-    write.then(() => pendingWrites.delete(write));
+    track(forgetSentVersions(id)).catch(() => {});
   });
-  // Also when the database is closed or removed, perhaps by another tab.
-  replication.canceled$.subscribe((canceled) => canceled && stopping.abort());
-
-  let finishFirstPull = () => {};
-  const firstPull = new Promise<void>((resolve) => (finishFirstPull = resolve));
 
   /** Resolves when RxDB has noted the results of every push so far. */
   function pushesAreNoted() {
@@ -485,12 +615,16 @@ export function startReplication(
   }
 
   async function start() {
-    for (const row of await untilStopped(db.sent.find().exec())) {
+    // Here, because replicateRxCollection() adds the plugin for it.
+    await untilEnding(() => db.waitForLeadership());
+    onLeading();
+    // Only now that this tab leads: the one that was syncing until now may have
+    // written some.
+    for (const row of await read(db.sent.find())) {
       withSentVersions.add(row.id.split(":")[0]);
     }
-    await untilStopped(db.waitForLeadership());
-    // Not before: the tab that was syncing until now may have written some.
-    for (const row of await untilStopped(db.refused.find().exec())) {
+    for (const row of await read(db.refused.find())) {
+      if (signal.aborted) return;
       // Its key may have been added, or its conflict not dealt with yet.
       const retry = row.reason === "UNKNOWN_KEY" || row.server !== null;
       refusals.set(row.id, { ...row.toMutableJSON(), retry });
@@ -499,7 +633,11 @@ export function startReplication(
     if (signal.aborted) return;
     await replication.start();
 
-    const { active } = replication.internalReplicationState!.events;
+    const internal = replication.internalReplicationState;
+    // It was canceled first.
+    if (!internal) return;
+    watchQueues(internal, fail);
+    const { active } = internal.events;
     active.up.subscribe((isActive) => {
       if (isActive) return;
       const now = ++clock;
@@ -514,68 +652,131 @@ export function startReplication(
       if (result === "nothing" || storageFailed) return;
       // What was pulled is stored.
       reportSuccess("storage");
+      if (internal.firstSyncDone.up.getValue()) onSynced();
       if (result === "a full page") return resyncs.next("RESYNC");
-      finishFirstPull();
-      if (pulledStaleKey) stopForStaleKey();
+      onLastPage();
+      if (pulledStaleKey) staleKey();
     });
-    await watchForChanges();
   }
 
-  /** Pulls each time the server says that something changed. */
-  async function watchForChanges() {
-    while (!signal.aborted) {
-      try {
-        const changes = await untilStopped(api.changes(undefined, { signal }));
-        // The first one comes as soon as the server is watching.
-        while (!(await untilStopped(changes.next())).done) {
-          reportSuccess("changes");
-          resyncs.next("RESYNC");
-        }
-      } catch (error) {
-        reportFailure("changes", error);
-      }
-      await waitToRetry();
-    }
-  }
-
-  function stop() {
-    stopped ??= (async () => {
-      stopping.abort();
-      // A paused replication finishes what it's writing, but asks for no more.
-      await replication.pause();
-      const queues = replication.internalReplicationState?.streamQueue;
-      let up, down;
-      while (queues && (up !== queues.up || down !== queues.down)) {
-        ({ up, down } = queues);
-        await Promise.allSettled([up, down]);
-      }
-      await replication.cancel();
-      await Promise.all(pendingWrites);
-    })();
-    return stopped;
+  /** Ends this because of a failure that RxDB doesn't recover from. */
+  function fail(error: unknown) {
+    if (!signal.aborted) failure = { error };
+    ending.abort();
+    const internal = replication.internalReplicationState;
+    if (!internal || internal.events.canceled.getValue()) return;
+    // At once, or RxDB goes on as if there were no checkpoint. What waits for
+    // the push to finish has to be let go first, because it can't be canceled.
+    internal.events.active.up.next(false);
+    void cancelRxStorageReplication(internal);
   }
 
   /** Returns the error for a handler to throw, as it can't go on. */
-  function stopForStaleKey() {
-    if (!stopped) {
-      stop().then(() => {
-        if (!stoppedByCaller) on.staleKey();
-      });
-    }
+  function staleKey() {
+    onStaleKey();
     return new Error("The key isn't the server's");
   }
 
-  start().catch((error) => reportFailure("storage", error));
+  async function finish() {
+    // A paused replication finishes what it's writing, but asks for no more.
+    await replication.pause();
+    const queues = replication.internalReplicationState?.streamQueue;
+    let up, down;
+    while (queues && (up !== queues.up || down !== queues.down)) {
+      ({ up, down } = queues);
+      await Promise.all([up, down]);
+    }
+    // It has stopped even if closing its storage fails.
+    await replication.cancel().catch(() => {});
+    // After a failure, RxDB's queues don't include everything.
+    while (pending.size) await Promise.all(pending);
+    const { pendingWrites } = db.entries
+      .storageInstance as WrappedRxStorageInstance<LocalEntry, any, any>;
+    await Promise.allSettled(pendingWrites ?? []);
+  }
 
-  return {
-    resync: () => resyncs.next("RESYNC"),
-    firstPull,
-    stop() {
-      stoppedByCaller = true;
-      return stop();
-    },
-  };
+  const end = () => ending.abort();
+  stopSignal.addEventListener("abort", end);
+  if (stopSignal.aborted) end();
+  try {
+    await start();
+    await aborted(signal);
+  } catch (error) {
+    fail(error);
+  }
+  await finish();
+  stopSignal.removeEventListener("abort", end);
+  if (failure) throw failure.error;
 }
+
+/**
+ * Calls `onFailure` when reading or writing something fails that RxDB does in
+ * one of its queues. RxDB doesn't handle that: the queue would stay rejected,
+ * and nothing be synced any more, without an error. This keeps each queue from
+ * rejecting, so `onFailure` has to end the replication.
+ */
+function watchQueues(
+  state: RxStorageInstanceReplicationState<any>,
+  onFailure: (error: unknown) => void
+) {
+  function watch<Name extends string>(
+    queues: Record<Name, Promise<any>>,
+    name: Name
+  ) {
+    let queue = queues[name].catch(onFailure);
+    // RxDB assigns a new promise for each task that it adds.
+    Object.defineProperty(queues, name, {
+      get: () => queue,
+      set: (next: Promise<any>) => (queue = next.catch(onFailure)),
+    });
+  }
+  watch(state.streamQueue, "up");
+  watch(state.streamQueue, "down");
+  watch(state as { checkpointQueue: Promise<any> }, "checkpointQueue");
+}
+
+/** Does some work, but waits for it no longer than until the signal aborts. */
+function unlessAborted<T>(signal: AbortSignal, work: () => Promise<T>) {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new Error("The replication has stopped"));
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    work()
+      .then(resolve, reject)
+      .finally(() => signal.removeEventListener("abort", stop));
+  });
+}
+
+const aborted = (signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal.aborted) return resolve();
+    signal.addEventListener("abort", () => resolve(), { once: true });
+  });
+
+/** Waits for a time, or until the signal aborts. */
+function wait(time: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, time);
+    signal.addEventListener("abort", finish);
+    if (signal.aborted) finish();
+  });
+}
+
+const isRxError = (error: unknown): error is RxError =>
+  !!(error as Partial<RxError> | undefined)?.rxdb;
+
+/** An error to report, without RxDB's message, which can have entries in it. */
+const storageError = (error: unknown) =>
+  new Error(
+    `Storing entries failed: ${
+      isRxError(error) ? error.code : (error as Partial<Error>)?.name
+    }`
+  );
 
 /** Splits rows so that each part fits in a message. */
 function inParts(rows: Outgoing[]) {

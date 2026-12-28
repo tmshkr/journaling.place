@@ -6,6 +6,7 @@ import {
   type RxCollection,
   type RxDatabase,
   type RxJsonSchema,
+  type RxQuery,
 } from "rxdb/plugins/core";
 import { getRxStorageDexie } from "rxdb/plugins/storage-dexie";
 
@@ -144,6 +145,22 @@ export async function openDatabase(userId: string): Promise<JournalDatabase> {
     await collection.storageInstance.cleanup(0);
   }
   return db;
+}
+
+/**
+ * Runs a query, such as `read(db.entries.findOne(id))`. RxDB reuses its
+ * queries, and one that failed once would fail for ever if this didn't reset
+ * it.
+ */
+export async function read<Result>(
+  query: RxQuery<any, Result>
+): Promise<Result> {
+  try {
+    return (await query.exec()) as Result;
+  } catch (error) {
+    query._ensureEqualQueue = Promise.resolve(false);
+    throw error;
+  }
 }
 
 /**

@@ -4,7 +4,8 @@ import { WebSocket as ReconnectingWebSocket } from "partysocket";
 /**
  * A connection to the API that reconnects by itself. A call made while it's
  * down waits until it's back. One that was already sent fails instead, because
- * the server may have carried it out.
+ * the server may have carried it out. One that's aborted while it waits is
+ * never sent.
  */
 export function connect(url: string) {
   const socket = new ReconnectingWebSocket(url, undefined, {
@@ -20,18 +21,33 @@ export function connect(url: string) {
     if (closed.signal.aborted && sentCalls === 0) socket.close();
   }
 
-  function waitUntilOpen() {
+  /** Rejects if the connection is closed, or the call given up, before that. */
+  function waitUntilOpen(givenUp?: AbortSignal) {
     return new Promise<void>((resolve, reject) => {
-      const fail = () => reject(new Error("The connection was closed"));
-      if (closed.signal.aborted) return fail();
-      if (socket.readyState === socket.OPEN) return resolve();
-
-      const succeed = () => {
+      const stopWaiting = () => {
+        socket.removeEventListener("open", succeed);
         closed.signal.removeEventListener("abort", fail);
+        givenUp?.removeEventListener("abort", giveUp);
+      };
+      const succeed = () => {
+        stopWaiting();
         resolve();
       };
-      socket.addEventListener("open", succeed, { once: true });
-      closed.signal.addEventListener("abort", fail, { once: true });
+      const fail = () => {
+        stopWaiting();
+        reject(new Error("The connection was closed"));
+      };
+      const giveUp = () => {
+        stopWaiting();
+        reject(givenUp?.reason);
+      };
+      if (closed.signal.aborted) return fail();
+      if (givenUp?.aborted) return giveUp();
+      if (socket.readyState === socket.OPEN) return resolve();
+
+      socket.addEventListener("open", succeed);
+      closed.signal.addEventListener("abort", fail);
+      givenUp?.addEventListener("abort", giveUp);
     });
   }
 
@@ -42,8 +58,8 @@ export function connect(url: string) {
   const link = new RPCLink({
     websocket: socket as WebSocket,
     interceptors: [
-      async ({ next }) => {
-        await waitUntilOpen();
+      async ({ next, signal }) => {
+        await waitUntilOpen(signal);
         sentCalls++;
         try {
           return await next();

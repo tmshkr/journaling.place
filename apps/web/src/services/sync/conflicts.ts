@@ -9,9 +9,12 @@ type Stored = LocalEntry & { _deleted: boolean };
  * Whether two states of an entry are the same version of it. RxDB asks this to
  * find what has to be sent or stored.
  *
+ * @param a What RxDB takes the server's version to be, or that version itself.
+ * @param b This device's version.
  * @param context What RxDB is about to do. Before it stores the server's copy
  *   it also has to see a difference in `version` and `dirty`, because storing
- *   that copy is what marks an entry as synced.
+ *   that copy is what marks an entry as synced. For the same reason it has to
+ *   send a change that was undone: the server then has it pulled again.
  */
 export function sameVersion(a: Stored, b: Stored, context: string) {
   const same =
@@ -19,8 +22,14 @@ export function sameVersion(a: Stored, b: Stored, context: string) {
     a.status === b.status &&
     a.iv === b.iv &&
     a._deleted === b._deleted;
-  if (context !== "downstream-check-if-equal-1") return same;
-  return same && a.version === b.version && a.dirty === b.dirty;
+  switch (context) {
+    case "upstream-check-if-equal":
+      return same && (a.dirty || !b.dirty);
+    case "downstream-check-if-equal-1":
+      return same && a.version === b.version && a.dirty === b.dirty;
+    default:
+      return same;
+  }
 }
 
 interface Conflict {
@@ -28,20 +37,21 @@ interface Conflict {
   server: LocalEntry;
   /** The server's version that mine was made from, if it had one. */
   base: PushRow["base"];
-  /** The server's version is one that this device sent. */
-  alreadySent: boolean;
+  /**
+   * What this device sent of the server's version: exactly that, or its text
+   * with another status, which was then changed elsewhere.
+   */
+  sent: "this version" | "this text" | "nothing";
 }
 
 /**
  * Decides which version of an entry to keep in place, and whether mine has to
  * be set aside for the user to review. If it isn't, nothing of it is lost.
  */
-export function resolveConflict({
-  mine,
-  server,
-  base,
-  alreadySent,
-}: Conflict): { entry: LocalEntry; setAside: LocalEntry | null } {
+export function resolveConflict({ mine, server, base, sent }: Conflict): {
+  entry: LocalEntry;
+  setAside: LocalEntry | null;
+} {
   const keepMine = (fields: Partial<LocalEntry> = {}) => ({
     entry: { ...mine, ...fields, version: server.version, dirty: true },
     setAside: null,
@@ -59,7 +69,7 @@ export function resolveConflict({
     // time, and the server would refuse the deletion for ever without one.
     return keepMine({ trashedAt: mine.trashedAt ?? mine.updatedAt });
   }
-  if (alreadySent) return keepMine();
+  if (sent === "this version") return keepMine();
 
   const iChangedStatus = mine.status !== base?.status;
   if (!iChangedText) {
@@ -72,7 +82,7 @@ export function resolveConflict({
       setAside: null,
     };
   }
-  if (server.contentId === base?.contentId) {
+  if (server.contentId === base?.contentId || sent === "this text") {
     const { status, trashedAt } = iChangedStatus ? mine : server;
     return keepMine({ status, trashedAt });
   }

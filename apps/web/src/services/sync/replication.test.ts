@@ -56,8 +56,11 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await Promise.all(running.splice(0).map((tab) => tab.shutDown()));
-  vi.restoreAllMocks();
+  try {
+    await Promise.all(running.splice(0).map((tab) => tab.shutDown()));
+  } finally {
+    vi.restoreAllMocks();
+  }
 });
 
 /** An entry as another device sends it to the server. */
@@ -95,6 +98,12 @@ async function onServer(...texts: string[]) {
 async function editElsewhere(id: string, text: string) {
   const { ciphertext, iv, contentId } = await writtenElsewhere(text);
   server.write({ ...server.entries.get(id)!, ciphertext, iv, contentId });
+  server.signal();
+}
+
+function trashElsewhere(id: string) {
+  const trashedAt = new Date().toISOString();
+  server.write({ ...server.entries.get(id)!, status: "TRASHED", trashedAt });
   server.signal();
 }
 
@@ -161,6 +170,13 @@ async function openTab() {
     },
     edit: async (id: string, text: string) =>
       tab.change(id, await keyring.encryptEntry(text)),
+    trash: (id: string) =>
+      tab.change(id, {
+        status: "TRASHED",
+        trashedAt: new Date().toISOString(),
+      }),
+    restore: (id: string) =>
+      tab.change(id, { status: "ACTIVE", trashedAt: null }),
   };
   running.push(tab);
   return tab;
@@ -215,6 +231,33 @@ function gate() {
   };
 }
 
+type StorageMethod = "query" | "findDocumentsById" | "bulkWrite";
+
+/** Makes calls of a storage method fail for as long as `shouldFail` says so. */
+function failStorage(
+  method: StorageMethod,
+  shouldFail: (collection: string, ...args: any[]) => boolean
+) {
+  const original = RxStorageInstanceDexie.prototype[method] as Function;
+  return vi
+    .spyOn(RxStorageInstanceDexie.prototype, method)
+    .mockImplementation(function (this: any, ...args: any[]) {
+      return shouldFail(this.collectionName, ...args)
+        ? Promise.reject(new DOMException("Lost", "UnknownError"))
+        : original.apply(this, args);
+    });
+}
+
+/** Like failStorage(), but only the first of the calls that match fails. */
+function failOnce(...[method, matches]: Parameters<typeof failStorage>) {
+  let failed = false;
+  failStorage(method, (...args) => {
+    if (failed || !matches(...args)) return false;
+    return (failed = true);
+  });
+  return { hasFailed: () => failed };
+}
+
 describe("pulling", () => {
   it("pulls 250 entries and marks them clean", async () => {
     const texts = Array.from({ length: 250 }, (_, i) => `entry ${i}`);
@@ -261,6 +304,42 @@ describe("pulling", () => {
     tab.connection.beforePull = undefined;
     await tab.sync().firstPull;
     expect(await tab.db.entries.find().exec()).toHaveLength(1);
+  });
+
+  it("doesn't put an older version back over one pushed while a page is handled", async () => {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    const texts: string[] = [];
+    const subscription = tab.db.entries.$.subscribe(({ documentData }) =>
+      texts.push(documentData.contentId)
+    );
+    const { contentId: older } = server.entries.get(id)!;
+    const { findByIds } = tab.db.entries;
+    const handling = gate();
+    vi.spyOn(tab.db.entries, "findByIds").mockImplementationOnce(((
+      ids: string[]
+    ) => {
+      const query = findByIds.call(tab.db.entries, ids);
+      const exec = query.exec.bind(query);
+      vi.spyOn(query, "exec").mockImplementationOnce((async () => {
+        await handling.wait();
+        return exec();
+      }) as typeof query.exec);
+      return query;
+    }) as typeof findByIds);
+    // The same version in a page again, as after an acknowledgement.
+    server.write(server.entries.get(id)!);
+    server.signal();
+    await handling.reached;
+    await tab.edit(id, "edited");
+    await until(async () => expect(await textOnServer(id)).toBe("edited"));
+    await tab.db.requestIdlePromise();
+    handling.open();
+
+    await untilClean(tab.db);
+    subscription.unsubscribe();
+    expect(await read(await tab.find(id))).toBe("edited");
+    expect(texts).not.toContain(older);
   });
 
   it("watches for changes again after losing the connection", async () => {
@@ -338,6 +417,96 @@ describe("pushing", () => {
       status: "DELETED",
       version: 3,
     });
+  });
+
+  it("marks an entry clean that was trashed and restored while not syncing", async () => {
+    const [id] = await onServer("text");
+    await (await openSyncedTab()).shutDown();
+    const tab = await openTab();
+    await tab.trash(id);
+    await tab.restore(id);
+    tab.sync();
+    await untilClean(tab.db);
+    expect(server.entries.get(id)).toMatchObject({
+      status: "ACTIVE",
+      version: 1,
+    });
+  });
+
+  it("marks an entry clean that was trashed and restored during another's push", async () => {
+    const [id, other] = await onServer("text", "other");
+    const tab = await openSyncedTab();
+    const reply = gate();
+    tab.connection.beforePushReply = reply.wait;
+    await tab.edit(other, "edited");
+    await reply.reached;
+    await tab.trash(id);
+    await tab.restore(id);
+    reply.open();
+    await untilClean(tab.db);
+    expect(server.entries.get(id)!.status).toBe("ACTIVE");
+  });
+
+  it("sends an edit made during the push of the one before it", async () => {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    const reply = gate();
+    tab.connection.beforePushReply = reply.wait;
+    await tab.edit(id, "one");
+    await reply.reached;
+    await tab.edit(id, "two");
+    reply.open();
+    await untilClean(tab.db);
+    expect(await textOnServer(id)).toBe("two");
+    expect(await read(await tab.find(id))).toBe("two");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("gives up a push when it stops", async () => {
+    const tab = await openTab();
+    await tab.create("waiting for the connection");
+    const { pull, changes } = server.connect(tab.connection);
+    const pushing = gate();
+    let signal: AbortSignal | undefined;
+    const { stop } = startReplication(
+      tab.db,
+      {
+        pull,
+        changes,
+        push(_input, options) {
+          signal = options?.signal;
+          return pushing.wait() as Promise<never>;
+        },
+      },
+      tab.on
+    );
+    await pushing.reached;
+    expect(signal!.aborted).toBe(false);
+    await stop();
+    expect(signal!.aborted).toBe(true);
+  });
+
+  it("forgets the versions that another tab sent before this one took over", async () => {
+    const [id] = await onServer("original");
+    await (await openSyncedTab()).shutDown();
+    const tab = await openTab();
+    const leading = gate();
+    vi.spyOn(tab.db, "waitForLeadership").mockImplementation(async () => {
+      await leading.wait();
+      return true;
+    });
+    tab.sync();
+    await leading.reached;
+    await tab.db.requestIdlePromise();
+    await tab.db.sent.insert({ id: `${id}:sent:ACTIVE` });
+    await editElsewhere(id, "theirs");
+    leading.open();
+    await until(async () =>
+      expect(await read(await tab.find(id))).toBe("theirs")
+    );
+    await until(async () =>
+      expect(await tab.db.sent.find().exec()).toEqual([])
+    );
   });
 
   it("sends a batch of over 32 MB in parts", async () => {
@@ -422,6 +591,79 @@ describe("conflicts", () => {
     });
     expect(server.entries.get(id)!.status).toBe("DELETED");
     expect((await tab.db.setAside.findOne().exec())!.reason).toBe("deleted");
+  });
+
+  it("sets my latest version aside if I edit during the reply about a conflict", async () => {
+    const { id, tab } = await editedInBoth((id) => editElsewhere(id, "theirs"));
+    const reply = gate();
+    tab.connection.beforePushReply = reply.wait;
+    tab.sync();
+    await reply.reached;
+    await tab.edit(id, "mine, later");
+    reply.open();
+    await untilClean(tab.db);
+    expect(await read(await tab.find(id))).toBe("theirs");
+    expect(await textOnServer(id)).toBe("theirs");
+    expect(await setAsideTexts(tab.db)).toContain("mine, later");
+  });
+
+  it("keeps my edit and the trash if a lost reply, a trash elsewhere and the edit come together", async () => {
+    const [id] = await onServer("original");
+    await (await openSyncedTab()).shutDown();
+    const tab = await openTab();
+    tab.connection.losesReplies = true;
+    await tab.edit(id, "one");
+    tab.sync();
+    await until(async () => expect(await textOnServer(id)).toBe("one"));
+    await tab.shutDown();
+
+    trashElsewhere(id);
+    const restarted = await openTab();
+    await restarted.edit(id, "two");
+    restarted.sync();
+    await untilClean(restarted.db);
+    expect(await textOnServer(id)).toBe("two");
+    expect(server.entries.get(id)!.status).toBe("TRASHED");
+    expect(await read(await restarted.find(id))).toBe("two");
+    expect(await setAsideTexts(restarted.db)).toEqual([]);
+  });
+
+  it("deletes an entry that was edited elsewhere", async () => {
+    const [id] = await onServer("original");
+    await (await openSyncedTab()).shutDown();
+    const tab = await openTab();
+    await tab.trash(id);
+    await tab.change(id, { status: "DELETED", ciphertext: null, iv: null });
+    await editElsewhere(id, "theirs");
+    tab.sync();
+    await until(async () => expect(await tab.find(id)).toBeUndefined());
+    expect(server.entries.get(id)!.status).toBe("DELETED");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("trashes an entry that was edited elsewhere, with the new text", async () => {
+    const [id] = await onServer("original");
+    await (await openSyncedTab()).shutDown();
+    const tab = await openTab();
+    await tab.trash(id);
+    await editElsewhere(id, "theirs");
+    tab.sync();
+    await untilClean(tab.db);
+    expect(server.entries.get(id)!.status).toBe("TRASHED");
+    expect(await textOnServer(id)).toBe("theirs");
+    expect(await tab.find(id)).toMatchObject({ status: "TRASHED" });
+    expect(await read(await tab.find(id))).toBe("theirs");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("sends my edit of an entry that was trashed elsewhere, and leaves it in the trash", async () => {
+    const { id, tab } = await editedInBoth(trashElsewhere);
+    tab.sync();
+    await untilClean(tab.db);
+    expect(server.entries.get(id)!.status).toBe("TRASHED");
+    expect(await textOnServer(id)).toBe("mine");
+    expect(await tab.find(id)).toMatchObject({ status: "TRASHED" });
+    expect(await setAsideTexts(tab.db)).toEqual([]);
   });
 
   it("loses nothing if the tab closes between setting aside and accepting the server's version", async () => {
@@ -743,6 +985,162 @@ describe("a pull and a push at the same time", () => {
 });
 
 describe("storage that fails", () => {
+  const reported = new Error("Storing entries failed: UnknownError");
+
+  /** Checks that both directions work, and that stop() does. */
+  async function expectItSyncs(tab: Awaited<ReturnType<typeof openTab>>) {
+    const [remote] = await onServer("remote");
+    server.signal();
+    const local = await tab.create("local");
+    await until(async () => {
+      expect(await textOnServer(local)).toBe("local");
+      expect(await tab.find(remote)).toBeDefined();
+    });
+    await untilClean(tab.db);
+    await until(() => expect(tab.on.error).toHaveBeenLastCalledWith(null));
+    await tab.shutDown();
+  }
+
+  const isMeta = (collection: string) =>
+    collection.startsWith("rx-replication");
+  const isCheckpoint = (direction: string) => (collection: string, ids: any) =>
+    isMeta(collection) && ids[0].startsWith(direction);
+  it.each([
+    {
+      what: "looking for changes to send",
+      method: "query",
+      matches: (collection: string) => collection === "entries",
+    },
+    {
+      what: "reading how far it has pushed",
+      method: "findDocumentsById",
+      matches: isCheckpoint("up"),
+    },
+    {
+      what: "reading how far it has pulled",
+      method: "findDocumentsById",
+      matches: isCheckpoint("down"),
+    },
+    {
+      what: "writing how far it has come",
+      method: "bulkWrite",
+      matches: (_collection: string, _rows: any, context: string) =>
+        context === "replication-set-checkpoint",
+    },
+  ] as const)(
+    "syncs on after one failure while $what",
+    async ({ method, matches }) => {
+      const [id] = await onServer("original");
+      const tab = await openSyncedTab();
+      await tab.db.requestIdlePromise();
+      const failure = failOnce(method, matches);
+      await editElsewhere(id, "theirs");
+      await until(() => expect(failure.hasFailed()).toBe(true));
+      await until(() => expect(tab.on.error).toHaveBeenCalledWith(reported));
+      await expectItSyncs(tab);
+      expect(await read(server.entries.get(id))).toBe("theirs");
+    }
+  );
+
+  it("gives up a push that is under way when it has to start again", async () => {
+    const tab = await openTab();
+    // Sent in two batches.
+    for (let i = 0; i < 30; i++) await tab.create(`entry ${i}`);
+    const reply = gate();
+    tab.connection.beforePushReply = () => {
+      tab.connection.beforePushReply = undefined;
+      return reply.wait();
+    };
+    // Reading the second batch fails once the first one is on its way.
+    const { query } = RxStorageInstanceDexie.prototype;
+    let batches = 0;
+    vi.spyOn(RxStorageInstanceDexie.prototype, "query").mockImplementation(
+      async function (this: any, ...args) {
+        if (this.collectionName === "entries" && ++batches === 2) {
+          await reply.reached;
+          throw new DOMException("Lost", "UnknownError");
+        }
+        return query.apply(this, args);
+      }
+    );
+    tab.sync();
+    await until(() => expect(tab.on.error).toHaveBeenCalledWith(reported));
+    // The first push never gets its reply.
+    await untilClean(tab.db);
+    expect(server.entries.size).toBe(30);
+    expect([...server.entries.values()].every((e) => e.version === 1)).toBe(
+      true
+    );
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+    reply.open();
+  });
+
+  it("still stops, and reports a stale key, after one failure", async () => {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    const next = await newKey("new password");
+    failOnce("findDocumentsById", isCheckpoint("down"));
+    await server.changePassword(key.key, next.key, next.salt);
+    await until(() => expect(tab.on.staleKey).toHaveBeenCalledOnce());
+    expect((await tab.find(id))!.salt).toBe(next.salt);
+  });
+
+  it.each(["sent", "refused"])(
+    "starts after one failure to read `%s`",
+    async (name) => {
+      const tab = await openTab();
+      failOnce("query", (collection) => collection === name);
+      tab.sync();
+      await until(() => expect(tab.on.error).toHaveBeenCalledWith(reported));
+      await expectItSyncs(tab);
+    }
+  );
+
+  it("waits longer after each failure", async () => {
+    const tab = await openTab();
+    let failures = 0;
+    failStorage("query", (name) => name === "refused" && ++failures <= 3);
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    await tab.sync().firstPull;
+    const waits = timeouts.mock.calls.map(([, time]) => time);
+    expect(waits.filter((time) => [10, 20, 40].includes(time!))).toEqual([
+      10, 20, 40,
+    ]);
+  });
+
+  it("stops while it's still failing to start", async () => {
+    const tab = await openTab();
+    failStorage("query", (name) => name === "refused");
+    const { stop } = tab.sync();
+    await until(() => expect(tab.on.error).toHaveBeenCalled());
+    await stop();
+  });
+
+  it("writes nothing after stop(), though it was just starting", async () => {
+    const tab = await openTab();
+    for (let i = 0; i < 30; i++) {
+      const id = await tab.create(`entry ${i}`);
+      await tab.db.refused.insert({
+        id,
+        reason: "UNKNOWN_KEY",
+        base: null,
+        server: null,
+      });
+    }
+    let writes = 0;
+    const subscription = tab.db.entries.$.subscribe(() => writes++);
+    const { stop } = tab.sync();
+    await until(() => expect(writes).toBeGreaterThan(2));
+    await stop();
+    const writesUntilStopped = writes;
+    expect(writes).toBeLessThan(30);
+    // Another write takes its turn after any that were under way.
+    await tab.create("later");
+    await until(() => expect(writes).toBeGreaterThan(writesUntilStopped));
+    expect(writes).toBe(writesUntilStopped + 1);
+    subscription.unsubscribe();
+  });
+
   it("leaves no page out, and tells when it works again", async () => {
     await onServer(...Array.from({ length: 150 }, (_, i) => `entry ${i}`));
     const { bulkWrite } = RxStorageInstanceDexie.prototype;

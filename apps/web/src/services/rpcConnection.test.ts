@@ -91,6 +91,29 @@ describe("connect", () => {
     expect(saved).toHaveBeenCalledTimes(1);
   });
 
+  it("doesn't send a waiting call that was given up", async () => {
+    await connection.opened;
+    await stopServer();
+    await noticeDisconnection();
+
+    const giveUp = new AbortController();
+    const reply = client.save(undefined, { signal: giveUp.signal });
+    giveUp.abort();
+    await expect(reply).rejects.toThrow();
+
+    await startServer(port);
+    await client.echo("reconnected");
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it("doesn't send a call that was given up before it was made", async () => {
+    await connection.opened;
+    const signal = AbortSignal.abort();
+    await expect(client.save(undefined, { signal })).rejects.toThrow();
+    await client.echo("sent");
+    expect(saved).not.toHaveBeenCalled();
+  });
+
   it("fails a waiting call when it is closed for good", async () => {
     await connection.opened;
     await stopServer();
