@@ -1,88 +1,55 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import {
-  type ChangeStream,
-  type ChangeStreamUpdateDocument,
-  type MongoClient,
-  ObjectId,
+import type {
+  ChangeStream,
+  ChangeStreamUpdateDocument,
+  MongoClient,
 } from "mongodb";
 import type { UserDocument } from "./userWrite.ts";
 
 export interface Signals {
   /**
-   * Calls `listener` with the user's `syncSeq` as soon as changes to it are
-   * being watched, and again whenever it may have changed. Returns a function
-   * that unsubscribes.
+   * Calls `listener` when the user's entries may have changed: once changes are
+   * being watched for, or the attempt to watch has failed, and again after each
+   * change. A call carries nothing, and only means that the listener should
+   * pull from its own checkpoint. Returns a function that unsubscribes.
    */
   subscribe(userId: string, listener: Listener): () => void;
   close(): Promise<void>;
 }
 
-type Listener = (seq: number) => void;
+type Listener = () => void;
 
-interface Subscriber {
-  userId: string;
-  listener: Listener;
-  /** How many changes the Change Stream has delivered to it. */
-  changes: number;
-}
+/** Resolves after `delay` ms, and rejects once `signal` aborts. */
+type Wait = (delay: number, signal: AbortSignal) => Promise<unknown>;
 
 const FIRST_DELAY_MS = 100;
 const MAX_DELAY_MS = 30_000;
 
-const nextDelay = (delay: number) => Math.min(delay * 2, MAX_DELAY_MS);
-
-/** Watches every user's `syncSeq` with one Change Stream. */
-export function createSignals(mongoClient: MongoClient): Signals {
+/**
+ * Watches every user's `syncSeq` with one Change Stream. `wait` is replaced in
+ * tests.
+ */
+export function createSignals(
+  mongoClient: MongoClient,
+  wait: Wait = (delay, signal) => sleep(delay, undefined, { signal }),
+): Signals {
   // By user id.
-  const subscribers = new Map<string, Set<Subscriber>>();
+  const subscribers = new Map<string, Set<Listener>>();
   const closing = new AbortController();
   let stream: ChangeStream<UserDocument> | undefined;
   let state: "opening" | "listening" | "broken" = "opening";
   let watching: Promise<void> | undefined;
 
-  const users = () => mongoClient.db().collection<UserDocument>("User");
-
-  // Rejects once closed, which ends whatever was waiting.
-  const wait = (delay: number) =>
-    sleep(delay, undefined, { signal: closing.signal });
-
   function sendToAll() {
     for (const ofUser of subscribers.values()) {
-      ofUser.forEach(sendCurrent);
-    }
-  }
-
-  /** Reads the number and sends it, trying until it succeeds. */
-  async function sendCurrent(subscriber: Subscriber) {
-    const { userId, listener } = subscriber;
-    let delay = FIRST_DELAY_MS;
-    while (subscribers.get(userId)?.has(subscriber)) {
-      const changesBefore = subscriber.changes;
-      try {
-        const user = await users().findOne(
-          { _id: new ObjectId(userId) },
-          { projection: { syncSeq: 1 } },
-        );
-        // A change delivered during the read may be newer than what was read.
-        if (subscriber.changes === changesBefore) {
-          listener(user?.syncSeq ?? 0);
-        }
-        return;
-      } catch (error) {
-        logFailure("Couldn't read a syncSeq", error);
-        await wait(delay).catch(() => {});
-        if (closing.signal.aborted) return;
-        delay = nextDelay(delay);
-      }
+      ofUser.forEach((listener) => listener());
     }
   }
 
   function deliver(change: ChangeStreamUpdateDocument<UserDocument>) {
-    const seq = change.updateDescription.updatedFields!.syncSeq!;
-    subscribers.get(change.documentKey._id.toString())?.forEach((subscriber) => {
-      subscriber.changes++;
-      subscriber.listener(seq);
-    });
+    subscribers
+      .get(change.documentKey._id.toString())
+      ?.forEach((listener) => listener());
   }
 
   /** Keeps a Change Stream open until `close`. Never rejects. */
@@ -90,56 +57,71 @@ export function createSignals(mongoClient: MongoClient): Signals {
     let delay = FIRST_DELAY_MS;
     while (!closing.signal.aborted) {
       try {
-        stream = users().watch([
-          {
-            $match: {
-              operationType: "update",
-              "updateDescription.updatedFields.syncSeq": { $exists: true },
+        stream = mongoClient
+          .db()
+          .collection<UserDocument>("User")
+          .watch([
+            {
+              $match: {
+                operationType: "update",
+                "updateDescription.updatedFields.syncSeq": { $exists: true },
+              },
             },
-          },
-        ]);
-        // The server gives a stream its first resume token as it opens it,
-        // and every change after that is delivered.
-        stream.once("resumeTokenChanged", () => {
+          ]);
+
+        let open = false;
+        const opened = () => {
+          if (open) return;
+          open = true;
           state = "listening";
-          delay = FIRST_DELAY_MS;
           // Changes made while no stream was open were missed.
           sendToAll();
-        });
+        };
+        // The server gives a stream its first resume token as it opens it,
+        // and every change after that is delivered. It doesn't if the stream
+        // has changes right away, so reading one counts too.
+        stream.once("resumeTokenChanged", opened);
 
         // Reading is what opens the stream.
         while (!closing.signal.aborted) {
           const change = await stream.tryNext();
-          if (change) deliver(change as ChangeStreamUpdateDocument<UserDocument>);
+          if (change) {
+            opened();
+            deliver(change as ChangeStreamUpdateDocument<UserDocument>);
+          }
           // A closed stream returns null without waiting.
           if (stream.closed) throw new Error("The Change Stream was closed");
+          // Only now, because a stream can open and then fail every time.
+          delay = FIRST_DELAY_MS;
         }
       } catch (error) {
         if (closing.signal.aborted) return;
-        logFailure("The Change Stream failed", error);
-        // Those who are waiting for it to open get their first number anyway.
+        logFailure(error);
+        // Those who are waiting for it to open hear from it anyway.
         if (state === "opening") sendToAll();
         state = "broken";
         await stream?.close().catch(() => {});
-        await wait(delay).catch(() => {});
-        delay = nextDelay(delay);
+        await wait(delay, closing.signal).catch(() => {});
+        delay = Math.min(delay * 2, MAX_DELAY_MS);
       }
     }
   }
 
   return {
     subscribe(userId, listener) {
-      const subscriber = { userId, listener, changes: 0 };
       const ofUser = subscribers.get(userId) ?? new Set();
-      subscribers.set(userId, ofUser.add(subscriber));
+      subscribers.set(userId, ofUser.add(listener));
 
       watching ??= watch();
-      // While the stream is opening, `watch` sends the first number.
-      if (state !== "opening") sendCurrent(subscriber);
+      // While the first stream is opening, `watch` makes this call.
+      if (state !== "opening") listener();
 
       return () => {
-        ofUser.delete(subscriber);
-        if (!ofUser.size) subscribers.delete(userId);
+        ofUser.delete(listener);
+        // The user may have a new set by now.
+        if (!ofUser.size && subscribers.get(userId) === ofUser) {
+          subscribers.delete(userId);
+        }
       };
     },
 
@@ -152,7 +134,9 @@ export function createSignals(mongoClient: MongoClient): Signals {
 }
 
 // Only what kind of error it is: a message could name a document.
-function logFailure(what: string, error: unknown) {
+function logFailure(error: unknown) {
   const { codeName, name } = error as { codeName?: string; name?: string };
-  console.error(`${what} (${codeName ?? name}), trying again`);
+  console.error(
+    `The Change Stream failed (${codeName ?? name}), trying again`,
+  );
 }

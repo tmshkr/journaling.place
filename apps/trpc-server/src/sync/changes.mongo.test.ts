@@ -1,4 +1,6 @@
+import { once } from "node:events";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { RouterClient } from "@orpc/server";
@@ -11,7 +13,7 @@ import { type AppRouter, appRouter } from "../router.ts";
 import { createTestClient } from "../testClient.ts";
 import { createSignals, type Signals } from "./signals.ts";
 
-const { mongoClient, prisma, users, createUser } = createMongoTest();
+const { mongoClient, prisma, createUser } = createMongoTest();
 
 const salt = Buffer.from([1, 2, 3]);
 const cleanUps: (() => unknown)[] = [];
@@ -53,15 +55,14 @@ function watching(replace: (stream: ChangeStream) => ChangeStream) {
     db: () => ({
       collection: () => ({
         watch,
-        findOne: collection.findOne.bind(collection),
       }),
     }),
   } as unknown as MongoClient;
   return { client, watch };
 }
 
-async function account(signals: Signals, syncSeq = 0) {
-  const user = await createUser({ salt: new Binary(salt), syncSeq });
+async function account(signals: Signals) {
+  const user = await createUser({ salt: new Binary(salt) });
   const id = user._id.toString();
   const client = createTestClient(
     { userId: id, salt },
@@ -76,7 +77,6 @@ async function account(signals: Signals, syncSeq = 0) {
         ciphertext: Buffer.from("text").toJSON(),
         iv: Buffer.from("iv").toJSON(),
       }),
-    syncSeq: async () => (await users.findOne({ _id: user._id }))!.syncSeq!,
   };
 }
 
@@ -88,25 +88,129 @@ async function changesOf(client: Awaited<ReturnType<typeof account>>["client"]) 
   return async () => (await events.next()).value;
 }
 
-/** Every number that the signals send for the user. */
+/** A listener for the user's events, subscribed until the test ends. */
 function listen(signals: Signals, userId: string) {
-  const received: number[] = [];
-  cleanUps.push(signals.subscribe(userId, (seq) => received.push(seq)));
-  return received;
+  const listener = vi.fn();
+  cleanUps.push(signals.subscribe(userId, listener));
+  return listener;
 }
+
+const calledTimes = (listener: ReturnType<typeof vi.fn>, times: number) =>
+  vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(times));
+
+/** A client whose Change Streams are fakes that read as `tryNext` says. */
+function fakeStreams(tryNext: (attempt: number, read: number) => unknown) {
+  let attempts = 0;
+  const watch = () => {
+    const attempt = ++attempts;
+    let reads = 0;
+    let open = () => {};
+    return {
+      closed: false,
+      once: (_event: string, listener: () => void) => (open = listener),
+      tryNext: async () => {
+        // As with the driver, a stream that opens does so while first read.
+        const change = tryNext(attempt, ++reads);
+        if (change === "open, then fail") {
+          open();
+          throw new Error("The stream failed");
+        }
+        return change;
+      },
+      close: async () => {},
+    };
+  };
+  return {
+    db: () => ({ collection: () => ({ watch }) }),
+  } as unknown as MongoClient;
+}
+
+describe("createSignals", () => {
+  it("stops calling a listener that unsubscribes", async () => {
+    const signals = createSignals(mongoClient);
+    cleanUps.push(() => signals.close());
+    const { id, write } = await account(signals);
+    const gone = vi.fn();
+    const stays = vi.fn();
+    const unsubscribe = signals.subscribe(id, gone);
+    signals.subscribe(id, stays);
+    await calledTimes(stays, 1);
+
+    unsubscribe();
+    await write();
+
+    await calledTimes(stays, 2);
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a later subscription when an earlier one unsubscribes twice", async () => {
+    const { signals } = testSignals();
+    const { id, write } = await account(signals);
+    const unsubscribe = signals.subscribe(id, () => {});
+    unsubscribe();
+    const later = listen(signals, id);
+
+    unsubscribe();
+    await calledTimes(later, 1);
+    await write();
+
+    await calledTimes(later, 2);
+  });
+
+  it("is open once it reads a change, even without a resume token", async () => {
+    const userId = new ObjectId();
+    const change = { documentKey: { _id: userId } };
+    const { signals } = testSignals(
+      fakeStreams((_attempt, read) =>
+        read === 1 ? change : new Promise((resolve) => setImmediate(resolve)),
+      ),
+    );
+
+    const listener = listen(signals, userId.toString());
+
+    // One for the stream being open, and one for the change.
+    await calledTimes(listener, 2);
+  });
+
+  it("waits longer each time a stream opens and fails, until one reads", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const delays: number[] = [];
+    const signals = createSignals(
+      fakeStreams((attempt, read) =>
+        // The twelfth stream is read once before it fails.
+        attempt === 12 && read === 1 ? null : "open, then fail",
+      ),
+      async (delay, signal) => {
+        delays.push(delay);
+        // Holds the thirteenth attempt until the signals are closed.
+        if (delays.length === 13) await once(signal, "abort");
+      },
+    );
+    cleanUps.push(() => signals.close());
+
+    signals.subscribe("user", () => {});
+
+    await vi.waitFor(() => expect(delays).toHaveLength(13));
+    expect(delays).toEqual([
+      100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 30000, 30000,
+      // The stream that was read starts over.
+      100, 200,
+    ]);
+  });
+});
 
 describe("sync.changes", () => {
   it("sends an event straight away", async () => {
     const { signals } = testSignals();
-    const { client } = await account(signals, 7);
+    const { client } = await account(signals);
 
-    await expect((await changesOf(client))()).resolves.toEqual({ seq: 7 });
+    await expect((await changesOf(client))()).resolves.toBe("changed");
   });
 
-  it("reads the number once the Change Stream is open, so that no write is missed", async () => {
+  it("sends the first event only once the Change Stream is open", async () => {
     let open!: () => void;
     const opened = new Promise<void>((resolve) => (open = resolve));
-    const { client: gated, watch } = watching((stream) => {
+    const { client: gated } = watching((stream) => {
       const tryNext = stream.tryNext.bind(stream);
       stream.tryNext = async () => {
         await opened;
@@ -115,16 +219,15 @@ describe("sync.changes", () => {
       return stream;
     });
     const { signals } = testSignals(gated);
-    const { client, write } = await account(signals);
+    const { id, write } = await account(signals);
 
-    const next = await changesOf(client);
-    const first = next();
-    await vi.waitFor(() => expect(watch).toHaveBeenCalled());
+    const listener = listen(signals, id);
     // Too early for the stream to deliver it.
     await write();
+    expect(listener).not.toHaveBeenCalled();
     open();
 
-    await expect(first).resolves.toEqual({ seq: 1 });
+    await calledTimes(listener, 1);
   });
 
   it("sends an event for a write made as soon as the first one arrives", async () => {
@@ -136,17 +239,18 @@ describe("sync.changes", () => {
 
       await write();
 
-      await expect(next()).resolves.toEqual({ seq: 1 });
+      await expect(next()).resolves.toBe("changed");
     }
   });
 
   it("sends an event after a write commits, and none for a write that fails", async () => {
     const { signals } = testSignals();
-    const { id, client, write, syncSeq } = await account(signals);
-    const received = listen(signals, id);
-    await vi.waitFor(() => expect(received).toEqual([0]));
-    const next = await changesOf(client);
-    await next();
+    const { id, client, write } = await account(signals);
+    const other = await account(signals);
+    const listener = listen(signals, id);
+    const otherListener = listen(signals, other.id);
+    await calledTimes(listener, 1);
+    await calledTimes(otherListener, 1);
     const entry = () => ({
       id: new ObjectId().toString(),
       contentId: "content",
@@ -171,42 +275,39 @@ describe("sync.changes", () => {
         ],
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    await write();
-    await write();
+    // The stream delivers in order, so once this write arrives, an event for
+    // the failed one would have too.
+    await other.write();
+    await calledTimes(otherListener, 2);
+    expect(listener).toHaveBeenCalledTimes(1);
 
-    await vi.waitFor(async () =>
-      expect(received.at(-1)).toBe(await syncSeq()),
-    );
-    expect(received).toEqual([0, 1, 2]);
-    await expect(next()).resolves.toEqual({ seq: 2 });
+    await write();
+    await calledTimes(listener, 2);
   });
 
   it("doesn't send one user's events to another", async () => {
     const { signals } = testSignals();
     const one = await account(signals);
-    const other = await account(signals, 100);
-    const receivedByOne = listen(signals, one.id);
-    const receivedByOther = listen(signals, other.id);
-    await vi.waitFor(() => {
-      expect(receivedByOne).toEqual([0]);
-      expect(receivedByOther).toEqual([100]);
-    });
+    const other = await account(signals);
+    const oneListener = listen(signals, one.id);
+    const otherListener = listen(signals, other.id);
+    await calledTimes(oneListener, 1);
+    await calledTimes(otherListener, 1);
 
     await one.write();
     await other.write();
 
     // The stream delivers in order, so one's write has been handled by now.
-    await vi.waitFor(() => expect(receivedByOther).toContain(101));
-    expect(receivedByOne).toEqual([0, 1]);
-    expect(receivedByOther).toEqual([100, 101]);
+    await calledTimes(otherListener, 2);
+    expect(oneListener).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps only the latest of the events a client hasn't taken", async () => {
-    let send!: (seq: number) => void;
+  it("sends one event for several that the client hasn't taken", async () => {
+    let send!: () => void;
     const { client } = await account({
       subscribe: (_userId, listener) => {
         send = listener;
-        listener(1);
+        listener();
         return () => {};
       },
       close: async () => {},
@@ -214,13 +315,15 @@ describe("sync.changes", () => {
     const next = await changesOf(client);
     await next();
 
-    send(2);
-    send(3);
-    await expect(next()).resolves.toEqual({ seq: 3 });
+    send();
+    send();
+    await expect(next()).resolves.toBe("changed");
 
     const later = next();
-    send(4);
-    await expect(later).resolves.toEqual({ seq: 4 });
+    const waiting = new Promise((resolve) => setImmediate(resolve, "waiting"));
+    await expect(Promise.race([later, waiting])).resolves.toBe("waiting");
+    send();
+    await expect(later).resolves.toBe("changed");
   });
 
   describe("over a WebSocket", () => {
@@ -256,7 +359,7 @@ describe("sync.changes", () => {
       const { client } = await connect(signals);
 
       for await (const event of await client.sync.changes()) {
-        expect(event).toEqual({ seq: 0 });
+        expect(event).toBe("changed");
         expect(listeners()).toBe(1);
         break;
       }
@@ -300,84 +403,62 @@ describe("sync.changes", () => {
       });
       const { signals } = testSignals(client);
       const one = await account(signals);
-      const other = await account(signals, 100);
-      const receivedByOne = listen(signals, one.id);
-      const receivedByOther = listen(signals, other.id);
-      await vi.waitFor(() => {
-        expect(receivedByOne).toEqual([0]);
-        expect(receivedByOther).toEqual([100]);
-      });
+      const other = await account(signals);
+      const oneListener = listen(signals, one.id);
+      const otherListener = listen(signals, other.id);
+      await calledTimes(oneListener, 1);
+      await calledTimes(otherListener, 1);
 
       await streams[0].close();
       // No stream is open to deliver this one.
       await one.write();
       reopen();
 
-      await vi.waitFor(() => {
-        expect(receivedByOne).toEqual([0, 1]);
-        expect(receivedByOther).toEqual([100, 100]);
-      });
+      await calledTimes(oneListener, 2);
+      await calledTimes(otherListener, 2);
       expect(watch).toHaveBeenCalledTimes(2);
       expect(consoleError).toHaveBeenCalledTimes(1);
 
       await one.write();
-      await vi.waitFor(() => expect(receivedByOne).toEqual([0, 1, 2]));
+      await calledTimes(oneListener, 3);
     });
 
     it("still sends a first event if it can't be opened, and keeps trying", async () => {
-      silenceErrors();
+      const consoleError = silenceErrors();
       let allowed = false;
       const { client, watch } = watching((stream) => {
         if (!allowed) {
-          stream.tryNext = () => Promise.reject(new Error("Not authorized"));
+          stream.tryNext = () =>
+            Promise.reject(new Error("Not authorized on secret-marker"));
         }
         return stream;
       });
       const { signals } = testSignals(client);
-      const one = await account(signals, 5);
-      const later = await account(signals, 9);
+      const one = await account(signals);
+      const later = await account(signals);
 
-      const receivedByOne = listen(signals, one.id);
-      await vi.waitFor(() => expect(receivedByOne).toEqual([5]));
+      const oneListener = listen(signals, one.id);
+      await calledTimes(oneListener, 1);
       // Subscribing between two attempts.
-      const receivedByLater = listen(signals, later.id);
-      await vi.waitFor(() => expect(receivedByLater).toEqual([9]));
+      const laterListener = listen(signals, later.id);
+      await calledTimes(laterListener, 1);
       await vi.waitFor(() => expect(watch.mock.calls.length).toBeGreaterThan(2));
       // Failed attempts don't repeat the first event.
-      expect(receivedByOne).toEqual([5]);
+      expect(oneListener).toHaveBeenCalledTimes(1);
+      // Only what kind of error it was is logged.
+      expect(consoleError).toHaveBeenCalled();
+      expect(inspect(consoleError.mock.calls)).not.toContain("secret-marker");
 
       allowed = true;
       await vi.waitFor(
         () => {
-          expect(receivedByOne).toEqual([5, 5]);
-          expect(receivedByLater).toEqual([9, 9]);
+          expect(oneListener).toHaveBeenCalledTimes(2);
+          expect(laterListener).toHaveBeenCalledTimes(2);
         },
         { timeout: 5000 },
       );
       await one.write();
-      await vi.waitFor(() => expect(receivedByOne).toEqual([5, 5, 6]));
-    });
-
-    it("reads a number again if that fails", async () => {
-      silenceErrors();
-      let failures = 1;
-      const collection = mongoClient.db().collection("User");
-      const { signals } = testSignals({
-        db: () => ({
-          collection: () => ({
-            watch: collection.watch.bind(collection),
-            findOne: async (...args: Parameters<typeof collection.findOne>) => {
-              if (failures-- > 0) throw new Error("database is down");
-              return collection.findOne(...args);
-            },
-          }),
-        }),
-      } as unknown as MongoClient);
-      const { id } = await account(signals, 3);
-
-      const received = listen(signals, id);
-
-      await vi.waitFor(() => expect(received).toEqual([3]));
+      await calledTimes(oneListener, 3);
     });
   });
 });

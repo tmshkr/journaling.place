@@ -25,7 +25,7 @@ const unsubscribe = vi.hoisted(() => vi.fn());
 vi.mock("./sync/signals.ts", () => ({
   createSignals: () => ({
     subscribe: (_userId, listener) => {
-      listener(7);
+      listener();
       return unsubscribe;
     },
   }),
@@ -126,13 +126,13 @@ describe("/orpc", () => {
   });
 
   it("streams events until the client stops", async () => {
-    const events: { seq: number }[] = [];
+    const events: string[] = [];
     for await (const event of await connect().sync.changes()) {
       events.push(event);
       break;
     }
 
-    expect(events).toEqual([{ seq: 7 }]);
+    expect(events).toEqual(["changed"]);
     await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalled());
   });
 
