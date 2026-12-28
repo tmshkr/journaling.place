@@ -156,6 +156,10 @@ model Journal {
   stampedIv     Bytes?
   stampedStatus JournalStatus?
 
+  // The server's time of the last write. `updatedAt` can be a device's time
+  // from before a client's last sync, which would then miss the entry.
+  writtenAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
 

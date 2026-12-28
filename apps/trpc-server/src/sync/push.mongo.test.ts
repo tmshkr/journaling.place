@@ -93,6 +93,7 @@ describe("sync.push", () => {
       version: 1,
       syncSeq: 1,
       contentId: "first",
+      writtenAt: expect.any(Date),
     });
   });
 
@@ -400,6 +401,41 @@ describe("sync.push", () => {
     expect(await find(good.id)).toBeNull();
     expect(await find(bad.id)).toBeNull();
     expect(await syncSeqOf(user._id)).toBeUndefined();
+  });
+
+  it("saves a large entry, and sends it back as it was", async () => {
+    const { push, pull } = await account();
+    const ciphertext = Buffer.alloc(6 * 1024 * 1024, "image").toString(
+      "base64",
+    );
+    expect(ciphertext.length).toBe(8 * 1024 * 1024);
+
+    await push(create(newEntry({ ciphertext })));
+
+    const [saved] = await pull();
+    // Not toEqual, which would print all of it on failure.
+    expect(saved.ciphertext === ciphertext).toBe(true);
+  });
+
+  it("gives a trashed entry without trashedAt its updatedAt", async () => {
+    const { push } = await account();
+    const entry = newEntry({ status: "TRASHED" });
+
+    await push(create(entry));
+
+    expect((await find(entry.id)).trashedAt).toEqual(
+      new Date(entry.updatedAt),
+    );
+  });
+
+  // What pull sends for an entry of a user without a salt.
+  it("refuses an entry with an empty salt as STALE_KEY", async () => {
+    const { push } = await account();
+
+    await expect(push(create(newEntry({ salt: "" })))).rejects.toMatchObject({
+      code: "CONFLICT",
+      data: { reason: "STALE_KEY" },
+    });
   });
 
   it("limits a future updatedAt to the server's time", async () => {

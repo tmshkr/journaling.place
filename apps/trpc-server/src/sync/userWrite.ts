@@ -35,6 +35,7 @@ export interface JournalDocument {
   contentId?: string;
   stampedIv?: Binary;
   stampedStatus?: JournalStatus;
+  writtenAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

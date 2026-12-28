@@ -1,3 +1,4 @@
+import { syncEntrySchema } from "common/sync/schemas.ts";
 import { Binary, ObjectId } from "mongodb";
 import { describe, expect, it } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
@@ -104,6 +105,16 @@ describe("sync.pull", () => {
         },
       ],
     });
+  });
+
+  it("sends an empty salt for a user who has none", async () => {
+    const user = await createUser();
+    await insertJournal(user._id);
+
+    const page = await createClient(user).sync.pull({ after: 0, limit: 100 });
+
+    expect(page.salt).toBeNull();
+    expect(syncEntrySchema.parse(page.entries[0]).salt).toBe("");
   });
 
   it("includes deleted entries, without ciphertext, iv or prompt", async () => {

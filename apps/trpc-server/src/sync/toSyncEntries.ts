@@ -38,7 +38,7 @@ export async function toSyncEntries(
       status: entry.status,
       ciphertext: deleted ? null : toBase64(entry.ciphertext),
       iv: deleted ? null : toBase64(entry.iv),
-      // A user with entries but no salt has nothing to decrypt them with.
+      // Old data: without a salt there is nothing to decrypt the entry with.
       salt: salt ?? "",
       prompt: text ? { id: promptId!, text } : null,
       version: entry.version!,

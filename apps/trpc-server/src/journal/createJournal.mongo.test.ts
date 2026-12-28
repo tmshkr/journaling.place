@@ -35,6 +35,7 @@ describe("createJournal", () => {
       version: 1,
       syncSeq: 1,
       contentId: expect.any(String),
+      writtenAt: expect.any(Date),
     });
     expect((await users.findOne({ _id: user._id }))!.syncSeq).toBe(1);
   });

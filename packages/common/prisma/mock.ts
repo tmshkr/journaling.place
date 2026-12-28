@@ -73,6 +73,7 @@ prismaMock.journal.create.mockImplementation((args): any => {
     contentId: null,
     stampedIv: null,
     stampedStatus: null,
+    writtenAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };

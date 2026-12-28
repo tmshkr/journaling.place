@@ -19,13 +19,16 @@ export const getJournals = authorizedProcedure
     const { cursor, ts } = input;
     const take = 100;
     const nextTs = Date.now() - SYNC_OVERLAP;
+    const since = ts ? new Date(ts) : undefined;
 
     const journals = await prisma.journal.findMany({
       where: {
         authorId: user.id,
-        updatedAt: {
-          gt: ts ? new Date(ts) : undefined,
-        },
+        // A pushed edit can have an updatedAt from before `ts`, and entries
+        // from older code have no writtenAt.
+        ...(since && {
+          OR: [{ updatedAt: { gt: since } }, { writtenAt: { gt: since } }],
+        }),
       },
       take,
       skip: cursor ? 1 : 0,

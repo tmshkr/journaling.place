@@ -9,7 +9,14 @@ const objectId = z
   .regex(/^[0-9a-fA-F]{24}$/)
   .toLowerCase();
 const date = z.string().datetime();
-const bytes = z.string().min(1).base64();
+// Not zod's base64(), whose regex overflows the stack on a few million
+// characters, which an entry with a pasted image has.
+export const base64Schema = z
+  .string()
+  .refine(
+    (text) => text.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(text),
+    "Invalid base64",
+  );
 // Written out, because Prisma's enum would bring its client along.
 const status = z.enum([
   "ACTIVE",
@@ -22,10 +29,13 @@ export const syncEntrySchema = z.object({
   /** A random id for each version of the text. */
   contentId: z.string().min(1),
   status,
-  ciphertext: bytes.nullable(),
-  iv: bytes.nullable(),
-  /** The salt of the key that the text is encrypted with. */
-  salt: bytes,
+  ciphertext: base64Schema.nullable(),
+  iv: base64Schema.nullable(),
+  /**
+   * The salt of the key that the text is encrypted with. Empty on an entry
+   * pulled for a user who has no salt, which push refuses as stale.
+   */
+  salt: z.union([base64Schema, z.literal("")]),
   prompt: z.object({ id: objectId, text: z.string() }).nullable(),
   version: z.number().int().nonnegative(),
   trashedAt: date.nullable(),

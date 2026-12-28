@@ -1,5 +1,9 @@
 import { ORPCError } from "@orpc/server";
-import { pushRowSchema, type PushRow } from "common/sync/schemas.ts";
+import {
+  base64Schema,
+  pushRowSchema,
+  type PushRow,
+} from "common/sync/schemas.ts";
 import { Binary, type MongoClient, ObjectId } from "mongodb";
 import { z } from "zod";
 import { authorizedProcedure } from "../index.ts";
@@ -20,7 +24,7 @@ import {
 export const push = authorizedProcedure
   .input(
     z.object({
-      salt: z.string().base64(),
+      salt: base64Schema,
       rows: z
         .array(pushRowSchema)
         .max(20)
@@ -107,7 +111,9 @@ async function insertEntry(
 ) {
   const now = new Date();
   const updatedAt = notAfter(entry.updatedAt, now);
-  const trashedAt = trashedAtOf(entry, now);
+  const trashedAt =
+    trashedAtOf(entry, now) ??
+    (entry.status === "TRASHED" ? updatedAt : undefined);
   // The prompt may be gone, which mustn't keep the entry from being saved.
   const prompt =
     entry.status !== "DELETED" && entry.prompt

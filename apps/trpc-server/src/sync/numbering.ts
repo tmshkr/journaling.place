@@ -4,9 +4,9 @@ import type { Binary, ObjectId } from "mongodb";
 import type { JournalDocument, UserTransaction } from "./userWrite.ts";
 
 /**
- * Adds to a write what the entry looks like when it's numbered, so that a later
- * write by code that doesn't number entries can be told apart. Every write that
- * numbers an entry goes through this.
+ * Adds to a write the time, and what the entry looks like when it's numbered,
+ * so that a later write by code that doesn't number entries can be told apart.
+ * Every write that numbers an entry goes through this.
  *
  * `entry` is the entry as it was, for the values the write leaves alone.
  */
@@ -19,7 +19,12 @@ export function stamped<Fields extends Partial<JournalDocument>>(
     status: JournalStatus;
   };
   // Without an IV there's no stampedIv, rather than a null one.
-  return { ...fields, ...(iv && { stampedIv: iv }), stampedStatus: status };
+  return {
+    ...fields,
+    ...(iv && { stampedIv: iv }),
+    stampedStatus: status,
+    writtenAt: new Date(),
+  };
 }
 
 /**
