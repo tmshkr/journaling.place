@@ -61,16 +61,25 @@ export class FakeServer {
     const bytes = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
     const text = (data: ArrayBuffer | Uint8Array) =>
       Buffer.from(data as Uint8Array).toString("base64");
-    for (const entry of [...this.entries.values()]) {
-      if (!entry.ciphertext || !entry.iv) continue;
-      const plaintext = await decrypt(
-        bytes(entry.ciphertext),
-        bytes(entry.iv),
-        oldKey
-      );
-      const { ciphertext, iv } = await encrypt(plaintext, newKey);
-      this.write({ ...entry, ciphertext: text(ciphertext), iv: text(iv) });
-    }
+    // All at once, like the server's transaction: if anything is written while
+    // the entries are encrypted, this starts over.
+    let changed: SyncEntry[];
+    let seq: number;
+    do {
+      seq = this.seq;
+      changed = [];
+      for (const entry of [...this.entries.values()]) {
+        if (!entry.ciphertext || !entry.iv) continue;
+        const plaintext = await decrypt(
+          bytes(entry.ciphertext),
+          bytes(entry.iv),
+          oldKey
+        );
+        const { ciphertext, iv } = await encrypt(plaintext, newKey);
+        changed.push({ ...entry, ciphertext: text(ciphertext), iv: text(iv) });
+      }
+    } while (seq !== this.seq);
+    changed.forEach((entry) => this.write(entry));
     this.salt = newSalt;
     this.signal();
   }

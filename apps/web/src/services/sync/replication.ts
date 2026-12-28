@@ -246,6 +246,7 @@ async function replicate({
   let pulled: "nothing" | "a full page" | "the last page" = "nothing";
   let storageFailed = false;
 
+  const serverErrors = new WeakSet<object>();
   const refusals = new Refusals(db);
   // Ids of entries that have rows in `sent`.
   const withSentVersions = new Set<string>();
@@ -266,24 +267,43 @@ async function replicate({
     return work;
   }
 
-  /** Reports how a handler does. RxDB calls it again after it throws. */
-  function reporting<Args extends unknown[], Result>(
+  /** Calls the server. Its errors are reported as they are, for their codes. */
+  async function callServer<T>(call: () => Promise<T>) {
+    try {
+      return await untilEnding(call);
+    } catch (error) {
+      serverErrors.add(error as object);
+      throw error;
+    }
+  }
+
+  /**
+   * Makes a handler for RxDB that reports how it does, and is tried again until
+   * it succeeds. It never throws: RxDB would wait before its own retry, and if
+   * the database is closed during that, it waits for ever, and so would stop().
+   */
+  function retrying<Args extends unknown[], Result>(
     part: Part,
-    handler: (...args: Args) => Promise<Result>
+    handler: (...args: Args) => Promise<Result>,
+    /** Gives what to return when this ends first. */
+    onEnding: (...args: Args) => Result
   ) {
     const handle = async (...args: Args) => {
-      try {
-        const result = await handler(...args);
-        reportSuccess(part);
-        return result;
-      } catch (error) {
-        if (!signal.aborted) {
-          reportFailure(part, isRxError(error) ? storageError(error) : error);
+      while (!signal.aborted) {
+        try {
+          const result = await handler(...args);
+          reportSuccess(part);
+          return result;
+        } catch (error) {
+          if (signal.aborted) break;
+          const isReportable =
+            serverErrors.has(error as object) ||
+            error instanceof KeyChangedError;
+          reportFailure(part, isReportable ? error : storageError(error));
+          await wait(retryTime, signal);
         }
-        // Here and not in RxDB, whose wait can't be ended by stopping.
-        await wait(retryTime, signal);
-        throw error;
       }
+      return onEnding(...args);
     };
     return (...args: Args) => track(handle(...args));
   }
@@ -362,7 +382,7 @@ async function replicate({
     let checkpoint = after;
     let isLast = false;
     while (!isLast && entries.length < pageSize) {
-      const page = await untilEnding(() =>
+      const page = await callServer(() =>
         api.pull({ after: checkpoint, limit: SERVER_PULL_PAGE }, { signal })
       );
       entries.push(...page.entries);
@@ -442,7 +462,7 @@ async function replicate({
     // The server saves nothing if it refuses one, so the rest is sent again.
     while (rows.length) {
       try {
-        const { conflicts } = await untilEnding(() =>
+        const { conflicts } = await callServer(() =>
           api.push({ salt, rows }, { signal })
         );
         const conflicting = new Set(conflicts.map(({ id }) => id));
@@ -522,17 +542,27 @@ async function replicate({
 
   // ---- Running it ----
 
+  // Kept, because a database that closes no longer has it.
+  const { entries } = db;
   const replication = replicateRxCollection<LocalEntry, Checkpoint>({
     replicationIdentifier: "server",
-    collection: db.entries,
+    collection: entries,
     pull: {
       batchSize: PULL_PAGE,
-      handler: reporting("pull", pull),
+      handler: retrying("pull", pull, (checkpoint) => ({
+        documents: [],
+        checkpoint,
+      })),
       stream$: resyncs,
     },
-    push: { batchSize: PUSH_ROWS, handler: reporting("push", push) },
-    // The handlers wait before they throw.
-    retryTime: 1,
+    push: {
+      batchSize: PUSH_ROWS,
+      handler: retrying("push", push, () => {
+        // RxDB would take these entries as sent, unless it's canceled.
+        cancelNow();
+        return [];
+      }),
+    },
     // start() does this, because `refused` has to be read in between.
     autoStart: false,
     // Otherwise a tab also syncs whenever it's visible, whichever one leads.
@@ -541,8 +571,8 @@ async function replicate({
 
   replication.error$.subscribe((error) => {
     const { code, parameters } = error as Partial<RxError>;
-    // Those of the handlers have been reported, and start() throws its own.
-    if (parameters?.direction || code === "RC_START") return;
+    // start() throws it too.
+    if (code === "RC_START") return;
     // Another write came first, and RxDB deals with that.
     if (parameters?.writeError?.status === 409) return;
     if (signal.aborted) return;
@@ -554,12 +584,16 @@ async function replicate({
     track(forgetSentVersions(id)).catch(() => {});
   });
 
-  /** Resolves when RxDB has noted the results of every push so far. */
+  /**
+   * Resolves when RxDB has noted the results of every push so far. It says that
+   * it isn't pushing while it repeats a push that it couldn't note, so
+   * `pushedAt` counts too.
+   */
   function pushesAreNoted() {
     return new Promise<void>((resolve) => {
       const { up } = replication.internalReplicationState!.events.active;
       const subscription = up.subscribe((active) => {
-        if (active) return;
+        if (active || [...pushedAt.values()].includes(Infinity)) return;
         resolve();
         // Not yet assigned if it isn't active to begin with.
         queueMicrotask(() => subscription.unsubscribe());
@@ -613,10 +647,19 @@ async function replicate({
   function fail(error: unknown) {
     if (!signal.aborted) failure = { error };
     ending.abort();
+    // Or RxDB goes on as if there were no checkpoint.
+    cancelNow();
+  }
+
+  /**
+   * Keeps RxDB from noting anything more. Its own cancel() does that later, and
+   * finish() calls it.
+   */
+  function cancelNow() {
     const internal = replication.internalReplicationState;
     if (!internal || internal.events.canceled.getValue()) return;
-    // At once, or RxDB goes on as if there were no checkpoint. What waits for
-    // the push to finish has to be let go first, because it can't be canceled.
+    // What waits for the push to finish has to be let go first, because it
+    // can't be canceled.
     internal.events.active.up.next(false);
     void cancelRxStorageReplication(internal);
   }
@@ -640,8 +683,8 @@ async function replicate({
     await replication.cancel().catch(() => {});
     // After a failure, RxDB's queues don't include everything.
     while (pending.size) await Promise.all(pending);
-    const { pendingWrites } = db.entries
-      .storageInstance as WrappedRxStorageInstance<LocalEntry, any, any>;
+    const { pendingWrites } =
+      entries.storageInstance as WrappedRxStorageInstance<LocalEntry, any, any>;
     await Promise.allSettled(pendingWrites ?? []);
   }
 
@@ -774,11 +817,17 @@ async function toPushRow(
   }
   try {
     const text = await reencryptEntry({ ciphertext, iv, salt: entry.salt });
-    if (text.salt !== salt) throw new Error("The key changed during a push");
+    if (text.salt !== salt) throw new KeyChangedError();
     return row({ ciphertext: text.ciphertext, iv: text.iv });
   } catch (error) {
     if (isUndecryptable(error)) return "UNKNOWN_KEY";
     throw error;
+  }
+}
+
+class KeyChangedError extends Error {
+  constructor() {
+    super("The key changed during a push");
   }
 }
 

@@ -199,6 +199,9 @@ describe("sameVersion", () => {
     const context = "upstream-check-if-equal";
     expect(sameVersion(stored, dirty, context)).toBe(false);
     expect(sameVersion(dirty, dirty, context)).toBe(true);
+    // It was changed and undone after the dirty one was sent.
+    const later = { ...dirty, updatedAt: trashedAt };
+    expect(sameVersion(dirty, later, context)).toBe(false);
     expect(sameVersion(dirty, stored, context)).toBe(true);
   });
 

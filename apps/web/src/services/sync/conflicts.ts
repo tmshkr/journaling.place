@@ -14,7 +14,8 @@ type Stored = LocalEntry & { _deleted: boolean };
  * @param context What RxDB is about to do. Before it stores the server's copy
  *   it also has to see a difference in `version` and `dirty`, because storing
  *   that copy is what marks an entry as synced. For the same reason it has to
- *   send a change that was undone: the server then has it pulled again.
+ *   send a change that was undone: the server then has it pulled again. So a
+ *   dirty version only equals the very one that was pushed.
  */
 export function sameVersion(a: Stored, b: Stored, context: string) {
   const same =
@@ -24,7 +25,7 @@ export function sameVersion(a: Stored, b: Stored, context: string) {
     a._deleted === b._deleted;
   switch (context) {
     case "upstream-check-if-equal":
-      return same && (a.dirty || !b.dirty);
+      return same && (!b.dirty || (a.dirty && a.updatedAt === b.updatedAt));
     case "downstream-check-if-equal-1":
       return same && a.version === b.version && a.dirty === b.dirty;
     default:

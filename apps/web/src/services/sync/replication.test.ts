@@ -1,262 +1,37 @@
 import "fake-indexeddb/auto";
-import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ORPCError } from "@orpc/server";
-import type { SyncEntry } from "common/sync/schemas.ts";
-import { deriveKey, encrypt } from "../cipher";
+import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
+import { describe, expect, it, vi } from "vitest";
 import * as keyring from "../keyring";
-import {
-  type JournalDatabase,
-  type LocalEntry,
-  openDatabase,
-  removeDatabase,
-} from "./database";
-import { type Connection, FakeServer } from "./fakeServer";
+import { removeDatabase } from "./database";
+import { cryptoItems } from "./memoryStorage";
 import { startReplication } from "./replication";
+import {
+  deleteElsewhere,
+  dirtyIds,
+  editElsewhere,
+  failOnce,
+  failStorage,
+  gate,
+  ids,
+  key,
+  makeCurrent,
+  newKey,
+  onServer,
+  openSyncedTab,
+  openTab,
+  read,
+  refusals,
+  server,
+  setAsideTexts,
+  textOnServer,
+  trashElsewhere,
+  until,
+  untilClean,
+  userId,
+} from "./testSetup";
 
-const cryptoItems = vi.hoisted(() => new Map<string, unknown>());
-vi.mock("../localForage", () => ({
-  cryptoStore: {
-    getItem: async (name: string) => cryptoItems.get(name) ?? null,
-    setItem: async (name: string, value: unknown) =>
-      void cryptoItems.set(name, value),
-    removeItem: async (name: string) => void cryptoItems.delete(name),
-    keys: async () => [...cryptoItems.keys()],
-  },
-}));
-
-const base64 = (bytes: ArrayBuffer | Uint8Array) =>
-  Buffer.from(bytes as Uint8Array).toString("base64");
-
-async function newKey(password: string) {
-  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
-  const key = await deriveKey(password, saltBytes);
-  return { key, saltBytes, salt: base64(saltBytes) };
-}
-type Key = Awaited<ReturnType<typeof newKey>>;
-const makeCurrent = ({ key, saltBytes }: Key) =>
-  keyring.saveKey(key, saltBytes);
-
-let ids = 0;
-const newId = () => (++ids).toString(16).padStart(24, "0");
-
-let key: Key;
-let server: FakeServer;
-let userId: string;
-const running: { shutDown(): Promise<void> }[] = [];
-
-beforeEach(async () => {
-  vi.spyOn(console, "warn").mockImplementation(() => {});
-  cryptoItems.clear();
-  keyring.forgetKeys();
-  key = await newKey("password");
-  await makeCurrent(key);
-  server = new FakeServer(key.salt);
-  userId = newId();
-});
-
-afterEach(async () => {
-  try {
-    await Promise.all(running.splice(0).map((tab) => tab.shutDown()));
-  } finally {
-    vi.restoreAllMocks();
-  }
-});
-
-/** An entry as another device sends it to the server. */
-async function writtenElsewhere(
-  text: string,
-  fields: Partial<SyncEntry> = {}
-): Promise<SyncEntry> {
-  const { ciphertext, iv } = await encrypt(text, key.key);
-  const now = new Date().toISOString();
-  return {
-    id: newId(),
-    contentId: crypto.randomUUID(),
-    status: "ACTIVE",
-    ciphertext: base64(ciphertext),
-    iv: base64(iv),
-    salt: key.salt,
-    prompt: null,
-    version: 1,
-    trashedAt: null,
-    createdAt: now,
-    updatedAt: now,
-    ...fields,
-  };
-}
-
-/** Puts entries on the server, and returns their ids. */
-async function onServer(...texts: string[]) {
-  const written = await Promise.all(
-    texts.map((text) => writtenElsewhere(text))
-  );
-  written.forEach((entry) => server.write(entry));
-  return written.map(({ id }) => id);
-}
-
-async function editElsewhere(id: string, text: string) {
-  const { ciphertext, iv, contentId } = await writtenElsewhere(text);
-  server.write({ ...server.entries.get(id)!, ciphertext, iv, contentId });
-  server.signal();
-}
-
-function trashElsewhere(id: string) {
-  const trashedAt = new Date().toISOString();
-  server.write({ ...server.entries.get(id)!, status: "TRASHED", trashedAt });
-  server.signal();
-}
-
-function deleteElsewhere(id: string) {
-  server.write({
-    ...server.entries.get(id)!,
-    status: "DELETED",
-    ciphertext: null,
-    iv: null,
-  });
-  server.signal();
-}
-
-/** Opens the user's database, as a tab does, without syncing it yet. */
-async function openTab() {
-  const db = await openDatabase(userId);
-  const connection: Connection = {};
-  const pullsAfter = new Map<number, number>();
-  const on = { staleKey: vi.fn(), error: vi.fn() };
-  let replication: ReturnType<typeof startReplication> | undefined;
-
-  const tab = {
-    db,
-    connection,
-    on,
-    sync() {
-      const api = server.connect(connection);
-      replication = startReplication(
-        db,
-        {
-          push: api.push,
-          changes: api.changes,
-          async pull(input, options) {
-            const page = await api.pull(input, options);
-            pullsAfter.set(input.after, (pullsAfter.get(input.after) ?? 0) + 1);
-            return page;
-          },
-        },
-        on,
-        { retryTime: 10 }
-      );
-      return replication;
-    },
-    /** How often the page after a checkpoint has been pulled. */
-    pullsAfter: (checkpoint: number) => pullsAfter.get(checkpoint) ?? 0,
-    async shutDown() {
-      await replication?.stop();
-      await db.close();
-    },
-    find: async (id: string) =>
-      (await db.entries.findOne(id).exec())?.toMutableJSON(),
-    async create(text: string, fields: Partial<LocalEntry> = {}) {
-      const entry = await writtenElsewhere(text, { version: 0, ...fields });
-      await db.entries.insert({ ...entry, dirty: true });
-      return entry.id;
-    },
-    async change(id: string, fields: Partial<LocalEntry>) {
-      const doc = await db.entries.findOne(id).exec();
-      await doc!.incrementalPatch({
-        ...fields,
-        dirty: true,
-        updatedAt: new Date().toISOString(),
-      });
-    },
-    edit: async (id: string, text: string) =>
-      tab.change(id, await keyring.encryptEntry(text)),
-    trash: (id: string) =>
-      tab.change(id, {
-        status: "TRASHED",
-        trashedAt: new Date().toISOString(),
-      }),
-    restore: (id: string) =>
-      tab.change(id, { status: "ACTIVE", trashedAt: null }),
-  };
-  running.push(tab);
-  return tab;
-}
-
-async function openSyncedTab() {
-  const tab = await openTab();
-  const { firstPull } = tab.sync();
-  await firstPull;
-  return tab;
-}
-
-const read = (entry?: {
-  ciphertext: string | null;
-  iv: string | null;
-  salt: string;
-}) =>
-  entry?.ciphertext
-    ? keyring.decryptEntry(entry as Parameters<typeof keyring.decryptEntry>[0])
-    : undefined;
-const textOnServer = (id: string) => read(server.entries.get(id));
-
-const setAsideTexts = async (db: JournalDatabase) =>
-  Promise.all(
-    (await db.setAside.find().exec()).map((row) => read(row.toJSON().entry))
-  );
-const dirtyIds = async (db: JournalDatabase) =>
-  (await db.entries.find({ selector: { dirty: true } }).exec()).map(
-    ({ id }) => id
-  );
-const refusals = async (db: JournalDatabase) =>
-  (await db.refused.find().exec()).map((row) => row.toMutableJSON());
-
-const until = (check: () => unknown) =>
-  vi.waitFor(check, { interval: 5, timeout: 4000 });
-const untilClean = (db: JournalDatabase) =>
-  until(async () => expect(await dirtyIds(db)).toEqual([]));
-
-/** A promise to wait at, and the function that lets everyone through. */
-function gate() {
-  let open = () => {};
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  let reach = () => {};
-  const reached = new Promise<void>((resolve) => (reach = resolve));
-  return {
-    open,
-    reached,
-    wait() {
-      reach();
-      return opened;
-    },
-  };
-}
-
-type StorageMethod = "query" | "findDocumentsById" | "bulkWrite";
-
-/** Makes calls of a storage method fail for as long as `shouldFail` says so. */
-function failStorage(
-  method: StorageMethod,
-  shouldFail: (collection: string, ...args: any[]) => boolean
-) {
-  const original = RxStorageInstanceDexie.prototype[method] as Function;
-  return vi
-    .spyOn(RxStorageInstanceDexie.prototype, method)
-    .mockImplementation(function (this: any, ...args: any[]) {
-      return shouldFail(this.collectionName, ...args)
-        ? Promise.reject(new DOMException("Lost", "UnknownError"))
-        : original.apply(this, args);
-    });
-}
-
-/** Like failStorage(), but only the first of the calls that match fails. */
-function failOnce(...[method, matches]: Parameters<typeof failStorage>) {
-  let failed = false;
-  failStorage(method, (...args) => {
-    if (failed || !matches(...args)) return false;
-    return (failed = true);
-  });
-  return { hasFailed: () => failed };
-}
+vi.mock("../localForage", () => import("./memoryStorage"));
 
 describe("pulling", () => {
   it("pulls 250 entries and marks them clean", async () => {
@@ -982,6 +757,62 @@ describe("a pull and a push at the same time", () => {
     await untilClean(tab.db);
     expect(await read(await tab.find(id))).toBe("edited");
   });
+
+  // RxDB repeats a push that it couldn't note, and says meanwhile that it isn't
+  // pushing.
+  it("waits for a push that is repeated, instead of pulling over and over", async () => {
+    const tab = await openTab();
+    const { pull, push } = server.connect(tab.connection);
+    const pulling = gate();
+    const replies = [gate(), gate(), gate()];
+    let pulls = 0;
+    let pushes = 0;
+    const noted: string[] = [];
+    failStorage("bulkWrite", (_collection, _rows, context) => {
+      if (context !== "replication-up-write-meta") return false;
+      noted.push(context);
+      return noted.length === 2;
+    });
+
+    await tab.create("first");
+    const { stop } = startReplication(
+      tab.db,
+      {
+        async pull(input, options) {
+          await pulling.wait();
+          // So that the test fails instead of never ending.
+          if (++pulls > 20) return new Promise<never>(() => {});
+          return pull(input, options);
+        },
+        async push(input, options) {
+          const reply = replies[pushes++];
+          const result = await push(input, options);
+          await reply?.wait();
+          return result;
+        },
+        // No changes, which would have RxDB say that it's pushing.
+        changes: () => new Promise<never>(() => {}),
+      },
+      tab.on
+    );
+    await replies[0].reached;
+    await pulling.reached;
+    // Each of these has RxDB push once more, though one push sends them all.
+    await tab.create("second");
+    await tab.create("third");
+    replies[0].open();
+    await replies[1].reached;
+    replies[1].open();
+    await replies[2].reached;
+    expect(noted).toHaveLength(2);
+
+    pulling.open();
+    await until(() => expect(pulls).toBeGreaterThan(0));
+    replies[2].open();
+    await untilClean(tab.db);
+    expect(pulls).toBeLessThan(5);
+    await stop();
+  });
 });
 
 describe("storage that fails", () => {
@@ -1075,6 +906,53 @@ describe("storage that fails", () => {
     reply.open();
   });
 
+  it.each([
+    {
+      what: "noting what it sends",
+      method: "bulkWrite",
+      matches: (collection: string) => collection === "sent",
+    },
+    {
+      what: "handling a page",
+      method: "findDocumentsById",
+      matches: (collection: string, ids: any) =>
+        isMeta(collection) && !/^(up|down)/.test(ids[0]),
+    },
+  ] as const)(
+    "reports a failure while $what like any other",
+    async ({ method, matches }) => {
+      const [id] = await onServer("original");
+      const tab = await openSyncedTab();
+      await tab.db.requestIdlePromise();
+      const failure = failOnce(method, matches);
+      if (method === "bulkWrite") await tab.create("local");
+      else await editElsewhere(id, "theirs");
+      await until(() => expect(failure.hasFailed()).toBe(true));
+      await until(() => expect(tab.on.error).toHaveBeenCalled());
+      expect(tab.on.error.mock.calls[0]).toEqual([reported]);
+      await expectItSyncs(tab);
+    }
+  );
+
+  // RxDB then still takes the server's version to be the one that was pushed.
+  it("sends a later change if it failed to note that an entry is synced", async () => {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    const failure = failOnce(
+      "bulkWrite",
+      (_collection, _rows, context) => context === "replication-down-write-meta"
+    );
+    await tab.edit(id, "edited");
+    await until(() => expect(failure.hasFailed()).toBe(true));
+    await untilClean(tab.db);
+    await until(() => expect(tab.on.error).toHaveBeenLastCalledWith(null));
+
+    // To the status it already has, as when a trash is undone at once.
+    await tab.restore(id);
+    await untilClean(tab.db);
+    expect(await textOnServer(id)).toBe("edited");
+  });
+
   it("still stops, and reports a stale key, after one failure", async () => {
     const [id] = await onServer("original");
     const tab = await openSyncedTab();
@@ -1160,6 +1038,81 @@ describe("storage that fails", () => {
       [new Error("Storing entries failed: QuotaExceededError")],
       [null],
     ]);
+  });
+});
+
+describe("a database that closes while a call waits for its reply", () => {
+  /** A tab whose pull or push, or both, never get a reply. */
+  async function waitingTab({ pull = false, push = false }) {
+    const tab = await openSyncedTab();
+    const pulling = gate();
+    const pushing = gate();
+    if (pull) {
+      tab.connection.beforePull = pulling.wait;
+      server.signal();
+      await pulling.reached;
+    }
+    if (push) {
+      tab.connection.beforePushReply = pushing.wait;
+      await tab.create("waiting");
+      await pushing.reached;
+    }
+    return tab;
+  }
+
+  const cases = [
+    { what: "closed during a pull", waiting: { pull: true }, end: "close" },
+    { what: "closed during a push", waiting: { push: true }, end: "close" },
+    {
+      what: "removed during both",
+      waiting: { pull: true, push: true },
+      end: "remove",
+    },
+  ] as const;
+
+  it.each(cases)("lets stop() resolve afterwards ($what)", async (test) => {
+    const tab = await waitingTab(test.waiting);
+    await tab.db[test.end]();
+    await tab.stop();
+    expect(tab.on.error).not.toHaveBeenCalled();
+  });
+
+  it.each(cases)("lets a stop() before it resolve ($what)", async (test) => {
+    const tab = await waitingTab(test.waiting);
+    const stopped = tab.stop();
+    await tab.db[test.end]();
+    await stopped;
+    expect(tab.on.error).not.toHaveBeenCalled();
+  });
+
+  it("keeps an edit whose push it gives up", async () => {
+    const tab = await openTab();
+    tab.connection.offline = true;
+    const id = await tab.create("written offline");
+    tab.connection.offline = false;
+    const { pull, changes } = server.connect(tab.connection);
+    const pushing = gate();
+    const push = () => pushing.wait() as Promise<never>;
+    const { stop } = startReplication(tab.db, { pull, changes, push }, tab.on);
+    await pushing.reached;
+    await Promise.all([tab.db.close(), stop()]);
+
+    const restarted = await openSyncedTab();
+    await untilClean(restarted.db);
+    expect(await textOnServer(id)).toBe("written offline");
+  });
+
+  it("still reports a stale key", async () => {
+    const tab = await openTab();
+    await tab.create("with the old key");
+    // What RxDB's wait before a retry is like if the database closes during it.
+    vi.spyOn(tab.db.entries, "promiseWait").mockReturnValue(
+      new Promise(() => {})
+    );
+    tab.connection.beforePull = gate().wait;
+    server.salt = (await newKey("new password")).salt;
+    tab.sync();
+    await until(() => expect(tab.on.staleKey).toHaveBeenCalledOnce());
   });
 });
 
