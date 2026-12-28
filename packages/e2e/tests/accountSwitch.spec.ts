@@ -38,14 +38,26 @@ test.afterEach(async () => {
   for (const context of contexts.splice(0)) await context.close();
 });
 
-// The server allows 20 sign-ins a minute from one address, and only starts to
-// count again after a minute without any. These tests use most of them, which
-// would leave too few for the next file.
-test.afterAll(async () => {
-  test.setTimeout(90 * 1000);
-  await mongoClient?.close();
-  await new Promise((resolve) => setTimeout(resolve, 61 * 1000));
-});
+test.afterAll(() => mongoClient?.close());
+
+/** An address that is reserved for documentation (RFC 5737). */
+const OWN_ADDRESS = "192.0.2.1";
+
+/**
+ * The server allows 20 sign-ins a minute from one address, and only starts to
+ * count again after a minute without any. These tests need most of them, so
+ * they come from an address of their own, to leave enough for the other files.
+ * That only works on the Docker test stack, the one with a Mailpit: a deployed
+ * app gets this header from Cloudflare.
+ */
+async function useOwnAddress(context: BrowserContext) {
+  if (!MAILPIT_URL) return;
+  await context.route("**", (route) =>
+    route.fallback({
+      headers: { ...route.request().headers(), "cf-connecting-ip": OWN_ADDRESS },
+    })
+  );
+}
 
 const journals = () => mongoClient.db().collection("Journal");
 const users = () => mongoClient.db().collection("User");
@@ -65,6 +77,7 @@ const passwordInput = (page: Page) => page.locator("#password");
 async function openDevice(browser: Browser) {
   const context = await newSignedOutContext(browser);
   contexts.push(context);
+  await useOwnAddress(context);
   await makeSyncBlockable(context);
   const page = await context.newPage();
   await signIn(page, mongoClient);
@@ -373,4 +386,92 @@ test("every open tab asks for a password that was changed elsewhere, until one h
   await enterJournalPassword(otherTab, { saveSession: false });
   await expect(passwordInput(page)).toHaveCount(0);
   await expect(status(page, "succeeded")).toBeVisible();
+});
+
+test("closing the tab while logging out still removes the keys, if the session ended", async ({
+  browser,
+}) => {
+  const page = await openDevice(browser);
+  const context = page.context();
+  const text = `before closing the tab ${Date.now()}`;
+  await waitUntilOnServer(await writeEntry(page, text));
+
+  /** Logs out, and closes the tab before it has the server's answer. */
+  async function closeWhileLoggingOut(tab: Page, { isSent }: { isSent: boolean }) {
+    const asked = new Promise<void>((resolve) =>
+      tab.route("**/api/auth/sign-out", async (route) => {
+        if (isSent) await route.fetch();
+        resolve();
+      })
+    );
+    await clickLogOut(tab);
+    await asked;
+    await tab.close();
+  }
+
+  // The server never gets the request, so the user is still logged in.
+  await closeWhileLoggingOut(page, { isSent: false });
+  const nextTab = await context.newPage();
+  await nextTab.goto("/journal");
+  await expect(listed(nextTab, text)).toHaveCount(1);
+  expect(await storedKeys(nextTab)).not.toEqual([]);
+
+  await closeWhileLoggingOut(nextTab, { isSent: true });
+  const lastTab = await context.newPage();
+  await lastTab.goto("/");
+  await expect(signedOutPage(lastTab)).toBeVisible();
+  await expect.poll(() => storedKeys(lastTab)).toEqual([]);
+});
+
+test("a tab that is too busy to answer may have text, which the user is told", async ({
+  browser,
+}) => {
+  const page = await openDevice(browser);
+  const busyTab = await page.context().newPage();
+  await busyTab.goto("/new");
+  await expect(status(busyTab, "succeeded")).toBeVisible();
+  const text = `typed in a busy tab ${Date.now()}`;
+  await typeInEditor(busyTab, text);
+  // Before the text is stored, and for longer than the other tab waits.
+  await busyTab.evaluate(() => {
+    setTimeout(() => {
+      const end = performance.now() + 15_000;
+      while (performance.now() < end);
+    });
+  });
+
+  await clickLogOut(page);
+  const warning = modal(page, "LogoutWarning");
+  await expect(warning).toContainText("Another tab may have unsaved text", {
+    timeout: 14_000,
+  });
+  await page.getByRole("button", { name: "Stay logged in" }).click();
+
+  // Nothing is lost, and it can be written in again.
+  await expect(busyTab.locator(".ql-editor")).toHaveAttribute(
+    "contenteditable",
+    "true",
+    { timeout: 25_000 }
+  );
+  await navigate(busyTab, "/journal");
+  await expect(listed(busyTab, text)).toHaveCount(1);
+});
+
+test("Back after a logout doesn't lead to a page that it closed", async ({
+  browser,
+}) => {
+  const page = await openDevice(browser);
+  const otherTab = await page.context().newPage();
+  for (const path of ["/journal", "/settings"]) {
+    await otherTab.goto(path);
+    await expect(status(otherTab, "succeeded")).toBeVisible();
+  }
+  await clickLogOut(page);
+  for (const tab of [page, otherTab]) {
+    await expect(signedOutPage(tab)).toBeVisible({ timeout: 15_000 });
+  }
+  await otherTab.goBack();
+  await expect(signedOutPage(otherTab)).toBeVisible();
+  await otherTab.goForward();
+  await expect(signedOutPage(otherTab)).toBeVisible();
 });
