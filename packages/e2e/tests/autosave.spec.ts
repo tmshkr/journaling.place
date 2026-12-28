@@ -172,5 +172,7 @@ test("an entry is only deleted from the trash, along with its last edit", async 
     .findOne({ _id: new ObjectId(path.split("/").pop()) });
   await mongoClient.close();
   expect(entry?.status).toBe("DELETED");
-  expect(entry?.ciphertext).toBeNull();
+  // Absent, or null as older code leaves them.
+  expect(entry?.ciphertext ?? null).toBeNull();
+  expect(entry?.iv ?? null).toBeNull();
 });
