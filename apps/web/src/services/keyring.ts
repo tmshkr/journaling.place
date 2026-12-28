@@ -24,6 +24,8 @@ let current: { key: CryptoKey; salt: string } | null = null;
 
 const ITEM_PREFIX = "keyring:";
 const itemName = (salt: string) => ITEM_PREFIX + salt;
+// Marks a key whose password change the server hasn't confirmed.
+const pendingName = (salt: string) => "pending:" + salt;
 const toBase64 = (bytes: ArrayBuffer | Uint8Array) =>
   Buffer.from(bytes as Uint8Array).toString("base64");
 const fromBase64 = (text: string) =>
@@ -38,10 +40,29 @@ export async function addKey(salt: string, key: CryptoKey) {
   keys.set(salt, key);
 }
 
-async function writeCurrentKey(salt: string, key: CryptoKey) {
+/**
+ * Stores the key of a password change before the server is asked for it, so that
+ * it isn't lost if the reply is. No tab drops it until it's adopted or
+ * discarded.
+ */
+export async function addPendingKey(salt: string, key: CryptoKey) {
+  // First, so that no tab finds the key without it.
+  await cryptoStore.setItem(pendingName(salt), true);
+  await addKey(salt, key);
+}
+
+/** Removes the key of a password change that the server has refused. */
+export async function discardPendingKey(salt: string) {
+  keys.delete(salt);
+  await cryptoStore.removeItem(itemName(salt));
+  await cryptoStore.removeItem(pendingName(salt));
+}
+
+async function storeAsCurrent(salt: string, key: CryptoKey) {
   await cryptoStore.setItem("key", key);
   await cryptoStore.setItem("salt", fromBase64(salt));
-  current = { key, salt };
+  // Last, so that at any time either this or the salt protects the key.
+  await cryptoStore.removeItem(pendingName(salt));
 }
 
 /** The salt of the stored current key in base64, or null if there is none. */
@@ -59,16 +80,28 @@ async function keepStoredKey() {
   const salt = await getStoredSalt();
   const key = await cryptoStore.getItem<CryptoKey>("key");
   if (!salt || !key || salt !== (await getStoredSalt())) return;
-  if (!(await cryptoStore.getItem(itemName(salt)))) await addKey(salt, key);
+  if (!(await isKeyStored(salt))) await addKey(salt, key);
+}
+
+/**
+ * The salts of the stored keys, except those that a password change has added
+ * and that aren't confirmed.
+ */
+async function listStoredSalts() {
+  const names = await cryptoStore.keys();
+  const items = new Set(names);
+  return names
+    .filter((name) => name.startsWith(ITEM_PREFIX))
+    .map((name) => name.slice(ITEM_PREFIX.length))
+    .filter((salt) => !items.has(pendingName(salt)));
 }
 
 /** Reads every stored key, without making one current. */
 export async function loadKeys() {
   await keepStoredKey();
-  for (const name of await cryptoStore.keys()) {
-    if (!name.startsWith(ITEM_PREFIX)) continue;
-    const key = await cryptoStore.getItem<CryptoKey>(name);
-    if (key) keys.set(name.slice(ITEM_PREFIX.length), key);
+  for (const salt of await listStoredSalts()) {
+    const key = await cryptoStore.getItem<CryptoKey>(itemName(salt));
+    if (key) keys.set(salt, key);
   }
 }
 
@@ -84,7 +117,8 @@ export async function saveKey(key: CryptoKey, salt: Uint8Array) {
   await keepStoredKey();
   // First, so that the salt has its key before another tab can read it.
   await addKey(saltText, key);
-  await writeCurrentKey(saltText, key);
+  await storeAsCurrent(saltText, key);
+  current = { key, salt: saltText };
   return saltText;
 }
 
@@ -106,6 +140,11 @@ export function getCurrentKey() {
 /** The salt of the current key in base64, or null if no key is current. */
 export function currentSalt() {
   return current?.salt ?? null;
+}
+
+/** Whether any tab has stored a key for the salt. */
+export async function isKeyStored(salt: string) {
+  return !!(await cryptoStore.getItem(itemName(salt)));
 }
 
 export function hasKeyFor(salt: string) {
@@ -131,12 +170,22 @@ export async function encryptEntry(plaintext: string) {
 }
 
 /**
+ * A key that another tab may have added. It isn't added to the ones in memory,
+ * so that hasKeyFor() still tells that this tab has to look for the current key.
+ */
+async function findStoredKey(salt: string) {
+  // After forgetKeys() nothing may be decrypted any more.
+  if (!keys.size) return null;
+  return cryptoStore.getItem<CryptoKey>(itemName(salt)).catch(() => null);
+}
+
+/**
  * Decrypts an entry with the key for its salt.
  *
  * @throws UnknownKeyError if there is no key for its salt.
  */
 export async function decryptEntry({ ciphertext, iv, salt }: EncryptedEntry) {
-  const key = keys.get(salt);
+  const key = keys.get(salt) ?? (await findStoredKey(salt));
   if (!key) throw new UnknownKeyError();
   return decrypt(fromBase64(ciphertext), fromBase64(iv), key);
 }
@@ -174,36 +223,85 @@ export async function addPreviousPassword(
   return true;
 }
 
+interface AdoptOptions {
+  /** Whether something newer decides about the key now. */
+  isOvertaken?(): boolean;
+}
+
 /**
  * Makes the stored key for a salt the current one, for example because another
  * tab added it.
  *
- * @returns False if no key is stored for the salt.
+ * @returns False if no key is stored for the salt, or if this was overtaken.
  */
-export async function adoptKeyFor(salt: string) {
+export async function adoptKeyFor(
+  salt: string,
+  { isOvertaken = () => false }: AdoptOptions = {}
+) {
   await keepStoredKey();
   const key = await cryptoStore.getItem<CryptoKey>(itemName(salt));
-  if (!key) return false;
-  keys.set(salt, key);
+  const storedSalt = await getStoredSalt();
+  if (!key || isOvertaken()) return false;
   // Writing what's already stored could undo a change or a logout that another
   // tab is making.
-  if ((await getStoredSalt()) === salt) current = { key, salt };
-  else await writeCurrentKey(salt, key);
+  if (storedSalt !== salt) await storeAsCurrent(salt, key);
+  if (isOvertaken()) return false;
+  keys.set(salt, key);
+  current = { key, salt };
   return true;
 }
 
-/** Removes the keys that no entry needs, except the current one. */
+/** Whether any key is stored that dropUnusedKeys() could remove. */
+export async function hasEarlierKeys() {
+  const storedSalt = await getStoredSalt();
+  return (await listStoredSalts()).some((salt) => salt !== storedSalt);
+}
+
+/**
+ * Removes the keys that no entry needs, except the current one and those of
+ * password changes that aren't confirmed.
+ *
+ * @returns The keys that were removed, by salt, for restoreKeys().
+ */
 export async function dropUnusedKeys(saltsInUse: Set<string>) {
-  const names = await cryptoStore.keys();
+  const dropped = new Map<string, CryptoKey>();
+  const storedSalts = await listStoredSalts();
   // Another tab may have made a different key current. Read after listing, so
   // that a key it added before the list was made is known to be in use.
   const storedSalt = await getStoredSalt();
-  for (const name of names) {
-    if (!name.startsWith(ITEM_PREFIX)) continue;
-    const salt = name.slice(ITEM_PREFIX.length);
+  for (const salt of storedSalts) {
+    const key = await cryptoStore.getItem<CryptoKey>(itemName(salt));
     if (saltsInUse.has(salt)) continue;
     if (salt === storedSalt || salt === currentSalt()) continue;
-    await cryptoStore.removeItem(name);
+    if (key) dropped.set(salt, key);
+    await cryptoStore.removeItem(itemName(salt));
     keys.delete(salt);
   }
+  return dropped;
+}
+
+/** Puts back those of the dropped keys that turn out to be in use. */
+export async function restoreKeys(
+  dropped: Map<string, CryptoKey>,
+  saltsInUse: Set<string>
+) {
+  for (const [salt, key] of dropped) {
+    if (saltsInUse.has(salt)) await storeAgain(salt, key);
+  }
+}
+
+/**
+ * Stores the key for a salt again if another tab has dropped it. That tab can't
+ * know that this one still encrypts with it, so call this for everything that
+ * is encrypted and stored.
+ */
+export async function keepKeyStored(salt: string) {
+  const key = keys.get(salt);
+  if (key) await storeAgain(salt, key);
+}
+
+async function storeAgain(salt: string, key: CryptoKey) {
+  if (await isKeyStored(salt)) return;
+  // Without a current key, the keys were removed on purpose, as by a logout.
+  if (await getStoredSalt()) await addKey(salt, key);
 }

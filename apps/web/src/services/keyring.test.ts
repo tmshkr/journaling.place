@@ -311,6 +311,122 @@ describe("keyring", () => {
     expect(items.has(`keyring:${base64(salt)}`)).toBe(true);
   });
 
+  it("reads an entry with a key that another tab has added since", async () => {
+    await usePassword("old password");
+    vi.resetModules();
+    const otherTab = await import("./keyring");
+    const salt = newSalt();
+    await otherTab.saveKey(await deriveKey("new password", salt), salt);
+    const entry = await otherTab.encryptEntry("from the other tab");
+
+    await expect(keyring.decryptEntry(entry)).resolves.toBe(
+      "from the other tab"
+    );
+    // So that the tab still notices that the current key is another one now.
+    expect(keyring.hasKeyFor(entry.salt)).toBe(false);
+
+    keyring.forgetKeys();
+    await expect(keyring.decryptEntry(entry)).rejects.toBeInstanceOf(
+      keyring.UnknownKeyError
+    );
+  });
+
+  it("doesn't adopt a key if something newer has decided meanwhile", async () => {
+    const earlier = await usePassword("earlier password");
+    const salt = await usePassword("password");
+    let isOvertaken = false;
+    meanwhile.afterRead = (name) => {
+      if (name === `keyring:${earlier}`) isOvertaken = true;
+    };
+
+    await expect(
+      keyring.adoptKeyFor(earlier, { isOvertaken: () => isOvertaken })
+    ).resolves.toBe(false);
+
+    expect(keyring.currentSalt()).toBe(salt);
+    expect(base64(items.get("salt") as Uint8Array)).toBe(salt);
+  });
+
+  describe("the key of a password change that isn't confirmed", () => {
+    let current: string;
+    let salt: string;
+    beforeEach(async () => {
+      current = await usePassword("password");
+      const bytes = newSalt();
+      salt = base64(bytes);
+      const key = await deriveKey("new password", bytes);
+      vi.resetModules();
+      const otherTab = await import("./keyring");
+      await otherTab.addPendingKey(salt, key);
+    });
+
+    it("isn't dropped, or taken for one that this tab knows", async () => {
+      await keyring.dropUnusedKeys(new Set());
+      await keyring.loadKeys();
+      expect(items.has(`keyring:${salt}`)).toBe(true);
+      expect(keyring.hasKeyFor(salt)).toBe(false);
+    });
+
+    it("is an ordinary key once it's adopted", async () => {
+      await expect(keyring.adoptKeyFor(salt)).resolves.toBe(true);
+      expect(keyring.currentSalt()).toBe(salt);
+      await keyring.dropUnusedKeys(new Set());
+      expect(items.has(`keyring:${current}`)).toBe(false);
+
+      await usePassword("later password");
+      await keyring.dropUnusedKeys(new Set());
+      expect(items.has(`keyring:${salt}`)).toBe(false);
+    });
+
+    it("can be discarded, leaving nothing behind", async () => {
+      await keyring.discardPendingKey(salt);
+      expect([...items.keys()].filter((name) => name.includes(salt))).toEqual(
+        []
+      );
+    });
+  });
+
+  describe("a key that was dropped while something was encrypted with it", () => {
+    it("is stored again by the tab that used it", async () => {
+      const salt = await usePassword("old password");
+      vi.resetModules();
+      const otherTab = await import("./keyring");
+      const bytes = newSalt();
+      await otherTab.saveKey(await deriveKey("new password", bytes), bytes);
+      await otherTab.dropUnusedKeys(new Set());
+      expect(items.has(`keyring:${salt}`)).toBe(false);
+
+      const entry = await keyring.encryptEntry("with the old key");
+      await keyring.keepKeyStored(entry.salt);
+
+      await expect(otherTab.decryptEntry(entry)).resolves.toBe(
+        "with the old key"
+      );
+    });
+
+    it("isn't stored again after a logout in another tab", async () => {
+      const salt = await usePassword("password");
+      items.clear();
+      await keyring.keepKeyStored(salt);
+      expect(items.size).toBe(0);
+    });
+
+    it("can be put back by the tab that dropped it", async () => {
+      const [unused, used] = [
+        await usePassword("first"),
+        await usePassword("second"),
+      ];
+      await usePassword("third");
+      const dropped = await keyring.dropUnusedKeys(new Set());
+      expect([...dropped.keys()].sort()).toEqual([unused, used].sort());
+
+      await keyring.restoreKeys(dropped, new Set([used]));
+
+      expect(items.has(`keyring:${used}`)).toBe(true);
+      expect(items.has(`keyring:${unused}`)).toBe(false);
+    });
+  });
+
   it("stores only non-extractable keys", async () => {
     await usePassword("old password");
     await usePassword("new password");
