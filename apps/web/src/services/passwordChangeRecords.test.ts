@@ -37,7 +37,8 @@ async function openTab() {
   }));
   const records = await import("./passwordChangeRecords");
   const keyring = await import("./keyring");
-  await records.openPasswordChanges();
+  const onNewKey = vi.fn();
+  await records.openPasswordChanges({ onNewKey });
 
   const notices = () =>
     passwordNotices({
@@ -46,6 +47,13 @@ async function openTab() {
       serverSalt: Buffer.from(user!.salt.data).toString("base64"),
     });
   const tab = {
+    keyring,
+    /** Called when the tab has to look for the server's key. */
+    onNewKey,
+    tellOtherTabs: records.tellOtherTabs,
+    /** Whether its session has the server's salt. */
+    isRefreshed: () =>
+      Buffer.from(user!.salt.data).toString("base64") === server.salt,
     told: () => notices().map(({ status }) => status),
     refresh: records.refreshServerSalt,
     dismiss: () => records.dismissNotice(notices()[0]),
@@ -218,4 +226,48 @@ it("tells another account nothing, and keeps the change", async () => {
   await tab.refresh();
   expect(tab.told()).toEqual([]);
   expect(cryptoItems.has(`change:${salt}`)).toBe(true);
+});
+
+// Only one tab syncs, and is told by the server that its key is an old one.
+describe("when another device changes the password", () => {
+  const use = async (tab: Awaited<ReturnType<typeof openTab>>, salt: string) =>
+    tab.keyring.saveKey(
+      await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+        "encrypt",
+        "decrypt",
+      ]),
+      new Uint8Array(Buffer.from(salt, "base64"))
+    );
+
+  it("a tab that finds out has every other one look for the key", async () => {
+    const [one, other] = [await openTab(), await openTab()];
+    await use(one, from);
+    await use(other, from);
+    server.salt = salt;
+    // Even if its session was already reloaded.
+    one.tellOtherTabs();
+    await vi.waitFor(() => expect(other.onNewKey).toHaveBeenCalled());
+  });
+
+  it("a tab that asks for the password looks again only once there is a key", async () => {
+    const [one, other] = [await openTab(), await openTab()];
+    server.salt = salt;
+    one.tellOtherTabs();
+    await vi.waitFor(() => expect(other.isRefreshed()).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(other.onNewKey).not.toHaveBeenCalled();
+
+    await use(one, salt);
+    one.tellOtherTabs();
+    await vi.waitFor(() => expect(other.onNewKey).toHaveBeenCalled());
+  });
+
+  it("a tab that has the server's key goes on", async () => {
+    const [one, other] = [await openTab(), await openTab()];
+    await use(other, from);
+    const entry = vi.spyOn(other.keyring, "currentSalt");
+    one.tellOtherTabs();
+    await vi.waitFor(() => expect(entry).toHaveBeenCalled());
+    expect(other.onNewKey).not.toHaveBeenCalled();
+  });
 });

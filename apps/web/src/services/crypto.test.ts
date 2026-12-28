@@ -77,6 +77,9 @@ const passwordIsAskedFor = () =>
     ([{ payload }]) => payload?.name === "PasswordInput"
   );
 
+/** Where another tab says that the password was changed. */
+let channel: { onmessage(): void } | undefined;
+
 /** Whether the app says that it waits for the server, or null if it never did. */
 const isWaiting = () =>
   mocks.dispatch.mock.calls
@@ -92,6 +95,10 @@ beforeEach(async () => {
   vi.stubGlobal(
     "BroadcastChannel",
     class {
+      constructor() {
+        channel = this;
+      }
+      onmessage() {}
       postMessage() {}
     }
   );
@@ -247,6 +254,28 @@ describe("unlockAgain, when the server says that the key is stale", () => {
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(startAccount).toHaveBeenCalledWith("user");
   });
+});
+
+it("asks for a password that another tab says was changed, on a new connection", async () => {
+  vi.resetModules();
+  const tab = {
+    crypto: await import("./crypto"),
+    keyring: await import("./keyring"),
+  };
+  const salt = newSalt();
+  await tab.keyring.saveKey(await cipher.deriveKey("password", salt), salt);
+  session.user = userWithSalt(salt);
+  await tab.crypto.setKey();
+  expect(mocks.resetRpc).not.toHaveBeenCalled();
+
+  mocks.refreshSession.mockImplementation(async () => {
+    session.user = userWithSalt(newSalt());
+    return true;
+  });
+  channel!.onmessage();
+  await vi.waitFor(() => expect(passwordIsAskedFor()).toBe(true));
+  // On the old one, the server refuses to help check the password.
+  expect(mocks.resetRpc).toHaveBeenCalled();
 });
 
 // The user may enter the password in one tab and go on in the other.

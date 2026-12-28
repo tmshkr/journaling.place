@@ -19,6 +19,7 @@ import {
 import {
   openPasswordChanges,
   refreshServerSalt,
+  tellOtherTabs,
 } from "src/services/passwordChangeRecords";
 import { rpc, resetRpc } from "src/services/rpc";
 import { getServerSalt } from "src/services/serverSalt";
@@ -183,7 +184,11 @@ async function findKey({
     // The server refuses some calls on a connection from before the change, such
     // as the one that checks a new password. Calls wait for the new connection
     // by themselves.
-    if (isStale) resetRpc().catch(() => {});
+    if (isStale) {
+      resetRpc().catch(() => {});
+      // Also if the session here already had the new salt.
+      tellOtherTabs();
+    }
   }
   if (isOvertaken()) return;
   // A call that this one has overtaken may have been waiting.
@@ -193,7 +198,15 @@ async function findKey({
   // could decrypt the entries after a logout. Earlier keys are kept, to decrypt
   // with.
   if (serverSalt) await adoptKeyFor(serverSalt, { isOvertaken });
-  openPasswordChanges().catch((error) =>
+  openPasswordChanges({
+    onNewKey() {
+      // The server refuses some calls on a connection from before the change.
+      resetRpc().catch(() => {});
+      setKey().catch((error) =>
+        console.error("Unable to look for the key", error?.name)
+      );
+    },
+  }).catch((error) =>
     console.error("Unable to follow password changes", error?.name)
   );
   if (isOvertaken()) return;
@@ -286,6 +299,8 @@ export async function createKey(password: string) {
   store.dispatch(setModal({ name: "PasswordInput", isVisible: false }));
   isAskingForPassword = false;
   await setKey();
+  // Or they would go on asking for the password.
+  tellOtherTabs();
 }
 
 async function updateSession() {

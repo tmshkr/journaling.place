@@ -3,6 +3,8 @@
 // the salt in the session, what to show.
 import { getSessionUser, refreshSession } from "src/services/authClient";
 import {
+  currentSalt,
+  isKeyStored,
   listChanges,
   type PasswordChange,
   removeChange,
@@ -14,6 +16,7 @@ import { type PasswordNotice, setChanges } from "src/store/passwordChange";
 
 let channel: BroadcastChannel | null = null;
 let latestLoad = 0;
+let onNewKey = () => {};
 
 const logError = (error: unknown) =>
   console.error("Unable to follow password changes", (error as Error)?.name);
@@ -23,9 +26,26 @@ function getChannel() {
   if (channel) return channel;
   channel = new BroadcastChannel("password-changes");
   channel.onmessage = () => {
-    if (getSessionUser()) refreshServerSalt().catch(logError);
+    if (getSessionUser()) followOtherTab().catch(logError);
   };
   return channel;
+}
+
+/**
+ * Has every other tab check whether its key is still the server's. Only one tab
+ * syncs, and so is told by the server that it isn't.
+ */
+export function tellOtherTabs() {
+  getChannel().postMessage(null);
+}
+
+async function followOtherTab() {
+  await refreshServerSalt();
+  const serverSalt = getServerSalt();
+  const salt = currentSalt();
+  if (!serverSalt || serverSalt === salt) return;
+  // A tab without a current key already asks for the password.
+  if (salt || (await isKeyStored(serverSalt))) onNewKey();
 }
 
 async function load() {
@@ -63,14 +83,23 @@ export async function refreshServerSalt() {
     for (const change of changes) {
       if (isOver(change, serverSalt)) await removeChange(change.salt);
     }
-    if (serverSalt !== saltBefore) getChannel().postMessage(null);
+    if (serverSalt !== saltBefore) tellOtherTabs();
   }
   await load();
   return isFresh;
 }
 
+interface PasswordChangeEvents {
+  /**
+   * The current key isn't the server's any more, or another tab has stored the
+   * key that this one asks the password for.
+   */
+  onNewKey(): void;
+}
+
 /** Shows the user's changes in this tab, and follows the other tabs. */
-export async function openPasswordChanges() {
+export async function openPasswordChanges(events: PasswordChangeEvents) {
+  ({ onNewKey } = events);
   getChannel();
   const changes = await load();
   const serverSalt = getServerSalt();
@@ -84,7 +113,7 @@ export async function openPasswordChanges() {
 export async function writeChanges(write: () => Promise<void>) {
   await write();
   await load();
-  getChannel().postMessage(null);
+  tellOtherTabs();
 }
 
 /** Removes a notice from every tab. */

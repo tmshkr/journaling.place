@@ -704,7 +704,7 @@ describe("when another account signs in during the request", () => {
         ...mine,
         salt: Buffer.from(salt!, "base64").toJSON(),
       };
-      await openPasswordChanges();
+      await openPasswordChanges({ onNewKey() {} });
       expect(told()).toEqual(["changed"]);
     }
   );
