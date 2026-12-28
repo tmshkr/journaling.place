@@ -1,6 +1,10 @@
+import { randomUUID } from "node:crypto";
+import { Binary, ObjectId } from "mongodb";
 import { z } from "zod";
 import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
+import { stamped } from "../sync/stamp.ts";
+import { userWrite } from "../sync/userWrite.ts";
 
 export const createJournal = authorizedProcedure
   .input(
@@ -11,16 +15,33 @@ export const createJournal = authorizedProcedure
     })
   )
   .handler(async ({ context, input }) => {
-    const { user, prisma } = context;
+    const { user, mongoClient } = context;
     const { ciphertext, iv, promptId } = input;
+    const _id = new ObjectId();
 
-    const { id } = await prisma.journal.create({
-      data: {
-        promptId: promptId ? promptId : undefined,
-        authorId: user.id,
-        ciphertext: Buffer.from(ciphertext.data),
-        iv: Buffer.from(iv.data),
-      },
-    });
-    return { id };
+    await userWrite(
+      mongoClient,
+      user.id,
+      "legacy",
+      async ({ session, journals, user, nextSeq }) => {
+        const now = new Date();
+        await journals.insertOne(
+          stamped({
+            _id,
+            authorId: user._id,
+            ...(promptId && { promptId: new ObjectId(promptId) }),
+            ciphertext: new Binary(Buffer.from(ciphertext.data)),
+            iv: new Binary(Buffer.from(iv.data)),
+            status: "ACTIVE" as const,
+            createdAt: now,
+            updatedAt: now,
+            version: 1,
+            syncSeq: nextSeq(),
+            contentId: randomUUID(),
+          }),
+          { session }
+        );
+      }
+    );
+    return { id: _id.toString() };
   });

@@ -29,6 +29,11 @@ model User {
 
   salt Bytes?
 
+  // The number of the user's latest journal write. Only userWrite changes it.
+  syncSeq             Int     @default(0)
+  // Set once a password change by a new client makes the old writers unsafe.
+  legacyWritesBlocked Boolean @default(false)
+
   sessions           Session[]
   accounts           Account[]
   journals           Journal[]
@@ -137,7 +142,19 @@ model Journal {
   author User    @relation(fields: [authorId], references: [id])
   prompt Prompt? @relation(fields: [promptId], references: [id])
 
-  status JournalStatus @default(ACTIVE)
+  status    JournalStatus @default(ACTIVE)
+  trashedAt DateTime?
+
+  // Goes up with each write to the entry.
+  version       Int            @default(0)
+  // The entry's place in its author's sequence of writes.
+  syncSeq       Int?
+  // A random id for each version of the text. Re-encrypting keeps it.
+  contentId     String?
+  // `iv` and `status` as they were when the entry was last numbered. A
+  // difference means code that doesn't number entries has written it since.
+  stampedIv     Bytes?
+  stampedStatus JournalStatus?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
@@ -145,4 +162,5 @@ model Journal {
   @@unique([id, authorId])
   @@index(authorId)
   @@index(promptId)
+  @@index([authorId, syncSeq])
 }
