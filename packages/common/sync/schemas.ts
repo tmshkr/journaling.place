@@ -58,11 +58,21 @@ export const pushRowSchema = z.object({
     .nullable(),
 });
 
-const base64OfBytes = (length: number) =>
-  base64Schema.refine((text) => {
-    const padding = text.length - text.replace(/=+$/, "").length;
-    return (text.length / 4) * 3 - padding === length;
-  }, `Expected ${length} bytes`);
+/**
+ * Base64 of exactly `length` bytes. Zod runs this check even on text that
+ * base64Schema has refused, so it must not scan the text: a regex such as
+ * /=+$/ takes quadratic time on a long run of "=".
+ */
+function base64OfBytes(length: number) {
+  const encodedLength = Math.ceil(length / 3) * 4;
+  const padding = (3 - (length % 3)) % 3;
+  return base64Schema.refine(
+    (text) =>
+      text.length === encodedLength &&
+      (text.endsWith("==") ? 2 : text.endsWith("=") ? 1 : 0) === padding,
+    `Expected ${length} bytes`,
+  );
+}
 
 /** A password change: every entry's text, encrypted with the new key. */
 export const changePasswordSchema = z.object({

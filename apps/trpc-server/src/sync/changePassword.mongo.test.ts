@@ -131,6 +131,38 @@ describe("sync.changePassword", () => {
     expect(await stored(user._id)).toEqual(before);
   });
 
+  // As after the database is restored from a backup.
+  it("refuses with CONFLICT OUT_OF_DATE a checkpoint that the user hasn't reached", async () => {
+    const { user, change, checkpoint } = await account();
+    const before = await stored(user._id);
+
+    await expect(change(undefined, checkpoint + 1)).rejects.toMatchObject(
+      outOfDate,
+    );
+
+    expect(await stored(user._id)).toEqual(before);
+  });
+
+  it.each([
+    ["as the old salt", salt],
+    // The bits that the padding leaves over don't change the bytes.
+    ["as other base64 of the same bytes", salt.replace("Q==", "R==")],
+  ])("refuses a new salt that's the old one, written %s", async (_, same) => {
+    const { user, client, checkpoint, active, trashed } = await account();
+    const before = await stored(user._id);
+
+    await expect(
+      client.sync.changePassword({
+        salt,
+        newSalt: same,
+        checkpoint,
+        entries: [active._id, trashed._id].map(reencrypted),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    expect(await stored(user._id)).toEqual(before);
+  });
+
   it("refuses an entry that older code wrote since the last pull, until the device has pulled it", async () => {
     const { user, pull, change, active, trashed } = await account();
     const added = await insertJournal(user._id);
@@ -212,7 +244,7 @@ describe("sync.changePassword", () => {
 
     await expect(
       client.sync.changePassword({
-        salt: newSalt,
+        salt: Buffer.alloc(16, 3).toString("base64"),
         newSalt,
         checkpoint,
         entries: [active._id, trashed._id].map(reencrypted),
@@ -286,6 +318,24 @@ describe("sync.changePassword", () => {
         expect(texts).not.toContain("new key");
       }
     }
+  });
+
+  it("refuses as STALE_KEY a push that was authorized before the change was saved", async () => {
+    const { user, change } = await account();
+    const pusher = createClient(user, () => change());
+    const row = newRow();
+
+    await expect(pusher.sync.push({ salt, rows: [row] })).rejects.toMatchObject(
+      {
+        code: "CONFLICT",
+        data: { reason: "STALE_KEY" },
+      },
+    );
+
+    expect((await stored(user._id)).user!.salt).toEqual(binary(newSalt));
+    expect(
+      await journals.findOne({ _id: new ObjectId(row.entry.id) }),
+    ).toBeNull();
   });
 
   it("blocks legacy writers afterwards", async () => {

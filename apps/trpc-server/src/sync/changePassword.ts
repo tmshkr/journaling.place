@@ -16,6 +16,13 @@ export const changePassword = authorizedProcedure
   .handler(async ({ context, input }) => {
     const { user, mongoClient } = context;
     const { salt, newSalt, checkpoint, entries } = input;
+    // The bytes, because more than one base64 text can stand for the same ones.
+    const newSaltBytes = Buffer.from(newSalt, "base64");
+    if (newSaltBytes.equals(Buffer.from(salt, "base64"))) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "The new salt is the old one",
+      });
+    }
 
     return userWrite(
       mongoClient,
@@ -28,7 +35,9 @@ export const changePassword = authorizedProcedure
           { authorId: user._id, syncSeq: { $gt: checkpoint } },
           { session, projection: { _id: 1 } },
         );
-        if (newer) {
+        // A checkpoint past the user's last number is from before the database
+        // was restored, so the device's entries may not be these.
+        if (newer || checkpoint > (user.syncSeq ?? 0)) {
           throw new ORPCError("CONFLICT", {
             data: { reason: "OUT_OF_DATE" },
           });
@@ -63,7 +72,7 @@ export const changePassword = authorizedProcedure
           { _id: user._id },
           {
             $set: {
-              salt: new Binary(Buffer.from(newSalt, "base64")),
+              salt: new Binary(newSaltBytes),
               // Old clients don't say which key they used.
               legacyWritesBlocked: true,
               updatedAt: new Date(),
@@ -77,10 +86,11 @@ export const changePassword = authorizedProcedure
         );
         let latest = user.syncSeq ?? 0;
         const updates = entries.map(({ id, ciphertext, iv }) => {
+          latest = nextSeq();
           const fields = {
             ciphertext: new Binary(Buffer.from(ciphertext, "base64")),
             iv: new Binary(Buffer.from(iv, "base64")),
-            syncSeq: (latest = nextSeq()),
+            syncSeq: latest,
           };
           return {
             updateOne: {

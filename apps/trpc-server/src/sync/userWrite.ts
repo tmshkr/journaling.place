@@ -78,9 +78,14 @@ export function userWrite<T>(
 }
 
 /**
- * The same transaction without the check of the key, for writes that don't
- * change an entry's text. One user's transactions commit in the order of the
- * numbers they take, so no reader sees a number before all the lower ones.
+ * The transaction of userWrite without its check of the key and without
+ * numbering the entries that older code wrote. It's only for stampJournals,
+ * which does that numbering: every other write, changes of status included,
+ * uses userWrite. Without the numbering, a write could hide that older code had
+ * changed an entry's text, and that text could then be silently overwritten.
+ *
+ * One user's transactions commit in the order of the numbers they take, so no
+ * reader sees a number before all the lower ones.
  */
 export async function inUserSequence<T>(
   mongoClient: MongoClient,
