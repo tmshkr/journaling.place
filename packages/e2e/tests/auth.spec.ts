@@ -1,6 +1,8 @@
 import { env } from "@repo/env";
 import { test, expect } from "@playwright/test";
 import { MongoClient } from "mongodb";
+import { changePassword } from "../utils/changePassword";
+import { newDevice } from "../utils/newDevice";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { requestMagicLink } from "../utils/signIn";
@@ -83,35 +85,34 @@ test("logging out ends the session on the server", async ({ browser }) => {
 });
 
 // Both tabs share a session, but the open one still has the old key. An entry
-// it saved couldn't be decrypted with the new password.
-test("a tab opened before a password change can't save", async ({
+// that the server took with it couldn't be decrypted with the new password.
+test("a tab opened before a password change saves with the new key", async ({
   browser,
 }) => {
   test.setTimeout(45 * 1000);
-  const staleTab = await newSignedInPage(browser, mongoClient);
-  await staleTab.goto("/new");
-  await staleTab.waitForSelector('[data-test="network-succeeded"]');
+  const openTab = await newSignedInPage(browser, mongoClient);
+  await openTab.goto("/new");
+  await openTab.waitForSelector('[data-test="network-succeeded"]');
 
-  const settingsTab = await staleTab.context().newPage();
+  const settingsTab = await openTab.context().newPage();
   await settingsTab.goto("/settings");
   await settingsTab.waitForSelector('[data-test="network-succeeded"]');
-  await settingsTab.fill('[data-test="current-password"]', "testpassword");
-  await settingsTab.fill('[data-test="new-password"]', "testpassword");
-  await settingsTab.fill('[data-test="confirm-password"]', "testpassword");
-  await settingsTab.click('[data-test="update-password"]');
-  await settingsTab.waitForSelector('[data-test="update-password-success"]');
+  await changePassword(settingsTab);
 
   const before = await countJournals();
-  await staleTab.bringToFront();
-  await typeInEditor(staleTab, "encrypted with the old key");
-  await staleTab.waitForTimeout(3000);
-  expect(await countJournals()).toBe(before);
-
-  // A tab with the new key can save.
-  await settingsTab.goto("/new");
-  await settingsTab.waitForSelector('[data-test="network-succeeded"]');
-  await typeInEditor(settingsTab, "encrypted with the new key");
+  await openTab.bringToFront();
+  const text = `typed in the open tab ${Date.now()}`;
+  await typeInEditor(openTab, text);
   await expect.poll(countJournals).toBe(before + 1);
+  await expect(openTab.locator("#password")).toHaveCount(0);
 
-  await staleTab.context().close();
+  // A device that only has the new key can read it.
+  const device = await newDevice(browser);
+  await device.goto("/journal");
+  await expect(
+    device.locator('[data-test="JournalList-entry"]', { hasText: text })
+  ).toHaveCount(1);
+
+  await device.context().close();
+  await openTab.context().close();
 });

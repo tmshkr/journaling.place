@@ -61,6 +61,11 @@ export function findUnsaved(owner: Owner) {
   return unsaved.get(keyOf(owner));
 }
 
+/** Whether anything that was typed, in any entry, isn't saved. */
+export function hasUnsaved() {
+  return unsaved.size > 0;
+}
+
 export function isUnsaved(text: EntryText) {
   return findUnsaved(text) === text;
 }

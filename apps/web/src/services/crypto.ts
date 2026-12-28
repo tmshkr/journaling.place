@@ -7,19 +7,18 @@ import {
 } from "src/store/network";
 import * as cipher from "src/services/cipher";
 import {
-  addKey,
   adoptKeyFor,
-  decryptEntry,
   forgetKeys,
   getCurrentKey,
   getStoredSalt,
+  isKeyStored,
   loadKeys,
   saveKey,
   unsetCurrentKey,
 } from "src/services/keyring";
 import { rpc, resetRpc } from "src/services/rpc";
-import type { SyncEntry } from "common/sync/schemas.ts";
 import { toArrayBuffer } from "src/utils/buffer";
+import { waitOrOnline } from "src/utils/waitOrOnline";
 import { clearJournals } from "src/services/journal";
 import { setOpenFailed } from "src/services/sync/ready";
 import { waitForSaves } from "src/services/unsaved";
@@ -46,19 +45,8 @@ let latestSetKey = 0;
 let lastUserId: string | null = null;
 /** The closing of an account, which has to end before one is opened. */
 let closing: Promise<unknown> = Promise.resolve();
-
-/** Waits for a time, or until the browser is online again. */
-function waitOrOnline(time: number) {
-  return new Promise<void>((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      window.removeEventListener("online", finish);
-      resolve();
-    };
-    const timer = setTimeout(finish, time);
-    window.addEventListener("online", finish);
-  });
-}
+/** The dialog that asks for the password is open. */
+let isAskingForPassword = false;
 
 /**
  * Refreshes the session until that succeeds, waiting longer after each failure
@@ -79,11 +67,6 @@ async function waitForFreshSession(isOvertaken: () => boolean) {
   }
 }
 
-interface SetKeyOptions {
-  /** The current key isn't the server's, whatever the session here says. */
-  isStale?: boolean;
-}
-
 /**
  * Closes the entries of the user who was signed in until now, and forgets the
  * keys and what was decrypted. What is stored stays on this device.
@@ -97,6 +80,7 @@ function closeEntries() {
   // At once, so that the next user never sees them.
   clearJournals();
   store.dispatch(setModal({ isVisible: false }));
+  isAskingForPassword = false;
   store.dispatch(setWaitingForServer(false));
   const closed = closing.then(async () => {
     // The editor saves what it still has when it closes, with the old key.
@@ -117,7 +101,21 @@ function closeEntries() {
  * entries, or asks for the password if this device doesn't have that key. If
  * that fails, it's tried again in the background, and writes fail until then.
  */
-export async function setKey({ isStale = false }: SetKeyOptions = {}) {
+export function setKey() {
+  return openWithKey({ isStale: false });
+}
+
+/**
+ * Does the same as setKey() when the current key turns out not to be the
+ * server's, whatever the session here says: the password was changed in another
+ * tab or on another device. The password is only asked for if no tab has stored
+ * the new key.
+ */
+export function unlockAgain() {
+  return openWithKey({ isStale: true });
+}
+
+async function openWithKey({ isStale }: { isStale: boolean }) {
   if (!getSessionUser()) {
     throw new Error("No user session available");
   }
@@ -194,10 +192,12 @@ async function findKey({
   // Only a key whose salt the server has may encrypt: with another, nothing
   // could decrypt the entries after a logout. Earlier keys are kept, to decrypt
   // with.
-  if (serverSalt) await adoptKeyFor(serverSalt);
+  if (serverSalt) await adoptKeyFor(serverSalt, { isOvertaken });
   if (isOvertaken()) return;
 
   if (isKeySet()) {
+    if (isAskingForPassword) store.dispatch(setModal({ isVisible: false }));
+    isAskingForPassword = false;
     store.dispatch(setNetworkStatus(NetworkStatus.pending));
     const { startAccount } = await loadAccount();
     if (isOvertaken()) return;
@@ -206,7 +206,28 @@ async function findKey({
     store.dispatch(
       setModal({ name: "PasswordInput", isVisible: true, keepOpen: true })
     );
+    isAskingForPassword = true;
+    if (serverSalt) lookForKeyOnFocus({ salt: serverSalt, isOvertaken });
   }
+}
+
+/**
+ * While the password is asked for, looks for the key each time that the user
+ * comes to this tab, because they may have entered the password in another one.
+ */
+function lookForKeyOnFocus({
+  salt,
+  isOvertaken,
+}: {
+  salt: string;
+  isOvertaken: () => boolean;
+}) {
+  async function look() {
+    if (!isOvertaken() && !(await isKeyStored(salt))) return;
+    window.removeEventListener("focus", look);
+    if (!isOvertaken()) await setKey();
+  }
+  window.addEventListener("focus", look);
 }
 
 export async function createKey(password: string) {
@@ -260,6 +281,7 @@ export async function createKey(password: string) {
   await updateSession();
 
   store.dispatch(setModal({ name: "PasswordInput", isVisible: false }));
+  isAskingForPassword = false;
   await setKey();
 }
 
@@ -304,85 +326,4 @@ export async function testPassword(password: string) {
   });
 
   return testDecrypted === "test";
-}
-
-/** The password can't be changed while the server doesn't have every edit. */
-export class UnsyncedEntriesError extends Error {
-  name = "UnsyncedEntriesError";
-
-  constructor() {
-    super("Some entries aren't synced");
-  }
-}
-
-/** Every entry as the server has it now, except the deleted ones. */
-async function fetchEntries() {
-  const limit = 20;
-  const entries = new Map<string, SyncEntry>();
-  let after = 0;
-  let isLast = false;
-  while (!isLast) {
-    const page = await rpc.sync.pull({ after, limit });
-    page.entries.forEach((entry) => entries.set(entry.id, entry));
-    after = page.checkpoint;
-    isLast = page.entries.length < limit;
-  }
-  return [...entries.values()].filter(({ status }) => status !== "DELETED");
-}
-
-/**
- * Changes the password: re-encrypts every entry with a new key and sends them
- * all to the server. The new versions reach this device by syncing.
- *
- * @throws UnsyncedEntriesError if an edit on this device isn't synced yet.
- */
-export async function changePassword(oldPassword: string, newPassword: string) {
-  const oldPasswordIsCorrect = await testPassword(oldPassword);
-  if (!oldPasswordIsCorrect) {
-    throw new Error("Incorrect password");
-  }
-
-  const { countUnsynced, pauseSyncing, startAccount } = await loadAccount();
-  // It may still be opening.
-  await startAccount(getSessionUser()!.id);
-  if (await countUnsynced()) throw new UnsyncedEntriesError();
-
-  // Or it would find that the key is stale before the new one is in place.
-  await pauseSyncing();
-  try {
-    await replacePassword(newPassword);
-  } finally {
-    // Also if it failed: the server may have saved it and the reply been lost.
-    await setKey();
-  }
-}
-
-async function replacePassword(newPassword: string) {
-  const newSalt = window.crypto.getRandomValues(new Uint8Array(16));
-  const newKey = await cipher.deriveKey(newPassword, newSalt);
-
-  const reencrypted: { id: string; ciphertext: any; iv: any }[] = [];
-  // From the server, because it takes the text of every entry as it's sent, and
-  // this device may not have the latest.
-  for (const { id, ciphertext, iv, salt } of await fetchEntries()) {
-    if (!ciphertext || !iv) throw new Error(`Entry ${id} has no text`);
-    const text = await decryptEntry({ ciphertext, iv, salt });
-    const encrypted = await encrypt(text, newKey);
-    reencrypted.push({
-      id,
-      ciphertext: Buffer.from(encrypted.ciphertext).toJSON(),
-      iv: Buffer.from(encrypted.iv).toJSON(),
-    });
-  }
-
-  // Before the server has the salt, so that another tab, or this one if the
-  // reply is lost, finds the key for it.
-  await addKey(Buffer.from(newSalt).toString("base64"), newKey);
-  await rpc.user.updatePassword({
-    salt: Buffer.from(newSalt).toJSON(),
-    journals: reencrypted,
-  });
-
-  await saveKey(newKey, newSalt);
-  await updateSession();
 }

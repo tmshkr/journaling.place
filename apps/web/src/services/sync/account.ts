@@ -3,7 +3,7 @@
 // RxDB along.
 import { filter } from "rxjs";
 import type { RxCollection, RxDocumentData } from "rxdb/plugins/core";
-import { setKey } from "src/services/crypto";
+import { unlockAgain } from "src/services/crypto";
 import {
   applyEntries,
   awaitKey,
@@ -18,6 +18,7 @@ import { type LocalEntry, openDatabase, read } from "./database";
 import { setNotReady, setReady } from "./ready";
 import { type Replication, startReplication } from "./replication";
 import { resetSyncStatus, updateSyncStatus } from "./status";
+import { tidyKeys } from "./tidyKeys";
 
 const RETRY_TIME = 1000;
 
@@ -71,12 +72,30 @@ export function pauseSyncing(): Promise<void> {
   return inTurn(async () => account?.stopSyncing());
 }
 
-/** How many entries have changes that the server hasn't confirmed. */
-export function countUnsynced(): Promise<number> {
+function fromAccount<T>(task: (account: Account) => Promise<T>): Promise<T> {
   return inTurn(async () => {
     if (!account) throw new Error("The account isn't open");
-    return account.countUnsynced();
+    return task(account);
   });
+}
+
+/**
+ * How many versions only this device has: changes that the server hasn't
+ * confirmed, and versions that were set aside, which it's never sent.
+ */
+export function countUnsynced(): Promise<number> {
+  return fromAccount((account) => account.countUnsynced());
+}
+
+/**
+ * How many changes are waiting to be synced, and how many the server refused.
+ * Those that need an earlier password first are in neither.
+ */
+export function countPendingEdits(): Promise<{
+  waiting: number;
+  refused: number;
+}> {
+  return fromAccount((account) => account.countPendingEdits());
 }
 
 /**
@@ -128,10 +147,13 @@ async function openAccount(userId: string) {
   let replication: Replication | null = null;
   let isLoaded = false;
   let isChecking = true;
-  /** The salt of an unknown key that setKey() was already asked to find. */
+  /** The salt of an unknown key that is already being looked for. */
   let missingSalt: string | null = null;
   const dirty = new Set<string>();
   const refused = new Set<string>();
+  /** What an earlier key encrypted may still be there, and so may the key. */
+  let isUntidy = false;
+  let tidying: Promise<void> = Promise.resolve();
 
   clearJournals();
   resetSyncStatus();
@@ -148,6 +170,7 @@ async function openAccount(userId: string) {
   follow(db.entries, signal, (rows) => {
     updateSet(dirty, rows, (entry) => entry.dirty);
     updateSyncStatus({ unsynced: dirty.size });
+    tidyOnceSynced();
     // First, so that the lists know that the key is being looked for.
     findMissingKey(rows);
     applyEntries(rows.map(({ _meta, _rev, _attachments, ...entry }) => entry));
@@ -172,6 +195,17 @@ async function openAccount(userId: string) {
     await db.markers.insertIfNotExists({ id: "loaded" });
     // The entries that the app kept before it had this database.
     await journalStore.clear();
+    isUntidy = true;
+    tidyOnceSynced();
+  }
+
+  /** Drops the earlier keys, which entries need until they're synced. */
+  function tidyOnceSynced() {
+    if (!isUntidy || dirty.size || signal.aborted) return;
+    isUntidy = false;
+    tidying = tidyKeys({ userId, db }).catch((error) =>
+      console.error("Unable to drop earlier keys", (error as Error)?.name)
+    );
   }
 
   /** If another tab is the one that syncs, this one has nothing to wait for. */
@@ -203,7 +237,7 @@ async function openAccount(userId: string) {
 
   function findCurrentKey() {
     awaitKey();
-    setKey({ isStale: true }).catch((error) =>
+    unlockAgain().catch((error) =>
       console.error("Unable to find the current key", error)
     );
   }
@@ -222,6 +256,8 @@ async function openAccount(userId: string) {
     replication = null;
     await stopping?.stop();
   }
+
+  const findDirty = () => read(db.entries.find({ selector: { dirty: true } }));
 
   return {
     userId,
@@ -256,11 +292,24 @@ async function openAccount(userId: string) {
         );
       waitForSyncingTab().catch(() => {});
     },
-    countUnsynced: async () =>
-      (await read(db.entries.find({ selector: { dirty: true } }))).length,
+    async countUnsynced() {
+      const setAside = await read(db.setAside.find());
+      return (await findDirty()).length + setAside.length;
+    },
+    async countPendingEdits() {
+      const edits = await findDirty();
+      const reasons = await read(
+        db.refused.findByIds(edits.map(({ id }) => id))
+      );
+      const refused = [...reasons.values()].filter(
+        ({ reason }) => reason !== "UNKNOWN_KEY"
+      ).length;
+      return { waiting: edits.length - reasons.size, refused };
+    },
     async close() {
       leave();
       await stopSyncing();
+      await tidying;
       // Or it goes on being the tab that syncs, without doing so.
       await db.close();
     },

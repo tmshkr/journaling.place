@@ -11,11 +11,15 @@ import {
   saveEntry,
   trashEntry,
 } from "./entries";
+import { cryptoItems } from "./memoryStorage";
 import { setNotReady, setReady, untilReady } from "./ready";
 import {
   deleteElsewhere,
   editElsewhere,
   failOnce,
+  key,
+  makeCurrent,
+  newKey,
   onServer,
   openSyncedTab,
   openTab,
@@ -55,6 +59,18 @@ afterEach(setNotReady);
 
 describe("on this device", () => {
   beforeEach(async () => use(await openTab()));
+
+  // Another tab drops a key that no entry needs, and can't know about this one.
+  it("keeps the key that it encrypts with", async () => {
+    await makeCurrent(await newKey("new password"));
+    await makeCurrent(key);
+    const item = `keyring:${key.salt}`;
+    for (const write of ["insert", "update"]) {
+      cryptoItems.delete(item);
+      await save({ id: "0".repeat(24), plaintext: write });
+      expect(cryptoItems.has(item)).toBe(true);
+    }
+  });
 
   it("creates the entry with its final id, before any network call", async () => {
     const id = createObjectId();

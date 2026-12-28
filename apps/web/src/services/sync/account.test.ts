@@ -5,7 +5,9 @@ import {
   getUndecryptableJournals,
   journalIndex,
 } from "../journal";
+import * as keyring from "../keyring";
 import {
+  countPendingEdits,
   countUnsynced,
   pauseSyncing,
   startAccount,
@@ -15,6 +17,8 @@ import * as database from "./database";
 import { createObjectId } from "../../utils/objectId";
 import { deleteEntryForever, saveEntry, trashEntry } from "./entries";
 import { type Connection, FakeServer } from "./fakeServer";
+import { cryptoItems } from "./memoryStorage";
+import { setAside } from "./setAside";
 import {
   changePasswordElsewhere,
   deleteElsewhere,
@@ -24,6 +28,7 @@ import {
   newId,
   newKey,
   onServer,
+  read,
   server,
   textOnServer,
   until,
@@ -33,7 +38,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
-  setKey: vi.fn(),
+  unlockAgain: vi.fn(),
   journalStore: { clear: vi.fn(async () => {}) },
   rpc: {} as { sync: unknown },
   listeners: new Set<(connected: boolean) => void>(),
@@ -46,7 +51,7 @@ vi.mock("src/services/localForage", async () => ({
   ...(await import("./memoryStorage")),
   journalStore: mocks.journalStore,
 }));
-vi.mock("src/services/crypto", () => ({ setKey: mocks.setKey }));
+vi.mock("src/services/crypto", () => ({ unlockAgain: mocks.unlockAgain }));
 vi.mock("src/services/rpc", () => ({
   rpc: mocks.rpc,
   onConnectionChange(listener: (connected: boolean) => void) {
@@ -98,7 +103,7 @@ beforeEach(() => {
   vi.stubGlobal("document", { createElement: () => ({}) });
   vi.spyOn(console, "error").mockImplementation(() => {});
   mocks.dispatch.mockClear();
-  mocks.setKey.mockReset().mockResolvedValue(undefined);
+  mocks.unlockAgain.mockReset().mockResolvedValue(undefined);
   mocks.journalStore.clear.mockClear();
   connection = {};
   reached = server;
@@ -258,9 +263,7 @@ describe("another account's session", () => {
     reached = others;
     mocks.listeners.forEach((listener) => listener(false));
     mocks.listeners.forEach((listener) => listener(true));
-    await until(() =>
-      expect(mocks.setKey).toHaveBeenCalledWith({ isStale: true })
-    );
+    await until(() => expect(mocks.unlockAgain).toHaveBeenCalled());
     expect(texts()).toEqual(["mine"]);
 
     // Its owner is back, after writing on another device.
@@ -306,9 +309,7 @@ describe("a tab that isn't the one that syncs", () => {
     const [added] = await onServer("written with the new key");
     await store(id);
     await store(added);
-    await until(() =>
-      expect(mocks.setKey).toHaveBeenCalledWith({ isStale: true })
-    );
+    await until(() => expect(mocks.unlockAgain).toHaveBeenCalled());
     // This change comes last, so the cache has dealt with those by then.
     await makeCurrent(oldKey);
     await write("later");
@@ -334,9 +335,7 @@ describe("the key", () => {
     await until(() => expect(status()).toBe("succeeded"));
     await changePasswordElsewhere(await newKey("new password"));
 
-    await until(() =>
-      expect(mocks.setKey).toHaveBeenCalledWith({ isStale: true })
-    );
+    await until(() => expect(mocks.unlockAgain).toHaveBeenCalled());
     await makeCurrent(key);
     await startAccount(userId);
 
@@ -353,6 +352,85 @@ describe("the key", () => {
     await pauseSyncing();
     await changePasswordElsewhere(await newKey("new password"));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(mocks.setKey).not.toHaveBeenCalled();
+    expect(mocks.unlockAgain).not.toHaveBeenCalled();
+  });
+});
+
+describe("what only this device has", () => {
+  let db!: database.JournalDatabase;
+  beforeEach(() => {
+    const { openDatabase } = database;
+    vi.spyOn(database, "openDatabase").mockImplementation(async (user) => {
+      const opened = await openDatabase(user);
+      if (user === userId) db = opened;
+      return opened;
+    });
+  });
+  const counts = async () => [
+    await countPendingEdits(),
+    await countUnsynced(),
+  ];
+  /** Makes the server refuse the text of an entry that is about to be sent. */
+  const refuse = async (reason: database.RefusalReason) => {
+    await pauseSyncing();
+    const id = await write("refused");
+    await db.refused.insert({ id, reason, base: null, server: null });
+  };
+
+  it("counts versions that were set aside, which aren't synced", async () => {
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    const entry = { ...(await writtenElsewhere("mine")), dirty: true };
+    await setAside(db, entry, "edited");
+    expect(await counts()).toEqual([{ waiting: 0, refused: 0 }, 1]);
+  });
+
+  it("tells edits that will be synced from those that the server refuses", async () => {
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    await refuse("TOO_LARGE");
+    await write("waiting");
+    expect(await counts()).toEqual([{ waiting: 1, refused: 1 }, 2]);
+  });
+
+  // It needs an earlier password, and a new one changes nothing about that.
+  it("doesn't take an edit with an unknown key for one that is waiting", async () => {
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    await refuse("UNKNOWN_KEY");
+    expect(await counts()).toEqual([{ waiting: 0, refused: 0 }, 1]);
+  });
+
+  it("is encrypted with the new key after a password change, and the old one dropped", async () => {
+    const [id] = await onServer("one");
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    const mine = { ...(await writtenElsewhere("set aside")), dirty: true };
+    await setAside(db, mine, "edited");
+    await pauseSyncing();
+    const added = await write("not synced yet");
+    const oldSalt = key.salt;
+
+    await changePasswordElsewhere(await newKey("new password"));
+    await startAccount(userId);
+    await until(() => expect(mocks.unlockAgain).toHaveBeenCalled());
+    expect(cryptoItems.has(`keyring:${oldSalt}`)).toBe(true);
+    await makeCurrent(key);
+    await startAccount(userId);
+
+    await until(() =>
+      expect(cryptoItems.has(`keyring:${oldSalt}`)).toBe(false)
+    );
+    keyring.forgetKeys();
+    await keyring.adoptKeyFor(key.salt);
+    const row = await db.setAside.findOne().exec();
+    expect(await read(row!.toJSON().entry)).toBe("set aside");
+    for (const [entryId, text] of [
+      [id, "one"],
+      [added, "not synced yet"],
+    ]) {
+      const doc = await db.entries.findOne(entryId).exec();
+      expect(await read(doc!.toJSON())).toBe(text);
+    }
   });
 });

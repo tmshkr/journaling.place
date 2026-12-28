@@ -138,13 +138,30 @@ const refusedSchema = {
   required: ["id", "reason"],
 } as RxJsonSchema<RefusedEntry>;
 
+const databaseName = (userId: string) => `journal-${userId}`;
+
+/**
+ * The ids of the accounts that have a database on this device.
+ *
+ * @throws If the browser can't tell, as some older ones.
+ */
+export async function listAccounts() {
+  const ids = new Set<string>();
+  for (const { name } of await indexedDB.databases()) {
+    // RxDB has a database for each collection, named after both.
+    const [, id] = name?.match(/^rxdb-dexie-journal-([^-]+)--/) ?? [];
+    if (id) ids.add(id);
+  }
+  return [...ids];
+}
+
 /**
  * Opens the account's database, creating it if there is none. One that this tab
  * already has open is closed.
  */
 export async function openDatabase(userId: string): Promise<JournalDatabase> {
   const db: JournalDatabase = await createRxDatabase({
-    name: `journal-${userId}`,
+    name: databaseName(userId),
     storage: getRxStorageDexie(),
     closeDuplicates: true,
   });

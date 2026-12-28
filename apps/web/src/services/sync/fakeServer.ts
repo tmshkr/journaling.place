@@ -3,6 +3,7 @@
 import { createRouterClient, eventIterator, ORPCError, os } from "@orpc/server";
 import {
   base64Schema,
+  changePasswordSchema,
   MAX_CIPHERTEXT_BYTES,
   pushRowSchema,
   type PushRow,
@@ -12,6 +13,8 @@ import { decidePush } from "trpc-server/src/sync/decidePush.ts";
 import { z } from "zod";
 import { decrypt, encrypt } from "../cipher";
 import type { SyncApi } from "./replication";
+
+type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
 
 type Stored = SyncEntry & { syncSeq: number };
 
@@ -26,6 +29,10 @@ export interface Connection {
   beforePushReply?: () => unknown;
   /** Thrown in place of handling a push. */
   pushError?: Error;
+  /** Runs before the server handles a password change made on this device. */
+  beforeChange?: () => unknown;
+  /** Runs between carrying out a password change and replying. */
+  beforeChangeReply?: () => unknown;
 }
 
 export class FakeServer {
@@ -84,7 +91,7 @@ export class FakeServer {
     this.signal();
   }
 
-  connect(connection: Connection): SyncApi {
+  connect(connection: Connection) {
     const online = () => {
       if (connection.offline) throw new Error("offline");
     };
@@ -125,6 +132,16 @@ export class FakeServer {
           if (connection.losesReplies) throw new Error("connection lost");
           return { conflicts };
         }),
+      changePassword: os
+        .input(changePasswordSchema)
+        .handler(async ({ input }) => {
+          online();
+          await connection.beforeChange?.();
+          const result = this.replaceAll(input);
+          this.signal();
+          await connection.beforeChangeReply?.();
+          return result;
+        }),
       changes: os
         .output(eventIterator(z.literal("changed")))
         .handler(({ signal }) => {
@@ -132,7 +149,8 @@ export class FakeServer {
           return this.changes(signal);
         }),
     };
-    return createRouterClient(router);
+    const client = createRouterClient(router);
+    return client satisfies SyncApi;
   }
 
   private async *changes(signal?: AbortSignal) {
@@ -156,6 +174,28 @@ export class FakeServer {
     } finally {
       this.watchers.delete(onChange);
     }
+  }
+
+  /** The password change that the device on this connection asks for. */
+  private replaceAll({ salt, newSalt, ...input }: ChangePasswordInput) {
+    if (salt !== this.salt) {
+      throw new ORPCError("CONFLICT", { data: { reason: "STALE_KEY" } });
+    }
+    const all = [...this.entries.values()];
+    const isNewer = all.some(({ syncSeq }) => syncSeq > input.checkpoint);
+    if (isNewer || input.checkpoint > this.seq) {
+      throw new ORPCError("CONFLICT", { data: { reason: "OUT_OF_DATE" } });
+    }
+    const sent = new Map(input.entries.map((entry) => [entry.id, entry]));
+    const hasEach = all.every(({ id, ciphertext }) => !ciphertext || sent.has(id));
+    if (!hasEach || [...sent.keys()].some((id) => !this.entries.has(id))) {
+      throw new ORPCError("BAD_REQUEST");
+    }
+    this.salt = newSalt;
+    sent.forEach((text, id) =>
+      this.write({ ...this.entries.get(id)!, ...text, salt: newSalt })
+    );
+    return { checkpoint: this.seq };
   }
 
   private pull({ after, limit }: { after: number; limit: number }) {

@@ -4,7 +4,8 @@ import { clearKey } from "src/services/crypto";
 import { forgetUnsaved } from "src/services/unsaved";
 
 /**
- * Whether this device has changes that the server doesn't. If that can't be
+ * Whether this device has changes that the server doesn't, or versions of
+ * entries that were set aside. If that can't be
  * told, such as because the entries can't be opened, it says that it has.
  */
 export async function hasUnsyncedEntries() {

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@headlessui/react";
 import { useSession } from "src/services/authClient";
-import { createKey } from "src/services/crypto";
+import { createKey, unlockAgain } from "src/services/crypto";
 import { useForm } from "react-hook-form";
 
 enum PasswordInputState {
@@ -58,6 +58,13 @@ export function PasswordInput() {
               message: "Incorrect password.",
             });
             setFocus("password");
+          } else {
+            console.error("Unable to check the password", err?.name);
+            setError("password", {
+              message: "Your password couldn't be checked. Please try again.",
+            });
+            // It may have been changed again since this dialog opened.
+            unlockAgain().catch(() => {});
           }
         });
         break;

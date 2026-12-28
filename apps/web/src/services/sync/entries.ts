@@ -1,7 +1,11 @@
 // Reads and writes the entries on this device. The replication sends what is
 // written here to the server afterwards, if it's marked as `dirty`.
 import type { SyncEntry } from "common/sync/schemas.ts";
-import { decryptEntry, encryptEntry } from "src/services/keyring";
+import {
+  decryptEntry,
+  encryptEntry,
+  keepKeyStored,
+} from "src/services/keyring";
 import { type LocalEntry, read } from "./database";
 import { untilReady } from "./ready";
 import { setAside } from "./setAside";
@@ -66,7 +70,7 @@ export async function saveEntry({
 }: SaveOptions): Promise<{ contentId: string | null }> {
   const db = await untilReady(userId);
   const text = await encryptEntry(plaintext);
-  const { contentId } = text;
+  const { contentId, salt } = text;
   const isLate = isRetry || Date.now() - Date.parse(typedAt) > LATE_SAVE;
   // The time of typing, so that a late save doesn't look newer than it is.
   const changes = { ...text, updatedAt: typedAt, dirty: true };
@@ -80,6 +84,10 @@ export async function saveEntry({
     ...changes,
   };
 
+  // Another tab may have changed the password and dropped this key. Before the
+  // entry is stored, so that the tab that syncs can read it, and again after
+  // that, because only then does the other tab see that the key is in use.
+  await keepKeyStored(salt);
   const found = await read(db.entries.findOne(id));
   try {
     if (!found && baseContentId !== null) throw new EntryDeletedError();
@@ -107,6 +115,9 @@ export async function saveEntry({
       await setAside(db, { ...newEntry, createdAt }, "deleted");
     }
     throw error;
+  } finally {
+    // The entry is saved even if this fails.
+    await keepKeyStored(salt).catch(() => {});
   }
   return { contentId };
 }
