@@ -71,6 +71,12 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - `updatePassword` and any remaining tRPC writers use the same counter.
 - Pulls are ascending by `syncSeq` and include deletion markers. After a commit, and on reconnect,
   clients get a signal scoped to their account to pull from their checkpoint.
+- The sync procedures check only the session, not the salt from when the client connected, so that a
+  device that was connected during a password change still learns of it, from a `STALE_KEY` refusal or
+  the salt that a pull sends. Writes check the client's own salt, as above.
+- A push of an entry whose text is too large for the database is refused as `TOO_LARGE`, with the
+  entry's id. A client sets aside any entry that the server names in a refusal, and doesn't retry it
+  forever.
 - Retried creates and lost acknowledgements don't create duplicates or false conflicts.
 
 **Conflicts**
