@@ -22,7 +22,7 @@ export const updateJournal = authorizedProcedure
     await userWrite(
       mongoClient,
       user.id,
-      "legacy",
+      { legacySalt: user.salt },
       async ({ session, journals, user, nextSeq }) => {
         const entry = await journals.findOne(
           {

@@ -32,7 +32,7 @@ export const updatePassword = authorizedProcedure
       await userWrite(
         mongoClient,
         user.id,
-        "legacy",
+        { legacySalt: user.salt },
         async ({ session, journals, users, user, nextSeq }) => {
           const ids = reencrypted.map(({ id }) => new ObjectId(id));
 
@@ -69,34 +69,33 @@ export const updatePassword = authorizedProcedure
                 authorId: user._id,
                 status: { $ne: JournalStatus.DELETED },
               },
-              { session }
+              { session, projection: { status: 1, contentId: 1 } }
             )
             .toArray();
           const byId = new Map(
             entries.map((entry) => [entry._id.toString(), entry])
           );
 
-          for (const { id, ciphertext, iv } of reencrypted) {
-            const entry = byId.get(id);
-            if (!entry) continue;
+          const updates = reencrypted.flatMap(({ id, ciphertext, iv }) => {
+            // As the database writes it, which may not be how it was sent.
+            const entry = byId.get(new ObjectId(id).toHexString());
+            if (!entry) return [];
 
-            await journals.updateOne(
-              { _id: entry._id },
-              {
-                $set: stamped(
-                  {
-                    ciphertext: new Binary(Buffer.from(ciphertext.data)),
-                    iv: new Binary(Buffer.from(iv.data)),
-                    syncSeq: nextSeq(),
-                    contentId: entry.contentId ?? randomUUID(),
-                  },
-                  entry
-                ),
-                $inc: { version: 1 },
+            const fields = {
+              ciphertext: new Binary(Buffer.from(ciphertext.data)),
+              iv: new Binary(Buffer.from(iv.data)),
+              syncSeq: nextSeq(),
+              contentId: entry.contentId ?? randomUUID(),
+            };
+            return {
+              updateOne: {
+                filter: { _id: entry._id },
+                update: { $set: stamped(fields, entry), $inc: { version: 1 } },
               },
-              { session }
-            );
-          }
+            };
+          });
+          // bulkWrite refuses an empty list.
+          if (updates.length) await journals.bulkWrite(updates, { session });
         }
       );
       console.log("Updated password for user", user.id);

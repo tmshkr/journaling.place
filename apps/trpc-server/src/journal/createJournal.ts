@@ -22,7 +22,7 @@ export const createJournal = authorizedProcedure
     await userWrite(
       mongoClient,
       user.id,
-      "legacy",
+      { legacySalt: user.salt },
       async ({ session, journals, user, nextSeq }) => {
         const now = new Date();
         await journals.insertOne(

@@ -25,7 +25,7 @@ export const updateJournalStatus = authorizedProcedure
     await userWrite(
       mongoClient,
       user.id,
-      "legacy",
+      { legacySalt: user.salt },
       async ({ session, journals, user, nextSeq }) => {
         const entry = await journals.findOne(
           { _id: new ObjectId(id), authorId: user._id },
@@ -70,7 +70,20 @@ export const updateJournalStatus = authorizedProcedure
                   },
                 }
               : status === JournalStatus.TRASHED
-              ? { $set: stamped({ ...fields, trashedAt: now }, entry) }
+              ? {
+                  $set: stamped(
+                    {
+                      ...fields,
+                      // Trashing again keeps the first time. An active entry
+                      // can have a trashedAt left by older code.
+                      trashedAt:
+                        (entry.status === JournalStatus.TRASHED &&
+                          entry.trashedAt) ||
+                        now,
+                    },
+                    entry,
+                  ),
+                }
               : { $set: stamped(fields, entry), $unset: { trashedAt: "" } }),
             $inc: { version: 1 },
           },

@@ -52,32 +52,57 @@ export async function stampJournals(mongoClient: MongoClient, userId: string) {
     mongoClient,
     userId,
     async ({ session, journals, nextSeq }) => {
+      // Without the ciphertext, which numbering doesn't need.
       const entries = await journals
-        .find(unstamped, { session })
+        .find(unstamped, {
+          session,
+          projection: {
+            status: 1,
+            iv: 1,
+            stampedIv: 1,
+            contentId: 1,
+            trashedAt: 1,
+            updatedAt: 1,
+          },
+        })
         .sort({ updatedAt: 1 })
         .toArray();
+      // Another call may have numbered them since the check above.
+      if (!entries.length) return;
 
-      for (const entry of entries) {
-        const newText =
-          !entry.contentId || !sameBytes(entry.iv, entry.stampedIv);
-        await journals.updateOne(
-          { _id: entry._id },
-          {
-            $set: stamped(
-              {
-                syncSeq: nextSeq(),
-                contentId: newText ? randomUUID() : entry.contentId,
-              },
-              entry,
-            ),
-            ...(!entry.iv && { $unset: { stampedIv: "" } }),
-            $inc: { version: 1 },
+      await journals.bulkWrite(
+        entries.map((entry) => ({
+          updateOne: {
+            filter: { _id: entry._id },
+            update: numbering(entry, nextSeq()),
           },
-          { session },
-        );
-      }
+        })),
+        { session },
+      );
     },
   );
+}
+
+function numbering(entry: JournalDocument, syncSeq: number) {
+  const newText = !entry.contentId || !sameBytes(entry.iv, entry.stampedIv);
+  const fields = {
+    syncSeq,
+    contentId: newText ? randomUUID() : entry.contentId,
+    // Older code trashes and restores without keeping trashedAt.
+    ...(entry.status === "TRASHED" &&
+      !entry.trashedAt && { trashedAt: entry.updatedAt }),
+  };
+  const unset = {
+    ...(!entry.iv && { stampedIv: "" as const }),
+    ...(entry.status === "ACTIVE" && { trashedAt: "" as const }),
+  };
+
+  return {
+    $set: stamped(fields, entry),
+    // MongoDB refuses an empty $unset.
+    ...(Object.keys(unset).length && { $unset: unset }),
+    $inc: { version: 1 },
+  };
 }
 
 function sameBytes(a?: Binary | null, b?: Binary | null) {

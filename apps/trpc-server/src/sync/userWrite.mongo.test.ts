@@ -107,18 +107,47 @@ describe("userWrite", () => {
     expect(await syncSeqOf(user._id)).toBeUndefined();
   });
 
+  it.each([
+    ["changed", salt, new Binary(Buffer.from([9]))],
+    ["was set", null, new Binary(salt)],
+    ["was removed", salt, undefined],
+  ])(
+    "refuses a legacy writer if the salt %s since it was authorized",
+    async (_, legacySalt, current) => {
+      const user = await createUser(current ? { salt: current } : {});
+
+      await expect(
+        userWrite(mongoClient, user._id.toString(), { legacySalt }, insertOne),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      expect(await numbers(user._id)).toEqual([]);
+    },
+  );
+
+  it("lets a legacy writer through when there is no salt on either side", async () => {
+    const user = await createUser();
+
+    await userWrite(
+      mongoClient,
+      user._id.toString(),
+      { legacySalt: null },
+      insertOne,
+    );
+
+    expect(await numbers(user._id)).toEqual([1]);
+  });
+
   it("lets a legacy writer through until legacyWritesBlocked is set", async () => {
     const user = await createSaltedUser();
     const userId = user._id.toString();
 
-    await userWrite(mongoClient, userId, "legacy", insertOne);
+    await userWrite(mongoClient, userId, { legacySalt: salt }, insertOne);
     await users.updateOne(
       { _id: user._id },
       { $set: { legacyWritesBlocked: true } },
     );
 
     await expect(
-      userWrite(mongoClient, userId, "legacy", insertOne),
+      userWrite(mongoClient, userId, { legacySalt: salt }, insertOne),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(await numbers(user._id)).toEqual([1]);
   });

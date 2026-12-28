@@ -61,14 +61,27 @@ export function createMongoTest() {
       return journal;
     },
 
-    /** Calls the procedures as `user`, connected with their current salt. */
-    createClient(user: UserDocument) {
+    /**
+     * Calls the procedures as `user`, connected with their current salt.
+     * `afterAuthorize` runs once a call is authorized, before its handler.
+     */
+    createClient(user: UserDocument, afterAuthorize?: () => Promise<unknown>) {
+      // All that authorizing reads with Prisma.
+      const interrupted = {
+        user: {
+          async findUniqueOrThrow(args: { where: { id: string } }) {
+            const found = await prisma.user.findUniqueOrThrow(args);
+            await afterAuthorize!();
+            return found;
+          },
+        },
+      } as unknown as PrismaClient;
       return createTestClient(
         {
           userId: user._id.toString(),
           salt: user.salt ? Buffer.from(user.salt.buffer) : null,
         },
-        { prisma, mongoClient },
+        { prisma: afterAuthorize ? interrupted : prisma, mongoClient },
       );
     },
   };

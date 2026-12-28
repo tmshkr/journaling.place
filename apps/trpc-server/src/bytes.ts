@@ -11,7 +11,10 @@ export const bytesSchema = z.object({
 
 export type BytesJson = z.infer<typeof bytesSchema>;
 
-/** An entry with its bytes as they are sent, and without the server's own fields. */
+/**
+ * An entry with its bytes as they are sent, and without `stampedIv` and
+ * `stampedStatus`, which only the server uses.
+ */
 export function withBytesJson<
   Entry extends {
     ciphertext: Buffer | null;

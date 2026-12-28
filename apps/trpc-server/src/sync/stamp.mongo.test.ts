@@ -100,6 +100,38 @@ describe("stampJournals", () => {
     expect(await find(entry._id)).toEqual(deleted);
   });
 
+  // Older code doesn't keep trashedAt.
+  it.each([
+    ["unsets trashedAt on an entry that was restored", "ACTIVE", undefined],
+    ["sets trashedAt on an entry that was trashed", "TRASHED", "updatedAt"],
+  ] as const)("%s", async (_, status, expected) => {
+    const user = await createUser();
+    const before = await insertJournal(user._id, {
+      status,
+      updatedAt: new Date(2026, 0, 2),
+      ...(status === "ACTIVE" && { trashedAt: new Date(2026, 0, 1) }),
+    });
+
+    await stamp(user._id);
+
+    expect((await find(before._id)).trashedAt).toEqual(
+      expected && before.updatedAt,
+    );
+  });
+
+  it("keeps the trashedAt of a trashed entry", async () => {
+    const user = await createUser();
+    const trashedAt = new Date(2026, 0, 1);
+    const { _id } = await insertJournal(user._id, {
+      status: "TRASHED",
+      trashedAt,
+    });
+
+    await stamp(user._id);
+
+    expect((await find(_id)).trashedAt).toEqual(trashedAt);
+  });
+
   it("leaves numbered entries alone", async () => {
     const { user, entry } = await numberedEntry();
 

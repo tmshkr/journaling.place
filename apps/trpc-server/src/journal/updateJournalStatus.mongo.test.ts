@@ -60,6 +60,21 @@ describe("updateJournalStatus", () => {
     });
   });
 
+  it.each([
+    ["keeps the first trashedAt of an entry trashed again", "TRASHED"],
+    // Left by older code, which restores without unsetting it.
+    ["replaces a trashedAt left on an active entry", "ACTIVE"],
+  ] as const)("%s", async (_, status) => {
+    const trashedAt = new Date(2026, 0, 1);
+    const { move, after } = await entry({ status, trashedAt });
+
+    await move("TRASHED");
+
+    expect((await after()).trashedAt!.getTime() === trashedAt.getTime()).toBe(
+      status === "TRASHED",
+    );
+  });
+
   it("unsets trashedAt when a journal is restored", async () => {
     const { move, after } = await entry({
       status: "TRASHED",

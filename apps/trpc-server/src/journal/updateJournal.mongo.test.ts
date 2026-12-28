@@ -1,8 +1,10 @@
+import { Binary } from "mongodb";
 import { describe, expect, it } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
 import type { JournalDocument } from "../sync/userWrite.ts";
 
-const { journals, createUser, insertJournal, createClient } = createMongoTest();
+const { users, journals, createUser, insertJournal, createClient } =
+  createMongoTest();
 
 /** An entry last written a while ago, and a way to save to it. */
 async function entry(fields: Partial<JournalDocument>) {
@@ -12,9 +14,10 @@ async function entry(fields: Partial<JournalDocument>) {
     ...fields,
   });
   return {
+    user,
     before,
-    save: () =>
-      createClient(user).journal.updateJournal({
+    save: (afterAuthorize?: () => Promise<unknown>) =>
+      createClient(user, afterAuthorize).journal.updateJournal({
         id: before._id.toString(),
         ciphertext: Buffer.from("text").toJSON(),
         iv: Buffer.from("iv").toJSON(),
@@ -56,6 +59,22 @@ describe("updateJournal", () => {
       expect(await after()).toMatchObject({ version: 5, syncSeq: 2 });
     },
   );
+
+  // The new password couldn't decrypt an entry saved with the old key.
+  it("doesn't save if the password changes after the call is authorized", async () => {
+    const { user, before, save, after } = await entry({});
+
+    await expect(
+      save(() =>
+        users.updateOne(
+          { _id: user._id },
+          { $set: { salt: new Binary(Buffer.from([9])) } },
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    expect(await after()).toEqual(before);
+  });
 
   it("doesn't put text back into a deleted entry", async () => {
     const { before, save, after } = await entry({

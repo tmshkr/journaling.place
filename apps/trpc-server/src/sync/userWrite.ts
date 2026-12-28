@@ -50,15 +50,21 @@ export interface UserTransaction {
 }
 
 /**
+ * The key a writer encrypted with: its salt in base64, or, for a client that
+ * doesn't send one, the salt the user had when the call was authorized.
+ */
+export type WriterKey = { salt: string } | { legacySalt: Buffer | null };
+
+/**
  * Writes to a user's journal in one transaction, if the writer's key is still
- * good. `"legacy"` is for clients that don't send their salt.
+ * good.
  *
  * `write` is run again if the transaction has to be retried.
  */
 export function userWrite<T>(
   mongoClient: MongoClient,
   userId: string,
-  key: { salt: string } | "legacy",
+  key: WriterKey,
   write: (tx: UserTransaction) => Promise<T>,
 ): Promise<T> {
   return inUserSequence(mongoClient, userId, async (tx) => {
@@ -106,13 +112,22 @@ export async function inUserSequence<T>(
   }
 }
 
-function checkKey(user: UserDocument, key: { salt: string } | "legacy") {
-  if (key === "legacy") {
-    if (user.legacyWritesBlocked) throw new ORPCError("UNAUTHORIZED");
+// Checked in the transaction, so that no write gets past a password change.
+function checkKey(user: UserDocument, key: WriterKey) {
+  const current = user.salt ? Buffer.from(user.salt.buffer) : null;
+
+  if ("legacySalt" in key) {
+    const unchanged =
+      current && key.legacySalt
+        ? current.equals(key.legacySalt)
+        : current === key.legacySalt;
+    // The same error as when authorizing finds the salt has changed.
+    if (user.legacyWritesBlocked || !unchanged) {
+      throw new ORPCError("UNAUTHORIZED");
+    }
     return;
   }
-  const salt = Buffer.from(key.salt, "base64");
-  if (!user.salt || !salt.equals(user.salt.buffer)) {
+  if (!current?.equals(Buffer.from(key.salt, "base64"))) {
     throw new ORPCError("CONFLICT", { data: { reason: "STALE_KEY" } });
   }
 }

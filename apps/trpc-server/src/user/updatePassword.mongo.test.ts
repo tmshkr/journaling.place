@@ -87,6 +87,46 @@ describe("updatePassword", () => {
     expect(await find(deleted._id)).toEqual(deleted);
   });
 
+  it("changes nothing if another password change got in after authorization", async () => {
+    const { user, active, trashed } = await account();
+    const otherSalt = new Binary(Buffer.from([7]));
+    const client = createClient(user, () =>
+      users.updateOne({ _id: user._id }, { $set: { salt: otherSalt } }),
+    );
+
+    await expect(
+      client.user.updatePassword({
+        salt: newSalt.toJSON(),
+        journals: [active._id, trashed._id].map(reencrypted),
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    expect((await findUser(user._id)).salt).toEqual(otherSalt);
+    expect(await find(active._id)).toEqual(active);
+  });
+
+  it("re-encrypts an entry whose id is sent in upper case", async () => {
+    const { user, active, trashed } = await account();
+
+    await createClient(user).user.updatePassword({
+      salt: newSalt.toJSON(),
+      journals: [active._id, trashed._id].map((id) => ({
+        ...reencrypted(id),
+        id: id.toString().toUpperCase(),
+      })),
+    });
+
+    expect((await find(active._id)).iv).toEqual(new Binary(Buffer.from("iv")));
+  });
+
+  it("changes the salt of a user with no entries", async () => {
+    const user = await createUser({ salt: oldSalt });
+
+    await expect(change(user, [])).resolves.toBe("OK");
+
+    expect((await findUser(user._id)).salt).toEqual(new Binary(newSalt));
+  });
+
   it("saves nothing when an entry was not re-encrypted", async () => {
     const { user, active } = await account();
     vi.spyOn(console, "error").mockImplementation(() => {});
