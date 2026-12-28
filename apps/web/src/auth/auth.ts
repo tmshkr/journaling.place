@@ -9,7 +9,7 @@ import { sendMagicLink } from "./sendMagicLink";
 
 const DAY = 24 * 60 * 60;
 
-// The settings the tRPC server needs too are in sharedAuthOptions.
+// The settings the API server needs too are in sharedAuthOptions.
 const sharedOptions = sharedAuthOptions(prisma);
 
 export const auth = betterAuth({

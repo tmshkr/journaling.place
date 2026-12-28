@@ -1,3 +1,4 @@
+import { withBytesJson } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
 
 // How many journals the client tries when checking a password.
@@ -11,10 +12,10 @@ export const TEST_JOURNAL_COUNT = 5;
 // still be encrypted with a key from before a password change, and a single
 // corrupt or stale journal must not reject the correct password, so more than
 // one is returned.
-export const getTestJournals = authorizedProcedure.query(async ({ ctx }) => {
-  const { user, prisma } = ctx;
+export const getTestJournals = authorizedProcedure.handler(async ({ context }) => {
+  const { user, prisma } = context;
 
-  return prisma.journal.findMany({
+  const journals = await prisma.journal.findMany({
     where: {
       authorId: user.id,
       status: { in: ["ACTIVE", "TRASHED"] },
@@ -22,4 +23,5 @@ export const getTestJournals = authorizedProcedure.query(async ({ ctx }) => {
     orderBy: { updatedAt: "desc" },
     take: TEST_JOURNAL_COUNT,
   });
+  return journals.map(withBytesJson);
 });

@@ -11,8 +11,8 @@ export const updateNotifications = authorizedProcedure
       subscribe: z.boolean(),
     })
   )
-  .mutation(async ({ ctx, input }) => {
-    const { user, mongoClient } = ctx;
+  .handler(async ({ context, input }) => {
+    const { user, mongoClient } = context;
     const { field, topic, subscribe } = input;
 
     const result = await mongoClient

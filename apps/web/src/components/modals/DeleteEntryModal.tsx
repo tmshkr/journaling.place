@@ -7,7 +7,7 @@ import { useAppDispatch, useAppSelector } from "src/store";
 import { selectModal, setModal } from "src/store/modal";
 import { setNetworkStatus, NetworkStatus } from "src/store/network";
 import type { JournalCache } from "src/services/journal";
-import { trpc } from "src/services/trpc";
+import { rpc } from "src/services/rpc";
 
 // Asks before an entry in the trash is deleted for good.
 export function DeleteEntryModal() {
@@ -31,7 +31,7 @@ export function DeleteEntryModal() {
     setHasFailed(false);
     dispatch(setNetworkStatus(NetworkStatus.pending));
     try {
-      await trpc.journal.updateJournalStatus.mutate({
+      await rpc.journal.updateJournalStatus({
         id: journalId,
         status: JournalStatus.DELETED,
       });

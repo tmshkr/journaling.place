@@ -9,10 +9,13 @@
     "lint": "next lint"
   },
   "devDependencies": {
+    "@orpc/server": "1.17.4",
+    "@types/ws": "^8.18.1",
     "common": "workspace:*",
     "eslint-config-custom": "workspace:*",
     "trpc-server": "workspace:*",
-    "tsconfig": "workspace:*"
+    "tsconfig": "workspace:*",
+    "ws": "^8.18.1"
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.4.2",
@@ -20,6 +23,7 @@
     "@heroicons/react": "^2.0.18",
     "@hookform/resolvers": "^3.3.2",
     "@mlc-ai/web-llm": "0.2.89",
+    "@orpc/client": "1.17.4",
     "@reduxjs/toolkit": "^1.9.7",
     "@repo/env": "workspace:*",
     "@svgr/webpack": "^8.1.0",
@@ -27,8 +31,6 @@
     "@tanstack/react-query": "^5.4.3",
     "@tanstack/react-store": "^0.11.4",
     "@tanstack/react-table": "^9.3.7",
-    "@trpc/client": "^10.43.1",
-    "@trpc/server": "^10.43.1",
     "@types/react": "18.2.34",
     "@types/react-dom": "18.2.14",
     "autoprefixer": "^10.4.16",
@@ -40,6 +42,7 @@
     "next": "^14.2.5",
     "next-connect": "^1.0.0",
     "next-seo": "^6.4.0",
+    "partysocket": "^1.3.0",
     "postcss": "^8.4.31",
     "quill": "^2.0.2",
     "quilljs-markdown": "^1.2.0",

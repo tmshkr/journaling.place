@@ -6,7 +6,7 @@ const DAY = 24 * 60 * 60;
 
 /**
  * The Better Auth settings that the web app, which signs users in, and the
- * tRPC server, which only reads their sessions, have to agree on. The secret
+ * API server, which only reads their sessions, have to agree on. The secret
  * and URL come from BETTER_AUTH_SECRET and BETTER_AUTH_URL, and must be the
  * same for both too: they decide how the session cookie is signed and named.
  * https://www.better-auth.com/docs/reference/options

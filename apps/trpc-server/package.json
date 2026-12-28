@@ -10,15 +10,16 @@
     "dev": "node --watch --env-file-if-exists=../../.env src/server.ts"
   },
   "dependencies": {
+    "@orpc/client": "1.17.4",
+    "@orpc/server": "1.17.4",
     "@repo/env": "workspace:*",
-    "@trpc/client": "^10.43.1",
     "@trpc/server": "^10.43.1",
     "better-auth": "^1.7.32",
     "common": "workspace:*",
     "eslint-config-custom": "workspace:*",
     "mailer": "workspace:*",
     "tsconfig": "workspace:*",
-    "ws": "^8.14.2"
+    "ws": "^8.18.1"
   },
   "prisma": {
     "schema": "../../prisma/schema.prisma"
@@ -27,6 +28,8 @@
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "@trpc/client": "^10.43.1",
+    "@types/ws": "^8.18.1",
     "esbuild": "^0.28.2"
   }
 }

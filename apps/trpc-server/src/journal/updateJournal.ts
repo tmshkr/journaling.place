@@ -1,23 +1,18 @@
 import { z } from "zod";
 import { JournalStatus } from "@prisma/client";
+import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
 
 export const updateJournal = authorizedProcedure
   .input(
     z.object({
       id: z.string(),
-      ciphertext: z.object({
-        type: z.string().regex(/Buffer/),
-        data: z.array(z.number()),
-      }),
-      iv: z.object({
-        type: z.string().regex(/Buffer/),
-        data: z.array(z.number()),
-      }),
+      ciphertext: bytesSchema,
+      iv: bytesSchema,
     })
   )
-  .mutation(async ({ ctx, input }) => {
-    const { user, prisma } = ctx;
+  .handler(async ({ context, input }) => {
+    const { user, prisma } = context;
     const { id, ciphertext, iv } = input;
 
     await prisma.journal.update({
@@ -30,8 +25,8 @@ export const updateJournal = authorizedProcedure
         status: { not: JournalStatus.DELETED },
       },
       data: {
-        ciphertext: Buffer.from(ciphertext as any),
-        iv: Buffer.from(iv as any),
+        ciphertext: Buffer.from(ciphertext.data),
+        iv: Buffer.from(iv.data),
       },
     });
   });

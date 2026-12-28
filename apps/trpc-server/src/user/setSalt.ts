@@ -1,23 +1,20 @@
-import { TRPCError } from "@trpc/server";
+import { ORPCError } from "@orpc/server";
 import { z } from "zod";
+import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
 
 export const setSalt = authorizedProcedure
   .input(
     z.object({
-      salt: z.object({
-        type: z.string().regex(/Buffer/),
-        data: z.array(z.number()),
-      }),
+      salt: bytesSchema,
     })
   )
-  .mutation(async ({ ctx, input }) => {
-    const { user, prisma } = ctx;
+  .handler(async ({ context, input }) => {
+    const { user, prisma } = context;
     const { salt } = input;
 
     if (user.salt) {
-      throw new TRPCError({
-        code: "BAD_REQUEST",
+      throw new ORPCError("BAD_REQUEST", {
         message: "User already has salt.",
       });
     }

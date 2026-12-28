@@ -1,33 +1,25 @@
 import { JournalStatus } from "@prisma/client";
-import { TRPCError } from "@trpc/server";
+import { ORPCError } from "@orpc/server";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
+import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
 
 export const updatePassword = authorizedProcedure
   .input(
     z.object({
-      salt: z.object({
-        type: z.string().regex(/Buffer/),
-        data: z.array(z.number()),
-      }),
+      salt: bytesSchema,
       journals: z.array(
         z.object({
           id: z.string(),
-          ciphertext: z.object({
-            type: z.string().regex(/Buffer/),
-            data: z.array(z.number()),
-          }),
-          iv: z.object({
-            type: z.string().regex(/Buffer/),
-            data: z.array(z.number()),
-          }),
+          ciphertext: bytesSchema,
+          iv: bytesSchema,
         })
       ),
     })
   )
-  .mutation(async ({ ctx, input }) => {
-    const { user, mongoClient } = ctx;
+  .handler(async ({ context, input }) => {
+    const { user, mongoClient } = context;
     const { salt, journals } = input;
     const userId = new ObjectId(user.id);
 
@@ -88,8 +80,7 @@ export const updatePassword = authorizedProcedure
     } catch (error) {
       console.error(`Password update failed for user ${user.id}:`, error);
       // Tell the client, so it keeps using the old key and salt.
-      throw new TRPCError({
-        code: "INTERNAL_SERVER_ERROR",
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
         message: "Password update failed",
         cause: error,
       });

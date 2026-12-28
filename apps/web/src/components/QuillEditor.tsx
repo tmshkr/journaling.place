@@ -17,7 +17,7 @@ import { setLoading } from "src/store/loading";
 import { createAutosave } from "src/services/autosave";
 import { encrypt, decrypt } from "src/services/crypto";
 import dayjs from "src/lib/dayjs";
-import { trpc } from "src/services/trpc";
+import { rpc } from "src/services/rpc";
 
 import { setNetworkStatus, NetworkStatus } from "src/store/network";
 import { JournalStatus } from "@prisma/client";
@@ -307,20 +307,20 @@ function appendQuestion(quill: Quill, question: string) {
 
 async function createEntry(contents: string, promptId?: string) {
   const { ciphertext, iv } = await encrypt(contents);
-  const { id } = await trpc.journal.createJournal.mutate({
+  const { id } = await rpc.journal.createJournal({
     promptId: promptId ? String(promptId) : undefined,
-    ciphertext: Buffer.from(ciphertext) as any,
-    iv: Buffer.from(iv) as any,
+    ciphertext: Buffer.from(ciphertext).toJSON(),
+    iv: Buffer.from(iv).toJSON(),
   });
   return id;
 }
 
 async function updateEntry(id: string, contents: string) {
   const { ciphertext, iv } = await encrypt(contents);
-  await trpc.journal.updateJournal.mutate({
+  await rpc.journal.updateJournal({
     id,
-    ciphertext: Buffer.from(ciphertext) as any,
-    iv: Buffer.from(iv) as any,
+    ciphertext: Buffer.from(ciphertext).toJSON(),
+    iv: Buffer.from(iv).toJSON(),
   });
 }
 
@@ -334,7 +334,7 @@ function showContents(quill: Quill, decrypted: string) {
 
 async function sendToTrash(journal, setJournal, dispatch) {
   dispatch(setNetworkStatus(NetworkStatus.pending));
-  await trpc.journal.updateJournalStatus.mutate({
+  await rpc.journal.updateJournalStatus({
     id: journal.id,
     status: JournalStatus.TRASHED,
   });
@@ -347,7 +347,7 @@ async function sendToTrash(journal, setJournal, dispatch) {
 }
 async function removeFromTrash(journal, setJournal, dispatch) {
   dispatch(setNetworkStatus(NetworkStatus.pending));
-  await trpc.journal.updateJournalStatus.mutate({
+  await rpc.journal.updateJournalStatus({
     id: journal.id,
     status: JournalStatus.ACTIVE,
   });

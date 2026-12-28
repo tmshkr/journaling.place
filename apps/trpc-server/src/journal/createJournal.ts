@@ -1,30 +1,25 @@
 import { z } from "zod";
+import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
 
 export const createJournal = authorizedProcedure
   .input(
     z.object({
-      ciphertext: z.object({
-        type: z.string().regex(/Buffer/),
-        data: z.array(z.number()),
-      }),
-      iv: z.object({
-        type: z.string().regex(/Buffer/),
-        data: z.array(z.number()),
-      }),
+      ciphertext: bytesSchema,
+      iv: bytesSchema,
       promptId: z.string().optional(),
     })
   )
-  .mutation(async ({ ctx, input }) => {
-    const { user, prisma } = ctx;
+  .handler(async ({ context, input }) => {
+    const { user, prisma } = context;
     const { ciphertext, iv, promptId } = input;
 
     const { id } = await prisma.journal.create({
       data: {
         promptId: promptId ? promptId : undefined,
         authorId: user.id,
-        ciphertext: Buffer.from(ciphertext as any),
-        iv: Buffer.from(iv as any),
+        ciphertext: Buffer.from(ciphertext.data),
+        iv: Buffer.from(iv.data),
       },
     });
     return { id };
