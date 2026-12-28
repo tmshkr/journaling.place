@@ -34,6 +34,15 @@ export const push = authorizedProcedure
   .handler(async ({ context, input }) => {
     const { user, mongoClient } = context;
     const { salt, rows } = input;
+    // A row encrypted with another key would be saved as if it were this one.
+    const key = Buffer.from(salt, "base64");
+    if (
+      rows.some(
+        ({ entry }) => !key.equals(Buffer.from(entry.salt, "base64")),
+      )
+    ) {
+      throw new ORPCError("CONFLICT", { data: { reason: "STALE_KEY" } });
+    }
 
     const conflicts = await userWrite(
       mongoClient,
@@ -116,7 +125,7 @@ async function insertEntry(
       _id: new ObjectId(entry.id),
       authorId: user._id,
       ...(prompt && { promptId: prompt._id }),
-      ...(entry.status !== "DELETED" && textOf(entry)),
+      ...(entry.status !== "DELETED" && newText(entry)),
       status: entry.status,
       ...(trashedAt && { trashedAt }),
       createdAt: notAfter(entry.createdAt, now),
@@ -129,7 +138,10 @@ async function insertEntry(
   );
 }
 
-/** Leaves the creation date and, unless the entry is deleted, the prompt. */
+/**
+ * Leaves the creation date, the text if the entry's version of it is the one
+ * the server has, and, unless the entry is deleted, the prompt.
+ */
 async function updateEntry(
   { session, journals, nextSeq }: UserTransaction,
   entry: PushRow["entry"],
@@ -146,37 +158,49 @@ async function updateEntry(
     syncSeq: nextSeq(),
   };
 
+  let update;
+  if (entry.status === "DELETED") {
+    update = {
+      $set: stamped({ ...fields, ...(trashedAt && { trashedAt }) }),
+      $unset: { ciphertext: "", iv: "", stampedIv: "", promptId: "" } as const,
+    };
+  } else {
+    // The same contentId means the same text, so a change of status can't
+    // erase or replace it.
+    const text = entry.contentId === current.contentId ? {} : newText(entry);
+    update =
+      entry.status === "TRASHED"
+        ? {
+            $set: stamped(
+              { ...fields, ...text, trashedAt: trashedAt ?? updatedAt },
+              current,
+            ),
+          }
+        : {
+            $set: stamped({ ...fields, ...text }, current),
+            $unset: { trashedAt: "" } as const,
+          };
+  }
   await journals.updateOne(
     { _id: current._id },
-    {
-      ...(entry.status === "DELETED"
-        ? {
-            $set: stamped({ ...fields, ...(trashedAt && { trashedAt }) }),
-            $unset: { ciphertext: "", iv: "", stampedIv: "", promptId: "" },
-          }
-        : entry.status === "TRASHED"
-          ? {
-              $set: stamped({
-                ...fields,
-                ...textOf(entry),
-                trashedAt: trashedAt ?? updatedAt,
-              }),
-            }
-          : {
-              $set: stamped({ ...fields, ...textOf(entry) }),
-              $unset: { trashedAt: "" },
-            }),
-      $inc: { version: writes },
-    },
+    { ...update, $inc: { version: writes } },
     { session },
   );
 }
 
-/** For an entry that isn't deleted, which the schema gives both. */
-const textOf = ({ ciphertext, iv }: PushRow["entry"]) => ({
-  ciphertext: new Binary(Buffer.from(ciphertext!, "base64")),
-  iv: new Binary(Buffer.from(iv!, "base64")),
-});
+/** The pushed text, for a version of it that the server doesn't have yet. */
+function newText({ ciphertext, iv }: PushRow["entry"]) {
+  const ivBytes = iv && Buffer.from(iv, "base64");
+  if (!ciphertext || !ivBytes || ivBytes.length !== 12) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: "New text needs a ciphertext and a 12-byte iv",
+    });
+  }
+  return {
+    ciphertext: new Binary(Buffer.from(ciphertext, "base64")),
+    iv: new Binary(ivBytes),
+  };
+}
 
 const trashedAtOf = ({ status, trashedAt }: PushRow["entry"], now: Date) =>
   status !== "ACTIVE" && trashedAt ? notAfter(trashedAt, now) : undefined;

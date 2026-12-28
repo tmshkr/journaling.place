@@ -10,8 +10,6 @@ const objectId = z
   .toLowerCase();
 const date = z.string().datetime();
 const bytes = z.string().min(1).base64();
-/** 12 bytes in base64. */
-const iv = z.string().regex(/^[A-Za-z0-9+/]{16}$/);
 // Written out, because Prisma's enum would bring its client along.
 const status = z.enum([
   "ACTIVE",
@@ -25,7 +23,7 @@ export const syncEntrySchema = z.object({
   contentId: z.string().min(1),
   status,
   ciphertext: bytes.nullable(),
-  iv: iv.nullable(),
+  iv: bytes.nullable(),
   /** The salt of the key that the text is encrypted with. */
   salt: bytes,
   prompt: z.object({ id: objectId, text: z.string() }).nullable(),
@@ -36,13 +34,13 @@ export const syncEntrySchema = z.object({
 });
 
 export const pushRowSchema = z.object({
-  // Stricter than what is pulled: old entries can be without text.
+  // Old entries can be without text, or have an iv of another length, and a
+  // device has to be able to trash them. What new text needs, push checks.
   entry: syncEntrySchema.refine(
     ({ status, ciphertext, iv }) =>
-      status === "DELETED"
-        ? ciphertext === null && iv === null
-        : ciphertext !== null && iv !== null,
-    "A deleted entry has no ciphertext or iv, and any other has both",
+      (ciphertext === null) === (iv === null) &&
+      (status !== "DELETED" || ciphertext === null),
+    "ciphertext and iv go together, and a deleted entry has neither",
   ),
   /** The version that the device last knew the server had. */
   base: z

@@ -307,6 +307,101 @@ describe("sync.push", () => {
     expect(await syncSeqOf(user._id)).toBeUndefined();
   });
 
+  // Old data has entries like these, which mustn't block a device's sync.
+  it.each([
+    ["no text", { ciphertext: null, iv: null }],
+    ["an iv that isn't 12 bytes", { iv: new Binary(Buffer.alloc(16, 7)) }],
+  ])("trashes and restores an old entry with %s", async (_, fields) => {
+    const { user, push, pull } = await account();
+    const inserted = await insertJournal(user._id, fields);
+    const [old] = await pull();
+    const trashed = change(old, {
+      status: "TRASHED",
+      trashedAt: "2026-01-03T00:00:00.000Z",
+    });
+
+    await expect(push(trashed)).resolves.toEqual({ conflicts: [] });
+    const whileTrashed = await find(old.id);
+    await expect(
+      push(change(trashed.entry, { status: "ACTIVE", trashedAt: null })),
+    ).resolves.toEqual({ conflicts: [] });
+
+    expect(whileTrashed.status).toBe("TRASHED");
+    const restored = await find(old.id);
+    expect(restored.status).toBe("ACTIVE");
+    expect(restored.ciphertext).toEqual(inserted.ciphertext);
+    expect(restored.iv).toEqual(inserted.iv);
+  });
+
+  it.each([
+    ["no text", { ciphertext: null, iv: null }],
+    ["different text", { ciphertext: base64("other"), iv: ivOf(9) }],
+  ])(
+    "keeps the server's text on a change of status that sends %s",
+    async (_, text) => {
+      const { push } = await account();
+      const entry = newEntry();
+      await push(create(entry));
+      const before = await find(entry.id);
+
+      await push(
+        change(entry, {
+          ...text,
+          status: "TRASHED",
+          trashedAt: "2026-01-03T00:00:00.000Z",
+        }),
+      );
+
+      expect(await find(entry.id)).toMatchObject({
+        status: "TRASHED",
+        ciphertext: before.ciphertext,
+        iv: before.iv,
+        stampedIv: before.iv,
+      });
+    },
+  );
+
+  it.each([
+    ["without ciphertext", { ciphertext: null, iv: null }],
+    ["with an iv that isn't 12 bytes", { iv: base64("short") }],
+  ])("refuses new text %s, and writes nothing", async (_, text) => {
+    const { user, push } = await account();
+    const entry = newEntry();
+    await push(create(entry));
+    const before = await find(entry.id);
+    const good = newEntry();
+    const bad = newEntry(text);
+
+    for (const row of [
+      create(bad),
+      change(entry, { ...text, contentId: "second" }),
+    ]) {
+      await expect(push(create(good), row)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+    }
+
+    expect(await find(good.id)).toBeNull();
+    expect(await find(bad.id)).toBeNull();
+    expect(await find(entry.id)).toEqual(before);
+    expect(await syncSeqOf(user._id)).toBe(1);
+  });
+
+  it("refuses the whole batch with STALE_KEY when an entry has another salt", async () => {
+    const { user, push } = await account();
+    const good = newEntry();
+    const bad = newEntry({ salt: base64("old salt") });
+
+    await expect(push(create(good), create(bad))).rejects.toMatchObject({
+      code: "CONFLICT",
+      data: { reason: "STALE_KEY" },
+    });
+
+    expect(await find(good.id)).toBeNull();
+    expect(await find(bad.id)).toBeNull();
+    expect(await syncSeqOf(user._id)).toBeUndefined();
+  });
+
   it("limits a future updatedAt to the server's time", async () => {
     const { push } = await account();
     const future = "2100-01-01T00:00:00.000Z";
@@ -336,7 +431,6 @@ describe("sync.push", () => {
     ["a date that isn't ISO", { updatedAt: "yesterday" }],
     ["text that isn't base64", { ciphertext: "not base64!" }],
     ["empty ciphertext", { ciphertext: "" }],
-    ["an IV that isn't 12 bytes", { iv: base64("short") }],
     ["an entry without ciphertext", { ciphertext: null }],
     ["an entry without an IV", { iv: null }],
     ["a deleted entry with text", { status: "DELETED" as const }],
