@@ -35,8 +35,8 @@ import {
   type LocalEntry,
   read,
   type RefusalReason,
-  type RefusedEntry,
 } from "./database";
+import { Refusals } from "./refusals";
 
 /** The procedures of `rpc.sync` that the replication calls. */
 export type SyncApi = Pick<
@@ -246,9 +246,7 @@ async function replicate({
   let pulled: "nothing" | "a full page" | "the last page" = "nothing";
   let storageFailed = false;
 
-  // The rows of `refused`, with whether to try the entry again. In memory too,
-  // because RxDB doesn't wait for the answer when it compares versions.
-  const refusals = new Map<string, RefusedEntry & { retry: boolean }>();
+  const refusals = new Refusals(db);
   // Ids of entries that have rows in `sent`.
   const withSentVersions = new Set<string>();
 
@@ -288,30 +286,6 @@ async function replicate({
       }
     };
     return (...args: Args) => track(handle(...args));
-  }
-
-  /**
-   * The version that the server had when this device changed the entry. RxDB
-   * assumes that the server has whatever was pushed, so after a refusal it's
-   * wrong, until a version from the server, which is never dirty, is stored.
-   */
-  function baseOf(id: string, assumed?: LocalEntry): PushRow["base"] {
-    const refusal = refusals.get(id);
-    if (refusal && assumed?.dirty !== false) return refusal.base;
-    return assumed
-      ? { contentId: assumed.contentId, status: assumed.status }
-      : null;
-  }
-
-  async function saveRefusal(refusal: RefusedEntry, { retry = false } = {}) {
-    await db.refused.upsert(refusal);
-    refusals.set(refusal.id, { ...refusal, retry });
-  }
-
-  async function removeRefusal(id: string) {
-    if (!refusals.has(id)) return;
-    await (await read(db.refused.findOne(id)))?.remove();
-    refusals.delete(id);
   }
 
   /** Writes the entry again, unchanged, for RxDB to consider pushing it. */
@@ -364,7 +338,11 @@ async function replicate({
 
       if (!isOutdated()) {
         await noteStoredEntries(page.entries.map(({ id }) => id));
-        for (const entry of page.entries) await noteChangeOfRefused(entry);
+        // A refused entry isn't pushed, so the server can't report a conflict
+        // with it. If it changed elsewhere, push() reports one instead.
+        for (const entry of page.entries) {
+          if (await refusals.noteChange(entry)) await touch(entry.id);
+        }
       }
       // Again, and last, because that took a while.
       if (!isOutdated()) {
@@ -415,23 +393,6 @@ async function replicate({
     await untilEnding(pushesAreNoted);
   }
 
-  /**
-   * A refused entry isn't pushed, so the server can't report a conflict with
-   * it. If it changes elsewhere, that's found here, and handled as if a push
-   * had found it.
-   */
-  async function noteChangeOfRefused(server: SyncEntry) {
-    const refusal = refusals.get(server.id);
-    if (!refusal) return;
-    const { base } = refusal;
-    if (base?.contentId === server.contentId && base.status === server.status) {
-      return;
-    }
-    const { id, reason } = refusal;
-    await saveRefusal({ id, reason, base, server }, { retry: true });
-    await touch(id);
-  }
-
   // ---- Push ----
 
   async function push(rows: RxReplicationWriteToMasterRow<LocalEntry>[]) {
@@ -444,7 +405,7 @@ async function replicate({
       const { id } = entry;
       // The server's own version, such as after a conflict that it won.
       if (!entry.dirty) {
-        await removeRefusal(id);
+        await refusals.remove(id);
         await forgetSentVersions(id);
         continue;
       }
@@ -453,7 +414,7 @@ async function replicate({
       if (refusal?.server && assumedMasterState?.dirty !== false) {
         conflicts.push(refusal.server);
       } else {
-        outgoing.push({ entry, base: baseOf(id, assumedMasterState) });
+        outgoing.push({ entry, base: refusals.baseOf(id, assumedMasterState) });
       }
     }
 
@@ -468,8 +429,11 @@ async function replicate({
     let rows: PushRow[] = [];
     for (const row of part) {
       const prepared = await toPushRow(row, salt);
-      if (typeof prepared === "string") await refuse(row, prepared);
-      else rows.push(prepared);
+      if (typeof prepared !== "string") rows.push(prepared);
+      else {
+        const { entry, base } = row;
+        await refusals.add({ id: entry.id, reason: prepared, base });
+      }
     }
 
     await db.sent.bulkUpsert(rows.map(({ entry }) => ({ id: sentId(entry) })));
@@ -484,32 +448,21 @@ async function replicate({
         const conflicting = new Set(conflicts.map(({ id }) => id));
         for (const { entry } of rows) {
           // resolve() still needs the base of one that conflicts.
-          if (!conflicting.has(entry.id)) await removeRefusal(entry.id);
+          if (!conflicting.has(entry.id)) await refusals.remove(entry.id);
         }
         return conflicts;
       } catch (error) {
         if (isStaleKey(error)) throw staleKey();
         const refused = refusedIn(error, rows);
         if (!refused.size) throw error;
-        for (const row of rows) {
-          const reason = refused.get(row.entry.id);
-          if (reason) await refuse(row, reason);
+        for (const { entry, base } of rows) {
+          const reason = refused.get(entry.id);
+          if (reason) await refusals.add({ id: entry.id, reason, base });
         }
         rows = rows.filter(({ entry }) => !refused.has(entry.id));
       }
     }
     return [];
-  }
-
-  /**
-   * Notes that the entry can't be synced as it is. RxDB takes it as sent, so it
-   * isn't tried again until it's edited.
-   */
-  async function refuse(
-    { entry, base }: { entry: { id: string }; base: PushRow["base"] },
-    reason: RefusalReason
-  ) {
-    await saveRefusal({ id: entry.id, reason, base, server: null });
   }
 
   // ---- Conflicts ----
@@ -542,7 +495,7 @@ async function replicate({
     const { entry, setAside } = resolveConflict({
       mine,
       server,
-      base: baseOf(mine.id, assumedMasterState),
+      base: refusals.baseOf(mine.id, assumedMasterState),
       sent: sentThis
         ? "this version"
         : versions.length
@@ -623,12 +576,9 @@ async function replicate({
     for (const row of await read(db.sent.find())) {
       withSentVersions.add(row.id.split(":")[0]);
     }
-    for (const row of await read(db.refused.find())) {
+    for (const { id, retry } of await refusals.load()) {
       if (signal.aborted) return;
-      // Its key may have been added, or its conflict not dealt with yet.
-      const retry = row.reason === "UNKNOWN_KEY" || row.server !== null;
-      refusals.set(row.id, { ...row.toMutableJSON(), retry });
-      if (retry) await touch(row.id);
+      if (retry) await touch(id);
     }
     if (signal.aborted) return;
     await replication.start();
