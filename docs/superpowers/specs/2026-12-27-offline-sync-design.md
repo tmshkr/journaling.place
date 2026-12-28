@@ -1,0 +1,116 @@
+# Offline-first journals
+
+Tickets: [offline-first sync](https://app.clickup.com/t/wdu9v7f9xa) and
+[Migrate tRPC to oRPC](https://app.clickup.com/t/wdu9v7f8ut), which comes first. The sync ticket's
+acceptance criteria apply in full; this document records the decisions on top of them.
+
+## Why
+
+Losing the connection should never cost someone their writing. A signed-in user can open the app,
+unlock it, and write, edit, trash, restore and permanently delete entries with no connection.
+Changes sync when it returns, and the server still never sees any text.
+
+## Where things stand (46aee9b)
+
+- `journalStore` is a read cache. Saves go straight to the server over tRPC.
+- The app can't open offline: there's no service worker, `_app.tsx` needs a live session, and
+  `prompt/[id].tsx` and `index.tsx` use `getServerSideProps`.
+- `authorizedProcedure` checks the salt before a write, not in its transaction, so a save with the
+  old key can land just after a password change.
+- That check compares against the salt from when the client connected. The client reconnects by
+  itself, and gets the new salt when it does, so a tab with the old key passes the check after any
+  reconnect.
+- `updatePassword` writes journals without changing `updatedAt`.
+- `logout` clears all local data.
+
+## Approaches
+
+1. **Sync only.** Edits survive a restart, but the app needs a connection to open. Less work, but
+   closing the tab offline locks the user out until they reconnect.
+2. **Sync, and opening offline (chosen).** Adds a service worker, a remembered account and offline
+   prompt pages. It's the only one that fully meets "why".
+
+## Delivery
+
+Three stacked PRs, each planned separately when the one before it is settled.
+
+### 1. oRPC migration
+
+- Same procedures, inputs, outputs, errors and authorization, over WebSockets. No behaviour change.
+- The salt is still captured once per connection.
+- tRPC is served beside oRPC for a short time, so tabs that are already open keep working. A small
+  separate PR removes it once the new client has been deployed.
+- Document how the procedures could be exposed through OpenAPI for Swift and Kotlin clients.
+
+### 2. Local-first sync
+
+**On the device**
+- RxDB with Dexie storage, one database per account. It holds ciphertext, IV and metadata only;
+  decrypted text and the search index stay in memory.
+- Every save, trash, restore and permanent delete is a local write. A new entry gets its MongoDB
+  ObjectId before its first save.
+- The page tells apart "Saved on this device", "Syncing" and "Couldn't sync".
+- `journalStore` is retired only once the new store has been filled. `cryptoStore` is untouched.
+- Lock, logout and account changes stop replication, clear decrypted state and ignore late callbacks.
+
+**On the server**
+- `Journal` gains `version` and `syncSeq`, backfilled, with an index on `(authorId, syncSeq)`.
+- Each write increments a counter on the user's document, takes the result as its `syncSeq`, and
+  checks the salt the client's key was made from, all in one transaction. The client sends that salt
+  with its writes, because the one from when it connected can be newer than its key. Writes for one user conflict on
+  that document, so sequence order is commit order, and no save can slip past a password change.
+- `updatePassword` and any remaining tRPC writers use the same counter.
+- Pulls are ascending by `syncSeq` and include deletion markers. After a commit, and on reconnect,
+  clients get a signal scoped to their account to pull from their checkpoint.
+- Retried creates and lost acknowledgements don't create duplicates or false conflicts.
+
+**Conflicts**
+- If two devices edit the same entry, the server's version stays in place. The other version is kept
+  beside it, encrypted, for the user to review. Neither is silently overwritten.
+- Permanent deletion always wins. Only a `TRASHED` entry can be deleted, so an offline trash and
+  delete must reach the server as two ordered transitions even if they collapse into one document.
+- Only `DELETED` maps to RxDB's `_deleted`; `TRASHED` is an ordinary, restorable state.
+
+**Password changes**
+- Changing the password needs a connection, and syncs pending edits first.
+- On another device, unsynced edits stay encrypted with the old key, which is kept until the user
+  enters the new password. They're then re-encrypted and synced, and only then is the old key dropped.
+
+**Logout**
+- With unsynced edits, logging out warns first. If the user continues, those edits are kept,
+  encrypted, for that account only, and the key is removed.
+
+### 3. Opening offline
+
+- A service worker serves the app's pages and assets. It never caches API responses that hold
+  account data.
+- The device remembers which account last signed in, so the app can open and unlock without a
+  session check. The server still authorizes every sync.
+- "Offline" and "signed out" are different: a failed session check doesn't sign anyone out, but a
+  session the server rejects does stop syncing.
+- Prompts already on the device open offline.
+
+## Not included
+
+- First sign-in, password changes and fetching new prompts without a connection.
+- Merging the text of two conflicting versions automatically.
+- Native mobile clients.
+
+## Must never happen
+
+- Plaintext in RxDB, IndexedDB, a sync payload or a log.
+- An entry saved with an old key replacing one encrypted with the new key.
+- A permanently deleted entry coming back.
+- An unsynced edit discarded without the user choosing to.
+
+## Testing
+
+The ticket lists the cases. Handlers and `updatePassword` are covered with Vitest, and transactions,
+ordering and concurrent writes against a real replica set, because the Prisma mock can't show them.
+Two-device, restart and account-switch cases are Playwright tests in `packages/e2e/tests`.
+
+## Left to the builder
+
+Names, file layout, the conflict review screen's look (following the notebook design), the signal's
+transport (oRPC event iterator, fed by Change Streams if writes outside the handlers need it), and
+service worker tooling.
