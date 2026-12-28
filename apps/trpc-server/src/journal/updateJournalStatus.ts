@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { authorizedProcedure } from "../index.ts";
 import { JournalStatus } from "@prisma/client";
-import { TRPCError } from "@trpc/server";
+import { ORPCError } from "@orpc/server";
 
 export const updateJournalStatus = authorizedProcedure
   .input(
@@ -14,8 +14,8 @@ export const updateJournalStatus = authorizedProcedure
       ]),
     })
   )
-  .mutation(async ({ ctx, input }) => {
-    const { user, prisma } = ctx;
+  .handler(async ({ context, input }) => {
+    const { user, prisma } = context;
     const { id, status } = input;
 
     const journal = await prisma.journal.findUniqueOrThrow({
@@ -28,9 +28,8 @@ export const updateJournalStatus = authorizedProcedure
     });
 
     if (journal.status === JournalStatus.DELETED) {
-      throw new TRPCError({
+      throw new ORPCError("BAD_REQUEST", {
         message: "Cannot update deleted journal",
-        code: "BAD_REQUEST",
       });
     }
 
@@ -38,9 +37,8 @@ export const updateJournalStatus = authorizedProcedure
       journal.status === JournalStatus.ACTIVE &&
       input.status === JournalStatus.DELETED
     ) {
-      throw new TRPCError({
+      throw new ORPCError("BAD_REQUEST", {
         message: "Cannot delete active journal",
-        code: "BAD_REQUEST",
       });
     }
 

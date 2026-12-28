@@ -1,24 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { JournalStatus } from "@prisma/client";
-import { TRPCError } from "@trpc/server";
 import type { User } from "@prisma/client";
-import { appRouter } from "../router.ts";
 import { prismaMock, db as mockDB } from "common/prisma/mock.ts";
-import { mongoMock } from "common/mongo/mock.ts";
+import { createTestClient } from "../testClient.ts";
 
 let testUser: User;
-let caller;
+let client: ReturnType<typeof createTestClient>;
 
 beforeAll(async () => {
   testUser = await prismaMock.user.create({
     data: { email: "test@journaling.place" },
   });
 
-  caller = appRouter.createCaller({
-    session: { userId: testUser.id, salt: testUser.salt },
-    prisma: prismaMock,
-    mongoClient: mongoMock,
-  });
+  client = createTestClient({ userId: testUser.id, salt: testUser.salt });
 });
 
 describe("updateJournalStatus", () => {
@@ -27,15 +21,15 @@ describe("updateJournalStatus", () => {
       data: { authorId: testUser.id, status: JournalStatus.DELETED },
     });
 
-    try {
-      await caller.journal.updateJournalStatus({
+    await expect(
+      client.journal.updateJournalStatus({
         id: testJournal.id,
         status: JournalStatus.ACTIVE,
-      });
-    } catch (err: unknown) {
-      expect((err as TRPCError).code).toBe("BAD_REQUEST");
-      expect((err as TRPCError).message).toBe("Cannot update deleted journal");
-    }
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Cannot update deleted journal",
+    });
   });
 
   it("should not allow a journal to be deleted when it is ACTIVE", async () => {
@@ -43,15 +37,15 @@ describe("updateJournalStatus", () => {
       data: { authorId: testUser.id, status: JournalStatus.ACTIVE },
     });
 
-    try {
-      await caller.journal.updateJournalStatus({
+    await expect(
+      client.journal.updateJournalStatus({
         id: testJournal.id,
         status: JournalStatus.DELETED,
-      });
-    } catch (err: unknown) {
-      expect((err as TRPCError).code).toBe("BAD_REQUEST");
-      expect((err as TRPCError).message).toBe("Cannot delete active journal");
-    }
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Cannot delete active journal",
+    });
   });
 
   it("should be able to move an ACTIVE journal into TRASHED status", async () => {
@@ -59,7 +53,7 @@ describe("updateJournalStatus", () => {
       data: { authorId: testUser.id, status: JournalStatus.ACTIVE },
     });
 
-    const updatedJournal = await caller.journal.updateJournalStatus({
+    const updatedJournal = await client.journal.updateJournalStatus({
       id: testJournal.id,
       status: JournalStatus.TRASHED,
     });
@@ -72,7 +66,7 @@ describe("updateJournalStatus", () => {
       data: { authorId: testUser.id, status: JournalStatus.TRASHED },
     });
 
-    const updatedJournal = await caller.journal.updateJournalStatus({
+    const updatedJournal = await client.journal.updateJournalStatus({
       id: testJournal.id,
       status: JournalStatus.DELETED,
     });

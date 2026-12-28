@@ -1,19 +1,19 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@prisma/client";
-import { TRPCError } from "@trpc/server";
+import { ORPCError } from "@orpc/server";
 import { type ClientSession, ObjectId } from "mongodb";
 import { mockDeep } from "vitest-mock-extended";
-import { appRouter } from "../router.ts";
 import { prismaMock } from "common/prisma/mock.ts";
 import { mongoMock } from "common/mongo/mock.ts";
+import { createTestClient } from "../testClient.ts";
 
 let testUser: User;
-let caller;
+let client: ReturnType<typeof createTestClient>;
 const session = mockDeep<ClientSession>();
 const userCollection = { updateOne: vi.fn() };
 const journalCollection = { bulkWrite: vi.fn(), countDocuments: vi.fn() };
 
-const buffer = (data: number[]) => ({ type: "Buffer", data });
+const buffer = (data: number[]) => ({ type: "Buffer" as const, data });
 const input = {
   salt: buffer([1, 2, 3]),
   journals: [
@@ -29,11 +29,7 @@ beforeAll(async () => {
   testUser = await prismaMock.user.create({
     data: { email: "test@journaling.place" },
   });
-  caller = appRouter.createCaller({
-    session: { userId: testUser.id, salt: null },
-    prisma: prismaMock,
-    mongoClient: mongoMock,
-  });
+  client = createTestClient({ userId: testUser.id, salt: null });
 });
 
 beforeEach(() => {
@@ -49,7 +45,7 @@ beforeEach(() => {
 
 describe("updatePassword", () => {
   it("saves the salt and the journals in one transaction", async () => {
-    await expect(caller.user.updatePassword(input)).resolves.toBe("OK");
+    await expect(client.user.updatePassword(input)).resolves.toBe("OK");
 
     expect(session.withTransaction).toHaveBeenCalledTimes(1);
     expect(userCollection.updateOne).toHaveBeenCalledWith(
@@ -68,8 +64,8 @@ describe("updatePassword", () => {
     journalCollection.countDocuments.mockResolvedValue(1);
     vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await expect(caller.user.updatePassword(input)).rejects.toBeInstanceOf(
-      TRPCError
+    await expect(client.user.updatePassword(input)).rejects.toBeInstanceOf(
+      ORPCError
     );
     expect(userCollection.updateOne).not.toHaveBeenCalled();
     expect(journalCollection.bulkWrite).not.toHaveBeenCalled();
@@ -79,8 +75,8 @@ describe("updatePassword", () => {
     journalCollection.bulkWrite.mockRejectedValueOnce(new Error("write failed"));
     vi.spyOn(console, "error").mockImplementation(() => {});
 
-    await expect(caller.user.updatePassword(input)).rejects.toBeInstanceOf(
-      TRPCError
+    await expect(client.user.updatePassword(input)).rejects.toBeInstanceOf(
+      ORPCError
     );
     expect(session.endSession).toHaveBeenCalled();
   });

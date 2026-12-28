@@ -1,39 +1,31 @@
-import { initTRPC, TRPCError } from "@trpc/server";
+import { ORPCError, os } from "@orpc/server";
+import type { User } from "@prisma/client";
 import type { Context } from "./context.ts";
 import { hasCurrentSalt } from "./session.ts";
 
-const t = initTRPC.context<Context>().create();
-
-export const publicProcedure = t.procedure;
-export const router = t.router;
-export const middleware = t.middleware;
+export const publicProcedure = os.$context<Context>();
 
 export const authorizedProcedure = publicProcedure.use(
-  middleware(async (opts) => {
-    try {
-      const { ctx } = opts;
-      const { session, prisma } = ctx;
-      if (!session) {
-        throw new TRPCError({ code: "UNAUTHORIZED", message: "No session" });
-      }
-      const user = await prisma.user.findUniqueOrThrow({
-        where: { id: session.userId },
-      });
-
-      if (!hasCurrentSalt(session, user)) {
-        throw new TRPCError({ code: "UNAUTHORIZED", message: "Bad salt" });
-      }
-
-      return opts.next({
-        ctx: {
-          user,
-        },
-      });
-    } catch (error) {
-      console.error(error);
-      throw new TRPCError({
-        code: "UNAUTHORIZED",
-      });
-    }
-  })
+  async ({ context, next }) => {
+    const user = await authorize(context);
+    // Not in a try block: it also throws the errors of the procedure itself.
+    return next({ context: { user } });
+  }
 );
+
+async function authorize({ session, prisma }: Context): Promise<User> {
+  try {
+    const currentSession = await session;
+    if (!currentSession) throw new Error("No session");
+
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { id: currentSession.userId },
+    });
+    if (!hasCurrentSalt(currentSession, user)) throw new Error("Bad salt");
+
+    return user;
+  } catch (error) {
+    console.error(error);
+    throw new ORPCError("UNAUTHORIZED");
+  }
+}

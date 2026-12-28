@@ -1,15 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { User } from "@prisma/client";
-import { appRouter } from "./router.ts";
 import { prismaMock } from "common/prisma/mock.ts";
-import { mongoMock } from "common/mongo/mock.ts";
+import { createTestClient } from "./testClient.ts";
 
 let testUser: User;
 
 const getTestJournals = (session: any) =>
-  appRouter
-    .createCaller({ session, prisma: prismaMock, mongoClient: mongoMock })
-    .journal.getTestJournals();
+  createTestClient(session).journal.getTestJournals();
+
+const validSession = () => ({
+  userId: testUser.id,
+  salt: Buffer.from([1, 2, 3]),
+});
 
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -22,9 +24,7 @@ beforeEach(async () => {
 
 describe("authorizedProcedure", () => {
   it("accepts a session with the user's current salt", async () => {
-    await expect(
-      getTestJournals({ userId: testUser.id, salt: Buffer.from([1, 2, 3]) })
-    ).resolves.toEqual([]);
+    await expect(getTestJournals(validSession())).resolves.toEqual([]);
   });
 
   it("accepts a new user, who has no salt yet", async () => {
@@ -48,5 +48,26 @@ describe("authorizedProcedure", () => {
     await expect(getTestJournals(null)).rejects.toMatchObject({
       code: "UNAUTHORIZED",
     });
+  });
+
+  it("rejects a client whose user no longer exists", async () => {
+    await expect(
+      getTestJournals({ userId: "missing", salt: null })
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("passes on a handler's own error", async () => {
+    prismaMock.journal.findMany.mockRejectedValue(
+      new Error("database is down")
+    );
+    await expect(getTestJournals(validSession())).rejects.toThrow(
+      "database is down"
+    );
+  });
+
+  it("rejects invalid input", async () => {
+    await expect(
+      createTestClient(validSession()).journal.updateJournal({ id: 5 } as any)
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

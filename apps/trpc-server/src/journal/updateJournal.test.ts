@@ -1,30 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { JournalStatus } from "@prisma/client";
 import type { User } from "@prisma/client";
-import { appRouter } from "../router.ts";
 import { prismaMock, db as mockDB } from "common/prisma/mock.ts";
-import { mongoMock } from "common/mongo/mock.ts";
+import { createTestClient } from "../testClient.ts";
 
 let testUser: User;
-let caller;
+let client: ReturnType<typeof createTestClient>;
 
 beforeAll(async () => {
   testUser = await prismaMock.user.create({
     data: { email: "test@journaling.place" },
   });
 
-  caller = appRouter.createCaller({
-    session: { userId: testUser.id, salt: testUser.salt },
-    prisma: prismaMock,
-    mongoClient: mongoMock,
-  });
+  client = createTestClient({ userId: testUser.id, salt: testUser.salt });
 });
 
 const createJournal = (status: JournalStatus) =>
   prismaMock.journal.create({ data: { authorId: testUser.id, status } });
 
 const save = (id: string) =>
-  caller.journal.updateJournal({
+  client.journal.updateJournal({
     id,
     ciphertext: Buffer.from("text").toJSON(),
     iv: Buffer.from("iv").toJSON(),
