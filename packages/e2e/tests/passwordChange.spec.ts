@@ -233,36 +233,92 @@ const getSalt = async () => {
   return user!.salt.toString("base64");
 };
 
+const notice = (page: Page) =>
+  page.locator('[data-test="password-change-unknown"]');
+const success = (page: Page) =>
+  page.locator('[data-test="update-password-success"]');
+const restoreConnection = (page: Page) =>
+  page.evaluate(() => (window as any).restoreConnection());
+
+/**
+ * Has the server change the password without the page hearing of it, and leaves
+ * the settings page open.
+ */
+async function changePasswordUnheard(browser: Browser, text: string) {
+  const page = await openDevice(browser);
+  await writeEntry(page, text);
+  await loseReplyToChange(page);
+  await page.goto("/settings");
+  await expect(status(page, "succeeded")).toBeVisible();
+
+  const oldSalt = await getSalt();
+  await submitPasswordChange(page);
+  await expect.poll(getSalt).not.toBe(oldSalt);
+  return page;
+}
+
+/** Checks that the page goes on with the new key, without asking for it. */
+async function expectWorksWithNewKey(page: Page) {
+  await writeEntry(page, `after the lost reply ${Date.now()}`);
+  await expect(page.locator("#password")).toHaveCount(0);
+  await expect(status(page, "succeeded")).toBeVisible();
+  await expect(listed(page, "Unable to decrypt this entry")).toHaveCount(0);
+}
+
 for (const next of ["the connection is back", "the page is reloaded"]) {
   test(`a password change whose reply is lost is known to be done once ${next}`, async ({
     browser,
   }) => {
-    const page = await openDevice(browser);
-    const text = `before the lost reply ${Date.now()}`;
-    await writeEntry(page, text);
-    await loseReplyToChange(page);
-    await page.goto("/settings");
-    await expect(status(page, "succeeded")).toBeVisible();
-
-    const oldSalt = await getSalt();
-    await submitPasswordChange(page);
-    await expect.poll(getSalt).not.toBe(oldSalt);
+    const page = await changePasswordUnheard(browser, `lost ${Date.now()}`);
     await page.evaluate(() => (window as any).closeConnections());
-    const notice = page.locator('[data-test="password-change-unknown"]');
-    await expect(notice).toBeVisible();
-    const success = page.locator('[data-test="update-password-success"]');
-    await expect(success).toHaveCount(0);
+    await expect(notice(page)).toBeVisible();
+    await expect(success(page)).toHaveCount(0);
 
-    if (next === "the page is reloaded") {
-      await page.reload();
-    } else {
-      await page.evaluate(() => (window as any).restoreConnection());
-      await expect(success).toBeVisible({ timeout: 15_000 });
-    }
-    await expect(notice).toHaveCount(0);
-    await writeEntry(page, `after the lost reply ${text}`);
-    await expect(page.locator("#password")).toHaveCount(0);
-    await expect(status(page, "succeeded")).toBeVisible();
-    await expect(listed(page, "Unable to decrypt this entry")).toHaveCount(0);
+    if (next === "the page is reloaded") await page.reload();
+    else await restoreConnection(page);
+    await expect(success(page)).toBeVisible({ timeout: 15_000 });
+    await expect(notice(page)).toHaveCount(0);
+    await expectWorksWithNewKey(page);
   });
 }
+
+test("reloading the page before the reply tells that the password was changed", async ({
+  browser,
+}) => {
+  const page = await changePasswordUnheard(browser, `reloaded ${Date.now()}`);
+  await page.reload();
+  await expect(success(page)).toBeVisible({ timeout: 15_000 });
+  await expectWorksWithNewKey(page);
+});
+
+test("whoever leaves the settings before the reply still hears how the password change ended", async ({
+  browser,
+}) => {
+  const page = await changePasswordUnheard(browser, `left ${Date.now()}`);
+  await navigate(page, "/journal");
+  await page.evaluate(() => (window as any).closeConnections());
+  await expect(notice(page)).toBeVisible();
+
+  await restoreConnection(page);
+  await expect(success(page)).toBeVisible({ timeout: 15_000 });
+  await expect(notice(page)).toHaveCount(0);
+  await navigate(page, "/trash");
+  await expect(page).toHaveURL(/trash/);
+  await expect(success(page)).toBeVisible();
+  await page.click('[data-test="dismiss-password-change"]');
+  await expect(success(page)).toHaveCount(0);
+  await navigate(page, "/journal");
+  await expect(page).toHaveURL(/journal/);
+  await expect(success(page)).toHaveCount(0);
+});
+
+test("going offline before the reply tells at once that the password change isn't known", async ({
+  browser,
+}) => {
+  const page = await changePasswordUnheard(browser, `offline ${Date.now()}`);
+  await page.context().setOffline(true);
+  await expect(notice(page)).toBeVisible({ timeout: 2000 });
+  await page.context().setOffline(false);
+  await restoreConnection(page);
+  await expect(success(page)).toBeVisible({ timeout: 15_000 });
+});

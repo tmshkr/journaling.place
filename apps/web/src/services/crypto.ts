@@ -5,6 +5,7 @@ import {
   setNetworkStatus,
   setWaitingForServer,
 } from "src/store/network";
+import { setPasswordChange } from "src/store/passwordChange";
 import * as cipher from "src/services/cipher";
 import {
   adoptKeyFor,
@@ -12,11 +13,14 @@ import {
   getCurrentKey,
   getStoredSalt,
   isKeyStored,
+  listPendingChanges,
   loadKeys,
   saveKey,
   unsetCurrentKey,
 } from "src/services/keyring";
+import { followPendingChanges } from "src/services/pendingChanges";
 import { rpc, resetRpc } from "src/services/rpc";
+import { getServerSalt } from "src/services/serverSalt";
 import { toArrayBuffer } from "src/utils/buffer";
 import { waitOrOnline } from "src/utils/waitOrOnline";
 import { clearJournals } from "src/services/journal";
@@ -33,11 +37,6 @@ export function isKeySet() {
 
 export function clearKey() {
   forgetKeys();
-}
-
-function getServerSalt() {
-  const salt = getSessionUser()?.salt;
-  return salt ? Buffer.from(salt.data).toString("base64") : null;
 }
 
 let latestSetKey = 0;
@@ -82,6 +81,7 @@ function closeEntries() {
   store.dispatch(setModal({ isVisible: false }));
   isAskingForPassword = false;
   store.dispatch(setWaitingForServer(false));
+  store.dispatch(setPasswordChange(null));
   const closed = closing.then(async () => {
     // The editor saves what it still has when it closes, with the old key.
     await waitForSaves();
@@ -192,7 +192,10 @@ async function findKey({
   // Only a key whose salt the server has may encrypt: with another, nothing
   // could decrypt the entries after a logout. Earlier keys are kept, to decrypt
   // with.
+  // Listed first, because adopting the key of a password change ends that.
+  const changes = await listPendingChanges(getSessionUser()!.id);
   if (serverSalt) await adoptKeyFor(serverSalt, { isOvertaken });
+  followPendingChanges(changes);
   if (isOvertaken()) return;
 
   if (isKeySet()) {

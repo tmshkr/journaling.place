@@ -15,15 +15,12 @@ export interface NetworkState {
   isWaitingForServer: boolean;
   // Something typed isn't even saved on this device.
   hasFailedSave: boolean;
-  // The server's reply to a password change was lost.
-  isPasswordChangeUnknown: boolean;
 }
 
 const initialState: NetworkState = {
   status: NetworkStatus.idle,
   isWaitingForServer: false,
   hasFailedSave: false,
-  isPasswordChangeUnknown: false,
 };
 
 export const networkSlice = createSlice({
@@ -40,15 +37,11 @@ export const networkSlice = createSlice({
     setSaveFailed: (state, action: PayloadAction<boolean>) => {
       state.hasFailedSave = action.payload;
     },
-    setPasswordChangeUnknown: (state, action: PayloadAction<boolean>) => {
-      state.isPasswordChangeUnknown = action.payload;
-    },
   },
 });
 
 export const {
   setNetworkStatus,
-  setPasswordChangeUnknown,
   setSaveFailed,
   setWaitingForServer,
 } = networkSlice.actions;
@@ -60,8 +53,6 @@ export const selectNetworkStatus = ({ network }: AppState) =>
   network.hasFailedSave ? NetworkStatus.failed : network.status;
 export const selectHasFailedSave = (state: AppState) =>
   state.network.hasFailedSave;
-export const selectIsPasswordChangeUnknown = (state: AppState) =>
-  state.network.isPasswordChangeUnknown;
 export const selectIsWaitingForServer = (state: AppState) =>
   state.network.isWaitingForServer;
 

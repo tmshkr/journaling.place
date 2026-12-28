@@ -25,7 +25,8 @@ let current: { key: CryptoKey; salt: string } | null = null;
 const ITEM_PREFIX = "keyring:";
 const itemName = (salt: string) => ITEM_PREFIX + salt;
 // Marks a key whose password change the server hasn't confirmed.
-const pendingName = (salt: string) => "pending:" + salt;
+const PENDING_PREFIX = "pending:";
+const pendingName = (salt: string) => PENDING_PREFIX + salt;
 const toBase64 = (bytes: ArrayBuffer | Uint8Array) =>
   Buffer.from(bytes as Uint8Array).toString("base64");
 const fromBase64 = (text: string) =>
@@ -40,15 +41,52 @@ export async function addKey(salt: string, key: CryptoKey) {
   keys.set(salt, key);
 }
 
+/** A password change that the server was asked for, until its reply. */
+export interface PendingChange {
+  /** The new salt. */
+  salt: string;
+  userId: string;
+  /** The salt that the change replaces. The server refuses it at any other. */
+  from: string;
+  sentAt: number;
+  /** The user has been told that it didn't happen. */
+  isSettled?: boolean;
+}
+
 /**
  * Stores the key of a password change before the server is asked for it, so that
- * it isn't lost if the reply is. No tab drops it until it's adopted or
- * discarded.
+ * it isn't lost if the reply is. No tab drops it until it's adopted, discarded
+ * or forgotten. Call it again when the change is sent again.
  */
-export async function addPendingKey(salt: string, key: CryptoKey) {
+export async function addPendingKey({
+  key,
+  ...change
+}: PendingChange & { key: CryptoKey }) {
   // First, so that no tab finds the key without it.
-  await cryptoStore.setItem(pendingName(salt), true);
-  await addKey(salt, key);
+  await cryptoStore.setItem(pendingName(change.salt), change);
+  await addKey(change.salt, key);
+}
+
+/** The user's password changes whose outcome isn't known on this device. */
+export async function listPendingChanges(userId: string) {
+  const changes: PendingChange[] = [];
+  for (const name of await cryptoStore.keys()) {
+    if (!name.startsWith(PENDING_PREFIX)) continue;
+    const change = await cryptoStore.getItem<PendingChange>(name);
+    if (change?.userId === userId) changes.push(change);
+  }
+  return changes;
+}
+
+/** Notes that the user has been told that a change didn't happen. */
+export async function settlePendingChange(change: PendingChange) {
+  const settled: PendingChange = { ...change, isSettled: true };
+  await cryptoStore.setItem(pendingName(change.salt), settled);
+}
+
+/** Makes the key of a change an ordinary one, which can be dropped if unused. */
+export async function forgetPendingChange(salt: string) {
+  await cryptoStore.removeItem(pendingName(salt));
 }
 
 /** Removes the key of a password change that the server has refused. */

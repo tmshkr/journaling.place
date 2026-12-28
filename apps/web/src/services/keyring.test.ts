@@ -357,7 +357,13 @@ describe("keyring", () => {
       const key = await deriveKey("new password", bytes);
       vi.resetModules();
       const otherTab = await import("./keyring");
-      await otherTab.addPendingKey(salt, key);
+      await otherTab.addPendingKey({
+        key,
+        salt,
+        userId: "user",
+        from: current,
+        sentAt: 1,
+      });
     });
 
     it("isn't dropped, or taken for one that this tab knows", async () => {
@@ -374,6 +380,21 @@ describe("keyring", () => {
       expect(items.has(`keyring:${current}`)).toBe(false);
 
       await usePassword("later password");
+      await keyring.dropUnusedKeys(new Set());
+      expect(items.has(`keyring:${salt}`)).toBe(false);
+    });
+
+    it("is listed for the user who asked for the change", async () => {
+      const change = { salt, userId: "user", from: current, sentAt: 1 };
+      expect(await keyring.listPendingChanges("user")).toEqual([change]);
+      expect(await keyring.listPendingChanges("another")).toEqual([]);
+    });
+
+    it("is an ordinary key once the change is forgotten", async () => {
+      await keyring.forgetPendingChange(salt);
+      expect(await keyring.listPendingChanges("user")).toEqual([]);
+      await keyring.dropUnusedKeys(new Set([salt]));
+      expect(items.has(`keyring:${salt}`)).toBe(true);
       await keyring.dropUnusedKeys(new Set());
       expect(items.has(`keyring:${salt}`)).toBe(false);
     });

@@ -375,6 +375,7 @@ describe("what only this device has", () => {
     await pauseSyncing();
     const id = await write("refused");
     await db.refused.insert({ id, reason, base: null, server: null });
+    return id;
   };
 
   it("counts versions that were set aside, which aren't synced", async () => {
@@ -382,15 +383,26 @@ describe("what only this device has", () => {
     await until(() => expect(status()).toBe("succeeded"));
     const entry = { ...(await writtenElsewhere("mine")), dirty: true };
     await setAside(db, entry, "edited");
-    expect(await counts()).toEqual([{ waiting: 0, refused: 0 }, 1]);
+    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1]);
   });
 
   it("tells edits that will be synced from those that the server refuses", async () => {
     await startAccount(userId);
     await until(() => expect(status()).toBe("succeeded"));
-    await refuse("TOO_LARGE");
+    const id = await refuse("TOO_LARGE");
     await write("waiting");
-    expect(await counts()).toEqual([{ waiting: 1, refused: 1 }, 2]);
+    const refused = [{ id, reason: "TOO_LARGE" }];
+    expect(await counts()).toEqual([{ waiting: 1, refused }, 2]);
+  });
+
+  // Nothing of it is encrypted, and the user can't do more than delete it.
+  it("leaves out an entry whose deletion is refused", async () => {
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    const id = await refuse("NOT_FOUND");
+    await trashEntry(id);
+    await deleteEntryForever(id);
+    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1]);
   });
 
   // It needs an earlier password, and a new one changes nothing about that.
@@ -398,7 +410,7 @@ describe("what only this device has", () => {
     await startAccount(userId);
     await until(() => expect(status()).toBe("succeeded"));
     await refuse("UNKNOWN_KEY");
-    expect(await counts()).toEqual([{ waiting: 0, refused: 0 }, 1]);
+    expect(await counts()).toEqual([{ waiting: 0, refused: [] }, 1]);
   });
 
   it("is encrypted with the new key after a password change, and the old one dropped", async () => {

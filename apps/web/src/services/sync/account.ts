@@ -14,7 +14,12 @@ import {
 import { hasKeyFor } from "src/services/keyring";
 import { journalStore } from "src/services/localForage";
 import { onConnectionChange, rpc } from "src/services/rpc";
-import { type LocalEntry, openDatabase, read } from "./database";
+import {
+  type LocalEntry,
+  openDatabase,
+  read,
+  type RefusedEntry,
+} from "./database";
 import { setNotReady, setReady } from "./ready";
 import { type Replication, startReplication } from "./replication";
 import { resetSyncStatus, updateSyncStatus } from "./status";
@@ -87,14 +92,19 @@ export function countUnsynced(): Promise<number> {
   return fromAccount((account) => account.countUnsynced());
 }
 
-/**
- * How many changes are waiting to be synced, and how many the server refused.
- * Those that need an earlier password first are in neither.
- */
-export function countPendingEdits(): Promise<{
+export interface PendingEdits {
+  /** How many are waiting to be synced. */
   waiting: number;
-  refused: number;
-}> {
+  /** The entries whose text the server refused, and why. */
+  refused: Pick<RefusedEntry, "id" | "reason">[];
+}
+
+/**
+ * The changes that the server doesn't have. Those that need an earlier password
+ * first are left out, and so are deletions that the server refused,
+ * which have no text to lose.
+ */
+export function countPendingEdits(): Promise<PendingEdits> {
   return fromAccount((account) => account.countPendingEdits());
 }
 
@@ -151,7 +161,7 @@ async function openAccount(userId: string) {
   let missingSalt: string | null = null;
   const dirty = new Set<string>();
   const refused = new Set<string>();
-  /** What an earlier key encrypted may still be there, and so may the key. */
+  /** Entries that aren't synced yet may still need an earlier key. */
   let isUntidy = false;
   let tidying: Promise<void> = Promise.resolve();
 
@@ -195,17 +205,24 @@ async function openAccount(userId: string) {
     await db.markers.insertIfNotExists({ id: "loaded" });
     // The entries that the app kept before it had this database.
     await journalStore.clear();
-    isUntidy = true;
-    tidyOnceSynced();
+    // Also if some entries aren't synced, because one that is refused never
+    // is. It keeps the keys that they need.
+    tidy();
+    isUntidy = dirty.size > 0;
   }
 
-  /** Drops the earlier keys, which entries need until they're synced. */
   function tidyOnceSynced() {
     if (!isUntidy || dirty.size || signal.aborted) return;
     isUntidy = false;
-    tidying = tidyKeys({ userId, db }).catch((error) =>
-      console.error("Unable to drop earlier keys", (error as Error)?.name)
-    );
+    tidy();
+  }
+
+  function tidy() {
+    tidying = tidying
+      .then(() => tidyKeys({ userId, db }))
+      .catch((error) =>
+        console.error("Unable to drop earlier keys", (error as Error)?.name)
+      );
   }
 
   /** If another tab is the one that syncs, this one has nothing to wait for. */
@@ -301,9 +318,11 @@ async function openAccount(userId: string) {
       const reasons = await read(
         db.refused.findByIds(edits.map(({ id }) => id))
       );
-      const refused = [...reasons.values()].filter(
-        ({ reason }) => reason !== "UNKNOWN_KEY"
-      ).length;
+      const refused = edits.flatMap(({ id, ciphertext }) => {
+        const reason = reasons.get(id)?.reason;
+        if (!reason || reason === "UNKNOWN_KEY" || !ciphertext) return [];
+        return [{ id, reason }];
+      });
       return { waiting: edits.length - reasons.size, refused };
     },
     async close() {

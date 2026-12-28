@@ -21,12 +21,12 @@ import { getPathRoot } from "src/utils/path";
 import {
   NetworkStatus,
   selectHasFailedSave,
-  selectIsPasswordChangeUnknown,
   selectIsWaitingForServer,
   selectNetworkStatus,
 } from "src/store/network";
 
 import { NotebookIcon } from "./NotebookIcon";
+import { PasswordChangeNotice } from "./PasswordChangeNotice";
 import { SearchBar } from "./SearchBar";
 import { SearchResults } from "./SearchResults";
 import { FloatingActionButton } from "src/components/FloatingActionButton";
@@ -57,7 +57,6 @@ export function AppShell({ children }) {
   const networkStatus = useAppSelector(selectNetworkStatus);
   const isWaitingForServer = useAppSelector(selectIsWaitingForServer);
   const hasFailedSave = useAppSelector(selectHasFailedSave);
-  const isPasswordChangeUnknown = useAppSelector(selectIsPasswordChangeUnknown);
   const statusLabel = hasFailedSave
     ? "Couldn't save on this device"
     : statusLabels[statusIcon];
@@ -246,17 +245,7 @@ export function AppShell({ children }) {
                 Waiting for a connection to open your journal.
               </p>
             )}
-            {isPasswordChangeUnknown && (
-              <p
-                role="alert"
-                data-test="password-change-unknown"
-                className="bg-paper-shade px-[22px] py-3 text-sm md:px-10"
-              >
-                The connection was lost while your password was being changed.
-                Once you&apos;re connected again, the app finds out whether it
-                was. Until then, remember both passwords.
-              </p>
-            )}
+            <PasswordChangeNotice />
             {hasFailedSave && (
               <p
                 role="alert"

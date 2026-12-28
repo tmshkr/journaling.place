@@ -1,12 +1,17 @@
 // Changes the password with everything real but the server, the session and the
 // browser's storage.
 import "fake-indexeddb/auto";
+import { ORPCError } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createObjectId } from "../utils/objectId";
+import { closeJournal } from "./crypto";
 import { getJournalCache } from "./journal";
 import * as keyring from "./keyring";
+import passwordChange, {
+  type PasswordChange,
+} from "../store/passwordChange";
 import { changePassword } from "./passwordChange";
-import { startAccount, stopAccount } from "./sync/account";
+import { startAccount } from "./sync/account";
 import * as database from "./sync/database";
 import { saveEntry } from "./sync/entries";
 import type { Connection } from "./sync/fakeServer";
@@ -37,6 +42,8 @@ const mocks = vi.hoisted(() => ({
   rpc: {} as { sync: unknown },
   session: { user: null as any },
   isConnected: true,
+  connectionListeners: new Set<(connected: boolean) => void>(),
+  isTooLarge: null as null | ((entries: unknown[]) => boolean),
   refreshSession: vi.fn(),
 }));
 vi.mock("src/services/localForage", async () => ({
@@ -51,10 +58,18 @@ vi.mock("src/services/rpc", () => ({
   rpc: mocks.rpc,
   resetRpc: async () => {},
   onConnectionChange(listener: (connected: boolean) => void) {
+    mocks.connectionListeners.add(listener);
     listener(mocks.isConnected);
-    return () => {};
+    return () => void mocks.connectionListeners.delete(listener);
   },
 }));
+vi.mock("src/services/passwordChangeSize", async (importActual) => {
+  const actual = await importActual<typeof import("./passwordChangeSize")>();
+  return {
+    isTooLarge: (entries: { ciphertext: string }[]) =>
+      (mocks.isTooLarge ?? actual.isTooLarge)(entries),
+  };
+});
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
 vi.mock("src/pages/_app", () => ({ queryClient: { setQueryData: vi.fn() } }));
 vi.mock("quill", () => ({
@@ -78,8 +93,23 @@ const actions = (type: string) =>
     .map(({ payload }) => payload);
 const passwordIsAskedFor = () =>
   actions("modal/setModal").some(({ name }) => name === "PasswordInput");
-/** Whether the app says that it doesn't know, or undefined if it never did. */
-const isUnknown = () => actions("network/setPasswordChangeUnknown").pop();
+/** Everything that the app has said about the change, one after the other. */
+const reported = () =>
+  mocks.dispatch.mock.calls.reduce<(PasswordChange | null)[]>(
+    (states, [action]) => {
+      const last = states[states.length - 1];
+      const next = passwordChange(last, action);
+      return next?.status === last?.status ? states : [...states, next];
+    },
+    [null]
+  );
+const outcome = () => reported().pop();
+const steps = () => reported().map((state) => state?.status);
+const isUnknown = () => outcome()?.status === "unknown";
+function setConnected(connected: boolean) {
+  mocks.isConnected = connected;
+  mocks.connectionListeners.forEach((listener) => listener(connected));
+}
 const texts = () =>
   Object.values(getJournalCache().journalsById)
     .map(({ plaintext }) => plaintext)
@@ -111,6 +141,8 @@ beforeEach(async () => {
   mocks.dispatch.mockClear();
   connection = {};
   mocks.isConnected = true;
+  mocks.connectionListeners.clear();
+  mocks.isTooLarge = null;
   changes = [];
   const user = () => ({
     id: userId,
@@ -141,7 +173,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   forgetUnsaved();
-  await stopAccount();
+  await closeJournal();
   vi.useRealTimers();
 });
 
@@ -179,12 +211,51 @@ describe("changePassword", () => {
     expect(passwordIsAskedFor()).toBe(false);
   });
 
+  it("tells how far it is, and that the password was changed", async () => {
+    await open("text");
+    await change();
+    expect(steps()).toEqual([
+      undefined,
+      "syncing",
+      "encrypting",
+      "sending",
+      "changed",
+    ]);
+  });
+
   it("refuses the wrong password", async () => {
     await open("text");
     await expect(changePassword("wrong", "new password")).rejects.toThrow(
       "Incorrect password"
     );
     expectUnchanged(key.salt);
+    expect(steps()).toEqual([undefined]);
+  });
+
+  it("doesn't call the password incorrect while there is no key to check it", async () => {
+    await open("text");
+    keyring.unsetCurrentKey();
+    await expect(change()).rejects.toThrow("still opening your journal");
+    expect(outcome()).toMatchObject({ status: "unchanged" });
+  });
+
+  it("refuses more than one message can carry, before the key is stored", async () => {
+    await open("text");
+    mocks.isTooLarge = () => true;
+    await expect(change()).rejects.toThrow("too large");
+    expect(changes).toEqual([]);
+    expectUnchanged(key.salt);
+  });
+
+  it("refreshes the session when the server says that there is none", async () => {
+    await open("text");
+    connection.beforeChange = () => {
+      throw new ORPCError("UNAUTHORIZED");
+    };
+    mocks.refreshSession.mockClear();
+    await expect(change()).rejects.toThrow();
+    expect(mocks.refreshSession).toHaveBeenCalled();
+    expect(outcome()).toMatchObject({ status: "unchanged" });
   });
 
   it("leaves out entries that have no text", async () => {
@@ -199,8 +270,14 @@ describe("changePassword", () => {
   it("refuses if an entry can't be decrypted, because it couldn't be read any more", async () => {
     await open("text");
     const iv = Buffer.alloc(12).toString("base64");
-    server.write({ ...(await writtenElsewhere("broken")), iv });
-    await expect(change()).rejects.toThrow("can't be decrypted");
+    const broken = await writtenElsewhere("broken");
+    server.write({ ...broken, iv });
+    await expect(change()).rejects.toThrow("Trash");
+    expect(outcome()).toMatchObject({
+      status: "unchanged",
+      entryId: broken.id,
+      reason: expect.stringContaining("can't be decrypted"),
+    });
     expect(changes).toEqual([]);
     expectUnchanged(key.salt);
   });
@@ -216,8 +293,7 @@ describe("before the change", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 30_000 });
     return result;
   }
-  const notSynced =
-    "Some entries haven't synced yet. Try again when you're connected.";
+  const notSynced = "Some entries haven't synced yet.";
 
   it("refuses while edits haven't synced", async () => {
     await open();
@@ -235,10 +311,12 @@ describe("before the change", () => {
     expect(changes).toEqual([]);
   });
 
-  it("refuses without a connection", async () => {
+  it("refuses at once without a connection", async () => {
     await open("text");
-    mocks.isConnected = false;
-    await expect(afterWaiting(change())).rejects.toThrow("connected");
+    setConnected(false);
+    const started = Date.now();
+    await expect(change()).rejects.toThrow("There's no connection");
+    expect(Date.now() - started).toBeLessThan(2000);
     expect(changes).toEqual([]);
   });
 
@@ -258,13 +336,28 @@ describe("before the change", () => {
   it("refuses at once if the server doesn't take an entry", async () => {
     await open();
     server.maxCiphertextBytes = 10;
-    await write("longer than that");
+    const id = await write("longer than that");
     await until(async () =>
       expect(await db.refused.find().exec()).toHaveLength(1)
     );
-    await expect(change()).rejects.toThrow("Shorten or delete it");
+    await expect(change()).rejects.toThrow("Shorten it");
+    expect(outcome()).toMatchObject({ status: "unchanged", entryId: id });
     expect(changes).toEqual([]);
   });
+
+  it.each(["BAD_REQUEST", "NOT_FOUND"] as const)(
+    "doesn't say to shorten an entry that is refused as %s",
+    async (reason) => {
+      await open();
+      connection.pushError = new Error("not now");
+      const id = await write("refused");
+      await db.refused.insert({ id, reason, base: null, server: null });
+      const error = await change().catch((error) => error);
+      expect(error.message).toContain("Copy its text into a new entry");
+      expect(error.message).not.toContain("Shorten");
+      expect(outcome()).toMatchObject({ status: "unchanged", entryId: id });
+    }
+  );
 
   // It stays encrypted with an earlier password's key, which a change of the
   // current one doesn't touch.
@@ -335,6 +428,7 @@ describe("while the change runs", () => {
     connection.beforeChange = async () =>
       changePasswordElsewhere(await newKey("theirs"));
     await expect(change()).rejects.toThrow("already changed elsewhere");
+    expect(outcome()).toMatchObject({ status: "changedElsewhere" });
     expect(server.salt).toBe(key.salt);
     expect(passwordIsAskedFor()).toBe(true);
     expect(cryptoItems.has(`keyring:${changes[0]}`)).toBe(false);
@@ -385,7 +479,7 @@ describe("when the reply is lost", () => {
     connection.offline = false;
     window.dispatchEvent(new Event("online"));
     await result;
-    expect(isUnknown()).toBe(false);
+    expect(outcome()).toEqual({ status: "changed" });
     expect(keyring.currentSalt()).toBe(server.salt);
   });
 
@@ -413,8 +507,104 @@ describe("when the reply is lost", () => {
     mocks.session.user = null;
     window.dispatchEvent(new Event("online"));
     expect(await result).toBeInstanceOf(Error);
-    expect(isUnknown()).toBe(false);
+    // Signing out clears it, which isn't part of this test.
+    expect(outcome()).toEqual({ status: "unknown" });
     expect(storedKeys()).toContain(server.salt);
+  });
+
+  it("says that it isn't known as soon as the connection is lost", async () => {
+    await open("text");
+    const reply = gate();
+    connection.beforeChangeReply = reply.wait;
+    const result = change();
+    await reply.reached;
+    expect(outcome()).toEqual({ status: "sending" });
+    setConnected(false);
+    expect(isUnknown()).toBe(true);
+    setConnected(true);
+    expect(isUnknown()).toBe(true);
+    reply.open();
+    await result;
+    expect(outcome()).toEqual({ status: "changed" });
+  });
+
+  it("refreshes the session if the server has none while it's asked", async () => {
+    await open("text");
+    connection.beforeChangeReply = () => {
+      connection.beforePull = () => {
+        throw new ORPCError("UNAUTHORIZED");
+      };
+      throw new Error("lost");
+    };
+    mocks.refreshSession.mockImplementation(async () => {
+      mocks.session.user = null;
+      return true;
+    });
+    await expect(change()).rejects.toThrow("signed out");
+    expect(mocks.refreshSession).toHaveBeenCalled();
+  });
+
+  describe("and the first request may still be carried out", () => {
+    /** Loses the first request, and returns what carries it out later on. */
+    function delayFirstRequest() {
+      const sync = mocks.rpc.sync as any;
+      const send = sync.changePassword;
+      const late = {
+        isLost: false,
+        carryOut: async (): Promise<unknown> => undefined,
+      };
+      sync.changePassword = async (input) => {
+        sync.changePassword = send;
+        late.isLost = true;
+        late.carryOut = () => send(input);
+        throw new Error("lost");
+      };
+      return late;
+    }
+
+    it("asks for the salt again if the next try loses the connection too", async () => {
+      await open("text");
+      const late = delayFirstRequest();
+      let pulls = 0;
+      connection.beforePull = async () => {
+        // The first is for the salt, and the second starts the next try.
+        if (!late.isLost || ++pulls !== 2) return;
+        await late.carryOut();
+        throw new Error("lost again");
+      };
+      await change();
+      expect(pulls).toBeGreaterThan(2);
+      expect(outcome()).toEqual({ status: "changed" });
+      expect(keyring.currentSalt()).toBe(server.salt);
+    });
+
+    it("says that it isn't certain when it gives up, and notices it later", async () => {
+      await open("text");
+      const oldSalt = server.salt;
+      const late = delayFirstRequest();
+      const lose = () => {
+        throw new Error("lost");
+      };
+      connection.beforeChange = lose;
+      const error = await change().catch((error) => error);
+      expect(error.name).toBe("PasswordChangeError");
+      expect(error.message).toContain("Remember both");
+      expect(isUnknown()).toBe(true);
+      expect(server.salt).toBe(oldSalt);
+      expect(steps()).not.toContain("unchanged");
+
+      // Until then, another change couldn't tell which of them happened.
+      await expect(change()).rejects.toThrow("isn't known yet");
+      expect(isUnknown()).toBe(true);
+
+      connection.beforeChange = undefined;
+      await late.carryOut();
+      await until(() =>
+        expect(outcome()).toEqual({ status: "changed" })
+      );
+      expect(keyring.currentSalt()).toBe(server.salt);
+      expect(passwordIsAskedFor()).toBe(false);
+    });
   });
 });
 
@@ -454,5 +644,21 @@ describe("what was encrypted with the old key", () => {
     await until(() => expect(storedKeys()).toEqual([server.salt]));
     expect(await dirtyIds(db)).toEqual([]);
     expect(await setAsideTexts(db)).toEqual(["mine"]);
+  });
+
+  it("re-encrypts set-aside versions though an edit can't be synced", async () => {
+    await open("text");
+    await setAsideMine();
+    const id = createObjectId();
+    const other = await newKey("earlier password");
+    const edit = { ...(await writtenElsewhere("")), id, salt: other.salt };
+    await db.entries.insert({ ...edit, dirty: true });
+    await until(async () =>
+      expect(await db.refused.findOne(id).exec()).not.toBeNull()
+    );
+    await change();
+    await until(async () =>
+      expect((await db.setAside.findOne().exec())!.entry.salt).toBe(server.salt)
+    );
   });
 });

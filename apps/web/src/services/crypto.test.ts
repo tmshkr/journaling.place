@@ -7,6 +7,9 @@ import {
   unlockAgain,
 } from "./crypto";
 import * as keyring from "./keyring";
+import passwordChange, {
+  type PasswordChange,
+} from "../store/passwordChange";
 import { untilReady } from "./sync/ready";
 
 const mocks = vi.hoisted(() => {
@@ -302,10 +305,13 @@ it("doesn't set the key of a call that was overtaken while reading it", async ()
 it("finds a key that another tab has added in two tabs at once, without asking", async () => {
   const oldSalt = await storeKey("password");
   const salt = newSalt();
-  await keyring.addPendingKey(
-    base64(salt),
-    await cipher.deriveKey("new password", salt)
-  );
+  await keyring.addPendingKey({
+    salt: base64(salt),
+    key: await cipher.deriveKey("new password", salt),
+    userId: "user",
+    from: base64(oldSalt),
+    sentAt: Date.now(),
+  });
   session.user = userWithSalt(oldSalt);
   mocks.refreshSession.mockImplementation(async () => {
     session.user = userWithSalt(salt);
@@ -545,5 +551,124 @@ describe("setKey, when the session can't be refreshed", () => {
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(cryptoStore.setItem).not.toHaveBeenCalled();
     expect(startAccount).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a password change that this tab didn't hear about", () => {
+  const MINUTE = 60_000;
+  let from: string;
+  let salt: Uint8Array;
+
+  const outcome = () =>
+    mocks.dispatch.mock.calls.reduce<PasswordChange | null>(
+      (state, [action]) => passwordChange(state, action),
+      null
+    );
+  const isPending = (salt: Uint8Array) =>
+    cryptoStore.items.has(`pending:${base64(salt)}`);
+  /** What a tab stores before it asks the server for the change. */
+  async function askForChange({
+    userId = "user",
+    basedOn = from,
+    sentAt = Date.now(),
+  } = {}) {
+    const bytes = newSalt();
+    await keyring.addPendingKey({
+      salt: base64(bytes),
+      key: await cipher.deriveKey("new password", bytes),
+      userId,
+      from: basedOn,
+      sentAt,
+    });
+    return bytes;
+  }
+
+  beforeEach(async () => {
+    const oldSalt = await storeKey("password");
+    from = base64(oldSalt);
+    session.user = userWithSalt(oldSalt);
+    salt = await askForChange();
+  });
+  afterEach(async () => {
+    // Ends what still waits for the outcome.
+    session.user = null;
+    window.dispatchEvent(new Event("online"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+
+  it("is reported as done if the server has its salt", async () => {
+    session.user = userWithSalt(salt);
+    await setKey();
+    await vi.waitFor(() => expect(outcome()).toEqual({ status: "changed" }));
+    expect(isPending(salt)).toBe(false);
+  });
+
+  it("isn't known while the server may still carry it out", async () => {
+    await setKey();
+    await vi.waitFor(() => expect(outcome()).toEqual({ status: "unknown" }));
+    expect(isPending(salt)).toBe(true);
+
+    vi.resetModules();
+    const otherTab = await import("./keyring");
+    await otherTab.adoptKeyFor(base64(salt));
+    await vi.waitFor(() => expect(outcome()).toEqual({ status: "changed" }), {
+      timeout: 3000,
+    });
+  });
+
+  it("is reported as not done if another tab hears that it was refused", async () => {
+    await setKey();
+    await vi.waitFor(() => expect(outcome()).toEqual({ status: "unknown" }));
+    await keyring.discardPendingKey(base64(salt));
+    await vi.waitFor(
+      () => expect(outcome()).toMatchObject({ status: "unchanged" }),
+      { timeout: 3000 }
+    );
+  });
+
+  it("is reported as not done, once, when it's too late for it", async () => {
+    await keyring.discardPendingKey(base64(salt));
+    salt = await askForChange({ sentAt: Date.now() - 6 * MINUTE });
+    await setKey();
+    await vi.waitFor(() =>
+      expect(outcome()).toMatchObject({ status: "unchanged" })
+    );
+    // From the server, and not from the session that this tab had.
+    expect(mocks.refreshSession).toHaveBeenCalled();
+
+    mocks.dispatch.mockClear();
+    await setKey();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(outcome()).toBeNull();
+
+    // It still finds the key if that was wrong.
+    session.user = userWithSalt(salt);
+    await setKey();
+    await vi.waitFor(() => expect(outcome()).toEqual({ status: "changed" }));
+    expect(passwordIsAskedFor()).toBe(false);
+  });
+
+  it("is forgotten after a later change, because it can only be refused now", async () => {
+    const later = await storeKey("later password");
+    const next = await askForChange({ basedOn: base64(later) });
+    const another = await askForChange({ userId: "another" });
+    session.user = userWithSalt(later);
+    await setKey();
+
+    await vi.waitFor(() => expect(isPending(salt)).toBe(false));
+    await keyring.dropUnusedKeys(new Set());
+    expect(cryptoStore.items.has(`keyring:${base64(salt)}`)).toBe(false);
+    // One that is based on the later one may still happen, as may another
+    // account's.
+    expect(isPending(next)).toBe(true);
+    expect(isPending(another)).toBe(true);
+  });
+
+  it("is no longer shown to someone who has signed out", async () => {
+    await setKey();
+    await vi.waitFor(() => expect(outcome()).toEqual({ status: "unknown" }));
+    session.user = null;
+    await closeJournal();
+    expect(outcome()).toBeNull();
   });
 });

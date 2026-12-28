@@ -1067,10 +1067,14 @@ describe("storage that fails", () => {
       });
     }
     let writes = 0;
-    const subscription = tab.db.entries.$.subscribe(() => writes++);
-    const { stop } = tab.sync();
-    await until(() => expect(writes).toBeGreaterThan(2));
-    await stop();
+    let stopped: Promise<void> | undefined;
+    // From here and not after polling, which can miss all 30 of the writes.
+    const subscription = tab.db.entries.$.subscribe(() => {
+      if (++writes === 3) stopped = replication.stop();
+    });
+    const replication = tab.sync();
+    await until(() => expect(stopped).toBeDefined());
+    await stopped;
     const writesUntilStopped = writes;
     expect(writes).toBeLessThan(30);
     // Another write takes its turn after any that were under way.
