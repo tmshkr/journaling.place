@@ -2,9 +2,22 @@ import { ORPCError } from "@orpc/server";
 import { Binary, ObjectId } from "mongodb";
 import { describe, expect, it, vi } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
-import { userWrite, type UserTransaction } from "./userWrite.ts";
+import { stamped } from "./numbering.ts";
+import { stampJournals } from "./stamp.ts";
+import {
+  type JournalDocument,
+  userWrite,
+  type UserTransaction,
+} from "./userWrite.ts";
 
-const { mongoClient, users, journals, createUser } = createMongoTest();
+const {
+  mongoClient,
+  users,
+  journals,
+  createUser,
+  insertJournal,
+  createClient,
+} = createMongoTest();
 
 const salt = Buffer.from([1, 2, 3]);
 const key = { salt: salt.toString("base64") };
@@ -17,14 +30,14 @@ async function insertOne({
   nextSeq,
 }: UserTransaction) {
   await journals.insertOne(
-    {
+    stamped({
       _id: new ObjectId(),
       authorId: user._id,
-      status: "ACTIVE",
+      status: "ACTIVE" as const,
       createdAt: new Date(),
       updatedAt: new Date(),
       syncSeq: nextSeq(),
-    },
+    }),
     { session },
   );
 }
@@ -164,5 +177,69 @@ describe("userWrite", () => {
 
     expect(await numbers(user._id)).toEqual([]);
     expect(await syncSeqOf(user._id)).toBeUndefined();
+  });
+});
+
+// Every write numbers these first, so that it can't write over a change that
+// no device has been told about.
+describe("an entry that older code changed", () => {
+  const newText = () => ({
+    ciphertext: new Binary(Buffer.from("older code")),
+    iv: new Binary(Buffer.from("another iv")),
+  });
+
+  /** A numbered entry, then written to as older code would. */
+  async function changedEntry(change: Partial<JournalDocument>) {
+    const user = await createSaltedUser();
+    const { _id } = await insertJournal(user._id);
+    await stampJournals(mongoClient, user._id.toString());
+    const find = async () => (await journals.findOne({ _id }))!;
+    const numbered = await find();
+    await journals.updateOne({ _id }, { $set: change });
+    return { client: createClient(user), id: _id.toString(), numbered, find };
+  }
+
+  it("gets a new contentId when its status is then updated", async () => {
+    const { client, id, numbered, find } = await changedEntry(newText());
+
+    await client.journal.updateJournalStatus({ id, status: "TRASHED" });
+
+    const entry = await find();
+    expect(entry.contentId).not.toBe(numbered.contentId);
+    // Once for the older change, once for this one.
+    expect(entry.version).toBe(numbered.version! + 2);
+  });
+
+  it("gets a new contentId when the password is then changed", async () => {
+    const { client, id, numbered, find } = await changedEntry(newText());
+
+    await client.user.updatePassword({
+      salt: Buffer.from([4]).toJSON(),
+      journals: [
+        {
+          id,
+          ciphertext: Buffer.from("text").toJSON(),
+          iv: Buffer.from("iv").toJSON(),
+        },
+      ],
+    });
+
+    expect((await find()).contentId).not.toBe(numbered.contentId);
+  });
+
+  it("gets a trashedAt when its text is then updated", async () => {
+    const updatedAt = new Date(2026, 0, 2);
+    const { client, id, find } = await changedEntry({
+      status: "TRASHED",
+      updatedAt,
+    });
+
+    await client.journal.updateJournal({
+      id,
+      ciphertext: Buffer.from("text").toJSON(),
+      iv: Buffer.from("iv").toJSON(),
+    });
+
+    expect((await find()).trashedAt).toEqual(updatedAt);
   });
 });

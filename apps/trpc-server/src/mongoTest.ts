@@ -3,6 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { env } from "@repo/env";
 import { Binary, MongoClient, ObjectId } from "mongodb";
 import { afterAll } from "vitest";
+import { stamped } from "./sync/numbering.ts";
 import type { JournalDocument, UserDocument } from "./sync/userWrite.ts";
 import { createTestClient } from "./testClient.ts";
 
@@ -25,6 +26,25 @@ export function createMongoTest() {
     await Promise.all([mongoClient.close(), prisma.$disconnect()]);
   });
 
+  async function insertJournal(
+    authorId: ObjectId,
+    fields: Partial<JournalDocument> = {},
+    finish = (journal: JournalDocument) => journal,
+  ) {
+    const journal = finish({
+      _id: new ObjectId(),
+      authorId,
+      ciphertext: new Binary(randomBytes(16)),
+      iv: new Binary(randomBytes(12)),
+      status: "ACTIVE",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ...fields,
+    });
+    await journals.insertOne(journal);
+    return journal;
+  }
+
   return {
     mongoClient,
     users,
@@ -43,22 +63,19 @@ export function createMongoTest() {
       return user;
     },
 
-    async insertJournal(
+    insertJournal,
+
+    /**
+     * An entry that needs no number, like one that the current code wrote.
+     * Its number is 0, below any that a test's writes take.
+     */
+    insertNumberedJournal(
       authorId: ObjectId,
       fields: Partial<JournalDocument> = {},
     ) {
-      const journal: JournalDocument = {
-        _id: new ObjectId(),
-        authorId,
-        ciphertext: new Binary(randomBytes(16)),
-        iv: new Binary(randomBytes(12)),
-        status: "ACTIVE",
-        createdAt: new Date(),
-        updatedAt: new Date(),
-        ...fields,
-      };
-      await journals.insertOne(journal);
-      return journal;
+      return insertJournal(authorId, fields, (journal) =>
+        stamped({ ...journal, syncSeq: 0 }),
+      );
     },
 
     /**

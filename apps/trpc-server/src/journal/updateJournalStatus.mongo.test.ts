@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
 import type { JournalDocument } from "../sync/userWrite.ts";
 
-const { journals, createUser, insertJournal, createClient } = createMongoTest();
+const { journals, createUser, insertNumberedJournal, createClient } = createMongoTest();
 
 async function entry(fields: Partial<JournalDocument>) {
   const user = await createUser();
-  const before = await insertJournal(user._id, fields);
+  const before = await insertNumberedJournal(user._id, fields);
   const id = before._id.toString();
   return {
     before,

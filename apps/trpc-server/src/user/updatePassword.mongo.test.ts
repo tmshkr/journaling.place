@@ -8,7 +8,7 @@ const {
   users,
   journals,
   createUser,
-  insertJournal,
+  insertNumberedJournal,
   createClient,
 } = createMongoTest();
 
@@ -18,13 +18,13 @@ const newSalt = Buffer.from([1, 2, 3]);
 /** A user with an entry of each status, the deleted one already empty. */
 async function account() {
   const user = await createUser({ salt: oldSalt });
-  const active = await insertJournal(user._id, {
+  const active = await insertNumberedJournal(user._id, {
     version: 3,
     contentId: "active",
     updatedAt: new Date(2026, 0, 1),
   });
-  const trashed = await insertJournal(user._id, { status: "TRASHED" });
-  const deleted = await insertJournal(user._id, {
+  const trashed = await insertNumberedJournal(user._id, { status: "TRASHED" });
+  const deleted = await insertNumberedJournal(user._id, {
     status: "DELETED",
     ciphertext: null,
     iv: null,

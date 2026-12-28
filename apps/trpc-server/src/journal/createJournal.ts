@@ -3,7 +3,7 @@ import { Binary, ObjectId } from "mongodb";
 import { z } from "zod";
 import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
-import { stamped } from "../sync/stamp.ts";
+import { stamped } from "../sync/numbering.ts";
 import { userWrite } from "../sync/userWrite.ts";
 
 export const createJournal = authorizedProcedure

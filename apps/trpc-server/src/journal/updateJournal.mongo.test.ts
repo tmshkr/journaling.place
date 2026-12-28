@@ -3,13 +3,13 @@ import { describe, expect, it } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
 import type { JournalDocument } from "../sync/userWrite.ts";
 
-const { users, journals, createUser, insertJournal, createClient } =
+const { users, journals, createUser, insertNumberedJournal, createClient } =
   createMongoTest();
 
 /** An entry last written a while ago, and a way to save to it. */
 async function entry(fields: Partial<JournalDocument>) {
   const user = await createUser();
-  const before = await insertJournal(user._id, {
+  const before = await insertNumberedJournal(user._id, {
     updatedAt: new Date(2026, 0, 1),
     ...fields,
   });

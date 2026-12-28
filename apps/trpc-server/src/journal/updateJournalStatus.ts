@@ -4,7 +4,7 @@ import { JournalStatus } from "@prisma/client";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { authorizedProcedure } from "../index.ts";
-import { stamped } from "../sync/stamp.ts";
+import { stamped } from "../sync/numbering.ts";
 import { userWrite } from "../sync/userWrite.ts";
 
 export const updateJournalStatus = authorizedProcedure

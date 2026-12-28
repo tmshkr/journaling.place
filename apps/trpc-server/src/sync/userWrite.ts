@@ -7,6 +7,7 @@ import {
   type MongoClient,
   ObjectId,
 } from "mongodb";
+import { numberEntries } from "./numbering.ts";
 
 // The documents as Prisma stores them, for writes with the driver. Fields that
 // are optional here but not in the schema may be missing from older documents.
@@ -57,7 +58,8 @@ export type WriterKey = { salt: string } | { legacySalt: Buffer | null };
 
 /**
  * Writes to a user's journal in one transaction, if the writer's key is still
- * good.
+ * good. Entries that older code wrote are numbered first, so that `write` sees
+ * their current `contentId` and can't write over a change no one has pulled.
  *
  * `write` is run again if the transaction has to be retried.
  */
@@ -69,6 +71,7 @@ export function userWrite<T>(
 ): Promise<T> {
   return inUserSequence(mongoClient, userId, async (tx) => {
     checkKey(tx.user, key);
+    await numberEntries(tx);
     return write(tx);
   });
 }
