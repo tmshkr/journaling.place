@@ -1,12 +1,8 @@
 import type { SyncEntry } from "common/sync/schemas.ts";
 import { getSessionUser } from "src/services/authClient";
-import { createAutosave } from "src/services/autosave";
-import {
-  EntryDeletedError,
-  loadEntry,
-  saveEntry,
-} from "src/services/sync/entries";
-import { isUnsaved, noteSaved, noteUnsaved } from "src/services/unsaved";
+import { saveText } from "src/services/autosave";
+import { loadEntry } from "src/services/sync/entries";
+import { createText, findUnsaved, noteUnsaved } from "src/services/unsaved";
 import { createObjectId } from "src/utils/objectId";
 
 export type EntryState = "loading" | "editable" | "undecryptable" | "deleted";
@@ -26,17 +22,17 @@ interface EntryEditingOptions {
   isComposing(): boolean;
 }
 
+const SAVE_DELAY = 1000;
 const RETRY_DELAY = 1000;
-/** A save waits for the account to open. The user is told if it's this long. */
-const SLOW_SAVE = 3000;
 
 /**
  * Connects an editor to one entry: saves what is typed, and shows what another
  * device or tab changes, unless something is typed that isn't saved yet. That
  * typing stays, and saving it sets the other version aside.
  *
- * A save that fails is tried again until it succeeds, even after the user has
- * left the entry. The app warns about it meanwhile (`unsaved.ts`).
+ * It saves a second after the last edit. A save that fails is tried again until
+ * it succeeds, even after the user has left the entry (`autosave.ts`). Opening
+ * the entry again meanwhile shows the unsaved text and goes on from it.
  */
 export function openEntry({
   id: existingId,
@@ -45,16 +41,15 @@ export function openEntry({
   onStateChange,
   isComposing,
 }: EntryEditingOptions) {
-  const editor = {};
   // Before the first save, so that a slow one can't create a second entry.
   const id = existingId ?? createObjectId();
   const userId = getSessionUser()?.id;
-  /** The version in the editor. Null until there is one on the device. */
-  let baseContentId: string | null = null;
+  const unsaved = findUnsaved({ userId, id });
+  const text = unsaved ?? createText({ userId, id });
   let state: EntryState = existingId ? "loading" : "editable";
   let isOpen = true;
-  let edits = 0;
-  let savedEdits = 0;
+  let typedAt = "";
+  let timer: ReturnType<typeof setTimeout> | null = null;
 
   function setState(next: EntryState) {
     if (state === next) return;
@@ -62,57 +57,31 @@ export function openEntry({
     if (isOpen) onStateChange(state);
   }
 
-  const autosave = createAutosave({
-    read: () => ({ ...readEditor(), edit: edits }),
-    async save(contents) {
-      while (!(await trySaving(contents))) {
-        // The next save has the latest text. An editor that is closed can't
-        // give it, so these contents are kept.
-        if (isOpen) return autosave.schedule();
-        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY));
-        if (!isUnsaved(editor)) return;
-      }
-      // Something may have changed elsewhere while there was unsaved typing.
-      refresh();
-    },
-  });
-
-  /** Returns false if it failed, and should be tried again. */
-  async function trySaving({ plaintext, prompt, edit }) {
-    const warn = () => noteUnsaved(editor, { hasFailed: true });
-    const slow = setTimeout(warn, SLOW_SAVE);
-    try {
-      const saved = await saveEntry({
-        id,
+  /** Takes the typed text out of the editor, and saves it. */
+  function save() {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+      const { plaintext, prompt } = readEditor();
+      text.contents = {
         plaintext,
-        prompt,
-        baseContentId,
-        userId,
-      });
-      baseContentId = saved.contentId;
-    } catch (error) {
-      if (!(error instanceof EntryDeletedError)) {
-        console.error(`Unable to save entry ${id}`, (error as Error)?.name);
-        warn();
-        return false;
-      }
-      setState("deleted");
-    } finally {
-      clearTimeout(slow);
+        // A page that opens the entry again may not know it.
+        prompt: prompt ?? text.contents?.prompt ?? null,
+        typedAt,
+        edit: text.edits,
+      };
     }
-    savedEdits = edit;
-    if (edits === savedEdits) noteSaved(editor);
-    return true;
+    return saveText(text);
   }
 
   async function showStoredVersion() {
+    const { edits, baseContentId } = text;
     const isNew = !existingId && baseContentId === null;
-    if (!isOpen || isNew || edits !== savedEdits) return;
-    const before = { edits, baseContentId };
+    if (!isOpen || isNew || edits !== text.savedEdits) return;
     // Read here and not taken from the list, which can be behind a save.
     const stored = await loadEntry(id);
-    if (!isOpen || edits !== before.edits) return;
-    if (baseContentId !== before.baseContentId) return;
+    if (!isOpen || edits !== text.edits) return;
+    if (baseContentId !== text.baseContentId) return;
     if (isComposing()) return;
 
     if (!stored) return setState("deleted");
@@ -123,7 +92,7 @@ export function openEntry({
       return;
     }
     showInEditor(stored.plaintext);
-    baseContentId = stored.contentId;
+    text.baseContentId = stored.contentId;
     setState("editable");
   }
 
@@ -149,6 +118,17 @@ export function openEntry({
     // Right after the loop, so that no request falls in between.
     refreshing = null;
   }
+
+  const editor = {
+    // Something may have changed elsewhere while there was unsaved typing.
+    onSaved: () => void refresh(),
+    onDeleted: () => setState("deleted"),
+  };
+  text.editor = editor;
+  if (unsaved?.contents) {
+    showInEditor(unsaved.contents.plaintext);
+    setState("editable");
+  }
   refresh();
 
   return {
@@ -156,9 +136,11 @@ export function openEntry({
     /** The user changed the text. */
     edited() {
       if (state !== "editable") return;
-      edits++;
-      noteUnsaved(editor);
-      autosave.schedule();
+      text.edits++;
+      typedAt = new Date().toISOString();
+      noteUnsaved(text);
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(save, SAVE_DELAY);
     },
     /**
      * Shows the stored version, if it's newer and nothing is unsaved. Resolves
@@ -171,7 +153,8 @@ export function openEntry({
      */
     close() {
       isOpen = false;
-      return autosave.saveNow();
+      if (text.editor === editor) text.editor = null;
+      return save();
     },
   };
 }

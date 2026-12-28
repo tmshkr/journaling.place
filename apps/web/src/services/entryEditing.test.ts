@@ -18,9 +18,9 @@ import {
 } from "./sync/testSetup";
 
 vi.mock("./localForage", () => import("./sync/memoryStorage"));
-const mocks = vi.hoisted(() => ({ dispatch: vi.fn() }));
+const mocks = vi.hoisted(() => ({ dispatch: vi.fn(), userId: "me" }));
 vi.mock("src/services/authClient", () => ({
-  getSessionUser: () => ({ id: "me" }),
+  getSessionUser: () => ({ id: mocks.userId }),
 }));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
 
@@ -78,6 +78,7 @@ function open(entryId: string | null) {
 beforeEach(async () => {
   vi.stubGlobal("window", new EventTarget());
   mocks.dispatch.mockClear();
+  mocks.userId = "me";
   vi.spyOn(console, "error").mockImplementation(() => {});
   [id] = await onServer("original");
   tab = await openSyncedTab();
@@ -274,6 +275,181 @@ describe("a save that fails", () => {
     await closed;
     expect(await textOf(editor.id)).toBe("typed early");
     expect(isWarning()).toBe(false);
+  });
+});
+
+describe("an entry that is left with a failed save, and opened again", () => {
+  let isBroken: boolean;
+  beforeEach(() => {
+    isBroken = true;
+    failStorage("bulkWrite", (name) => isBroken && name === "entries");
+  });
+
+  /** Types in the entry, and leaves it when the save has failed. */
+  async function leaveUnsaved(text: string, entryId: string | null = id) {
+    const editor = open(entryId);
+    if (entryId) await until(() => expect(editor.text()).toBe("original"));
+    editor.type(text);
+    const closed = editor.close();
+    await until(() => expect(isWarning()).toBe(true));
+    return { id: editor.id, closed };
+  }
+  const expectAllSaved = () =>
+    until(() => {
+      expect(isWarning()).toBe(false);
+      expect(asksBeforeClosing()).toBe(false);
+    });
+  /** Holds the next save back once it has reached the storage. */
+  function holdNextSave() {
+    const saving = gate();
+    const { saveEntry } = entries;
+    vi.spyOn(entries, "saveEntry").mockImplementationOnce(async (options) => {
+      await saving.wait();
+      return saveEntry(options);
+    });
+    return saving;
+  }
+
+  it("shows the unsaved text, and goes on from it", async () => {
+    const { closed } = await leaveUnsaved("original, older");
+    const editor = open(id);
+    await until(() => expect(editor.text()).toBe("original, older"));
+    expect(editor.states).toEqual(["editable"]);
+    await editor.refresh();
+    expect(editor.text()).toBe("original, older");
+    expect(isWarning()).toBe(true);
+
+    isBroken = false;
+    await closed;
+    await expectAllSaved();
+    expect(await textOf(id)).toBe("original, older");
+    expect(editor.text()).toBe("original, older");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("ends with the newer text if that is saved first", async () => {
+    const { closed } = await leaveUnsaved("older");
+    const editor = open(id);
+    editor.type("newer");
+    isBroken = false;
+    await editor.close();
+    await closed;
+    await expectAllSaved();
+    expect(await textOf(id)).toBe("newer");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("ends with the newer text if the older one is saved first", async () => {
+    await leaveUnsaved("older");
+    const older = holdNextSave();
+    isBroken = false;
+    const editor = open(id);
+    await older.reached;
+    editor.type("newer");
+    older.open();
+    await until(async () => expect(await textOf(id)).toBe("older"));
+    // The newer text isn't stored yet.
+    expect(editor.text()).toBe("newer");
+    expect(asksBeforeClosing()).toBe(true);
+
+    await expectAllSaved();
+    expect(await textOf(id)).toBe("newer");
+    expect(editor.text()).toBe("newer");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("doesn't replace what was typed later in another tab", async () => {
+    const { closed } = await leaveUnsaved("older");
+    const { contentId } = (await tab.find(id))!;
+    isBroken = false;
+    await entries.saveEntry({
+      id,
+      plaintext: "newer",
+      prompt: null,
+      baseContentId: contentId,
+    });
+    await closed;
+    await expectAllSaved();
+    expect(await textOf(id)).toBe("newer");
+    expect(await setAsideTexts(tab.db)).toEqual(["older"]);
+  });
+
+  it("keeps both texts if another device's version arrives meanwhile", async () => {
+    let isBlocked = false;
+    const { saveEntry } = entries;
+    vi.spyOn(entries, "saveEntry").mockImplementation(async (options) => {
+      if (isBlocked) throw new Error("QuotaExceededError");
+      return saveEntry(options);
+    });
+    isBroken = false;
+    isBlocked = true;
+    const { closed } = await leaveUnsaved("mine, older");
+    await editElsewhere(id, "theirs, newer");
+    await until(async () => expect(await textOf(id)).toBe("theirs, newer"));
+    const editor = open(id);
+    await until(() => expect(editor.text()).toBe("mine, older"));
+
+    isBlocked = false;
+    await closed;
+    await expectAllSaved();
+    await until(() => expect(editor.text()).toBe("theirs, newer"));
+    expect(await textOf(id)).toBe("theirs, newer");
+    expect(await setAsideTexts(tab.db)).toEqual(["mine, older"]);
+  });
+
+  it("stays deleted if it's deleted for ever meanwhile", async () => {
+    let isBlocked = true;
+    const { saveEntry } = entries;
+    vi.spyOn(entries, "saveEntry").mockImplementation(async (options) => {
+      if (isBlocked) throw new Error("QuotaExceededError");
+      return saveEntry(options);
+    });
+    isBroken = false;
+    const { closed } = await leaveUnsaved("typed too late");
+    const editor = open(id);
+    deleteElsewhere(id);
+    await until(async () => expect(await tab.find(id)).toBeUndefined());
+
+    isBlocked = false;
+    await closed;
+    await expectAllSaved();
+    expect(await tab.find(id)).toBeUndefined();
+    expect(await setAsideTexts(tab.db)).toEqual(["typed too late"]);
+    expect(editor.states).toEqual(["editable", "deleted"]);
+  });
+
+  it("creates a new entry whose first save failed only once", async () => {
+    const left = await leaveUnsaved("older", null);
+    const editor = open(left.id);
+    await until(() => expect(editor.text()).toBe("older"));
+    editor.type("older, newer");
+    isBroken = false;
+    await editor.close();
+    await left.closed;
+    await expectAllSaved();
+    expect(await textOf(left.id)).toBe("older, newer");
+    expect(await tab.db.entries.find().exec()).toHaveLength(2);
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("never shows or stores the text in another account", async () => {
+    const { closed } = await leaveUnsaved("mine");
+    isBroken = false;
+    mocks.userId = "someone else";
+    setReady({ userId: "someone else", db: tab.db });
+    const theirs = open(id);
+    await until(() => expect(theirs.text()).toBe("original"));
+    await theirs.close();
+    expect(await textOf(id)).toBe("original");
+    expect(isWarning()).toBe(true);
+
+    mocks.userId = "me";
+    setReady({ userId: "me", db: tab.db });
+    const editor = open(id);
+    await until(() => expect(editor.text()).toBe("mine"));
+    await closed;
+    await expectAllSaved();
+    expect(await textOf(id)).toBe("mine");
   });
 });
 

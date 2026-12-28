@@ -179,6 +179,35 @@ describe("when Quill can't be loaded", () => {
     expect(journal.getUndecryptableJournals()).toEqual([]);
     expect(openModals()).toEqual([]);
   }, 10_000);
+
+  it("doesn't keep the next account waiting", async () => {
+    vi.resetModules();
+    const journal = await import("./journal");
+    const freshKeyring = await import("./keyring");
+    await freshKeyring.loadKeys();
+    await freshKeyring.adoptKeyFor((await freshKeyring.getStoredSalt())!);
+    const [mine, theirs] = [await entry("a", "mine"), await entry("b", "theirs")];
+    vi.useFakeTimers();
+    try {
+      mocks.quillFailures = 5;
+      journal.applyEntries([mine]);
+      // The fifth wait is the longest so far, 16 seconds.
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(mocks.quillFailures).toBe(0);
+
+      journal.clearJournals();
+      journal.applyEntries([theirs]);
+      vi.useRealTimers();
+      await vi.waitFor(() =>
+        expect(Object.keys(journal.getJournalCache().journalsById)).toEqual([
+          "b",
+        ])
+      );
+    } finally {
+      vi.useRealTimers();
+      mocks.quillFailures = 0;
+    }
+  });
 });
 
 describe("entries that can't be decrypted", () => {

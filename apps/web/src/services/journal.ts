@@ -135,6 +135,8 @@ export function clearJournals() {
   currentCache = emptyCache();
   pendingEntries = [];
   isAwaitingKey = false;
+  // The next account's changes are queued behind it.
+  stopWaiting();
   reportedFailures.clear();
   publish(currentCache);
 }
@@ -145,6 +147,19 @@ function removeJournal(id: string, cache: Cache) {
   journalIndex.remove(id);
   delete cache.journalsById[id];
   cache.locked.delete(id);
+}
+
+/** Ends the wait before Quill is loaded again. */
+let stopWaiting = () => {};
+
+function wait(time: number) {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, time);
+    stopWaiting = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+  });
 }
 
 /**
@@ -159,7 +174,7 @@ async function loadQuill(cache: Cache) {
       quill = new Quill(document.createElement("div"));
     } catch (error) {
       console.error("Unable to load Quill", (error as Error)?.name);
-      await new Promise((resolve) => setTimeout(resolve, delay));
+      await wait(delay);
       if (cache !== currentCache) return;
     }
   }

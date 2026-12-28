@@ -208,6 +208,19 @@ describe("on this device", () => {
     expect(await textOf(id)).toBe("typed early");
   });
 
+  it("sets a late save aside if the stored text was typed after it", async () => {
+    const id = createObjectId();
+    const { contentId: baseContentId } = await save({ id, plaintext: "base" });
+    const newer = await save({ id, plaintext: "newer", baseContentId });
+    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    const late = { id, plaintext: "older", baseContentId, typedAt: minuteAgo };
+
+    // The version that the editor has is still the one it started from.
+    expect(await save(late)).toEqual({ contentId: baseContentId });
+    expect((await tab.find(id))!.contentId).toBe(newer.contentId);
+    expect(await setAsideTexts(tab.db)).toEqual(["older"]);
+  });
+
   it("doesn't save in another account than the one it's for", async () => {
     await expect(save({ userId: "someone else" })).rejects.toThrow(
       "Another account"

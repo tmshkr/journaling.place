@@ -89,6 +89,8 @@ export default function QuillEditor(props) {
     quill.setText("");
     quill.history.clear();
     setStatusFailed(false);
+    // Before it's opened, which can change it at once.
+    setEntryState(existingId ? "loading" : "editable");
 
     const entry = openEntry({
       id: existingId,
@@ -118,7 +120,6 @@ export default function QuillEditor(props) {
     });
     entryRef.current = entry;
     setEntryId(entry.id);
-    setEntryState(existingId ? "loading" : "editable");
 
     const onTextChange = () => {
       if (!isShowing) entry.edited();

@@ -17,6 +17,14 @@ export class EntryDeletedError extends Error {
   }
 }
 
+/** The stored text was typed after the one that was to be saved. */
+class NewerTextError extends Error {
+  name = "NewerTextError";
+}
+
+/** A text is saved a second after it's typed, unless something goes wrong. */
+const LATE_SAVE = 3000;
+
 /** Fails for a deleted entry. Its row can still be there, or be removed. */
 function refuseDeleted({ status, _deleted }: Stored) {
   if (_deleted || status === "DELETED") throw new EntryDeletedError();
@@ -31,14 +39,20 @@ interface SaveOptions {
   baseContentId: string | null;
   /** Whose entry it is, for a save that can come after the account changed. */
   userId?: string;
+  /** When the text was typed, if that isn't now. */
+  typedAt?: string;
+  /** Saving the same text failed before. */
+  isRetry?: boolean;
 }
 
 /**
  * Saves an entry's text on this device, creating the entry if it's new. If the
  * stored text isn't the version the editor started from, that text is set aside
- * first.
+ * first. A save that comes late is the exception: if the stored text is newer,
+ * such as from another tab, that one stays, and this one is set aside.
  *
- * @returns The `contentId` of the saved version.
+ * @returns The `contentId` of the saved version, or `baseContentId` if the
+ *   text was set aside.
  * @throws EntryDeletedError if the entry was deleted. The text is set aside.
  */
 export async function saveEntry({
@@ -47,19 +61,22 @@ export async function saveEntry({
   prompt,
   baseContentId,
   userId,
-}: SaveOptions): Promise<{ contentId: string }> {
+  typedAt = new Date().toISOString(),
+  isRetry = false,
+}: SaveOptions): Promise<{ contentId: string | null }> {
   const db = await untilReady(userId);
   const text = await encryptEntry(plaintext);
   const { contentId } = text;
-  const now = new Date().toISOString();
-  const changes = { ...text, updatedAt: now, dirty: true };
+  const isLate = isRetry || Date.now() - Date.parse(typedAt) > LATE_SAVE;
+  // The time of typing, so that a late save doesn't look newer than it is.
+  const changes = { ...text, updatedAt: typedAt, dirty: true };
   const newEntry: LocalEntry = {
     id,
     status: "ACTIVE",
     prompt,
     version: 0,
     trashedAt: null,
-    createdAt: now,
+    createdAt: typedAt,
     ...changes,
   };
 
@@ -74,13 +91,19 @@ export async function saveEntry({
       // Compared here and not before, because a pull can store another
       // device's text at any moment until this is written.
       if (stored.contentId !== baseContentId) {
+        if (isLate && stored.updatedAt > typedAt) throw new NewerTextError();
         await setAside(db, stored, "edited");
       }
       return { ...stored, ...changes };
     });
   } catch (error) {
+    if (error instanceof NewerTextError) {
+      const { createdAt } = found ?? newEntry;
+      await setAside(db, { ...newEntry, createdAt }, "edited");
+      return { contentId: baseContentId };
+    }
     if (error instanceof EntryDeletedError) {
-      const createdAt = found?.createdAt ?? now;
+      const { createdAt } = found ?? newEntry;
       await setAside(db, { ...newEntry, createdAt }, "deleted");
     }
     throw error;

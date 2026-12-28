@@ -85,8 +85,9 @@ export async function onServer(...texts: string[]) {
 }
 
 export async function editElsewhere(id: string, text: string) {
-  const { ciphertext, iv, contentId } = await writtenElsewhere(text);
-  server.write({ ...server.entries.get(id)!, ciphertext, iv, contentId });
+  const { ciphertext, iv, contentId, updatedAt } = await writtenElsewhere(text);
+  const edited = { ciphertext, iv, contentId, updatedAt };
+  server.write({ ...server.entries.get(id)!, ...edited });
   server.signal();
 }
 

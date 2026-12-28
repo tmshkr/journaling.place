@@ -1,12 +1,69 @@
-// Keeps track of what is typed but not saved on this device yet, on the page or
-// from an entry that the user has left. The app warns about it, and the browser
-// asks before it closes the tab.
+// Keeps what is typed but not saved on this device yet, one text per entry, on
+// the page or from an entry that the user has left. The app warns about it, and
+// the browser asks before it closes the tab.
+import type { SyncEntry } from "common/sync/schemas.ts";
 import { store } from "src/store";
 import { setSaveFailed } from "src/store/network";
 
-/** Each editor that has something unsaved, and whether saving it has failed. */
-const unsaved = new Map<object, { hasFailed: boolean }>();
+export interface Contents {
+  plaintext: string;
+  prompt: SyncEntry["prompt"];
+  /** When it was typed. */
+  typedAt: string;
+  /** The number of the last edit in it. */
+  edit: number;
+}
+
+/**
+ * An entry's text on its way to the device's storage. The editors that have the
+ * entry open one after another share it while it isn't saved, so that there is
+ * one save at a time, always of the latest text.
+ */
+export interface EntryText {
+  userId: string | undefined;
+  id: string;
+  /** The stored version that the text started from. Null if there is none. */
+  baseContentId: string | null;
+  /** What has to be saved next. An open editor can have newer text. */
+  contents: Contents | null;
+  edits: number;
+  savedEdits: number;
+  hasFailed: boolean;
+  /** Settles when everything in `contents` is saved. */
+  saving: Promise<void> | null;
+  /** Tells the editor that has the entry open now, if any. */
+  editor: { onSaved(): void; onDeleted(): void } | null;
+}
+
+type Owner = Pick<EntryText, "userId" | "id">;
+
+const unsaved = new Map<string, EntryText>();
 let onSettled: (() => void)[] = [];
+
+const keyOf = ({ userId, id }: Owner) => `${userId}/${id}`;
+
+export function createText({ userId, id }: Owner): EntryText {
+  return {
+    userId,
+    id,
+    baseContentId: null,
+    contents: null,
+    edits: 0,
+    savedEdits: 0,
+    hasFailed: false,
+    saving: null,
+    editor: null,
+  };
+}
+
+/** The entry's text that isn't saved, if there is one. */
+export function findUnsaved(owner: Owner) {
+  return unsaved.get(keyOf(owner));
+}
+
+export function isUnsaved(text: EntryText) {
+  return findUnsaved(text) === text;
+}
 
 function askBeforeClosing(event: BeforeUnloadEvent) {
   event.preventDefault();
@@ -19,30 +76,35 @@ function noteChange() {
   if (unsaved.size) window.addEventListener("beforeunload", askBeforeClosing);
   else window.removeEventListener("beforeunload", askBeforeClosing);
 
-  const states = [...unsaved.values()];
-  store.dispatch(setSaveFailed(states.some(({ hasFailed }) => hasFailed)));
-  if (states.every(({ hasFailed }) => hasFailed)) {
+  const texts = [...unsaved.values()];
+  store.dispatch(setSaveFailed(texts.some(({ hasFailed }) => hasFailed)));
+  if (texts.every(({ hasFailed }) => hasFailed)) {
     onSettled.splice(0).forEach((resolve) => resolve());
   }
 }
 
-/** Notes that an editor has text that isn't saved, or couldn't be. */
-export function noteUnsaved(editor: object, { hasFailed = false } = {}) {
-  const before = unsaved.get(editor);
-  // It stays failed until it's saved. This is called for each key typed, so it
-  // does nothing more unless something has changed.
-  if (before && (before.hasFailed || !hasFailed)) return;
-  unsaved.set(editor, { hasFailed });
+/** Notes that a text has changes that aren't saved. */
+export function noteUnsaved(text: EntryText) {
+  // This is called for each key typed, so it mostly has to do nothing.
+  if (isUnsaved(text)) return;
+  text.hasFailed = false;
+  unsaved.set(keyOf(text), text);
   noteChange();
 }
 
-/** Notes that everything in an editor is saved. */
-export function noteSaved(editor: object) {
-  if (unsaved.delete(editor)) noteChange();
+/** Notes that saving a text failed. It stays failed until it's saved. */
+export function noteFailed(text: EntryText) {
+  // It can have been given up meanwhile.
+  if (!isUnsaved(text) || text.hasFailed) return;
+  text.hasFailed = true;
+  noteChange();
 }
 
-export function isUnsaved(editor: object) {
-  return unsaved.has(editor);
+/** Notes that everything in a text is saved. */
+export function noteSaved(text: EntryText) {
+  if (!isUnsaved(text)) return;
+  unsaved.delete(keyOf(text));
+  noteChange();
 }
 
 /** Gives up what isn't saved, such as when the user logs out. */
