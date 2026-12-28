@@ -50,11 +50,20 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - Every save, trash, restore and permanent delete is a local write. A new entry gets its MongoDB
   ObjectId before its first save.
 - The page tells apart "Saved on this device", "Syncing" and "Couldn't sync".
-- `journalStore` is retired only once the new store has been filled. `cryptoStore` is untouched.
+- `journalStore` is retired only once the new store has been filled.
+- `cryptoStore` gains a `keyring` of keys by salt. Its `key` and `salt` stay as they are. Each entry
+  records the salt of the key it was encrypted with, so it can be read before and after a password
+  change.
 - Lock, logout and account changes stop replication, clear decrypted state and ignore late callbacks.
 
 **On the server**
-- `Journal` gains `version` and `syncSeq`, backfilled, with an index on `(authorId, syncSeq)`.
+- `Journal` gains `version` and `syncSeq`, with an index on `(authorId, syncSeq)`.
+- There's no migration to run. `pull`, like every write, first numbers any of the user's entries that
+  lack a number, or that older code has changed since they got one, which it finds by comparing `iv`
+  and `status` with the copies saved at the last numbering (`stampedIv`, `stampedStatus`). This also
+  covers old pods during a deploy, and a rollback.
+- Each version of an entry's text has a random `contentId`. A password change re-encrypts every entry
+  but keeps its `contentId`; otherwise every edit made offline before it would look like a conflict.
 - Each write increments a counter on the user's document, takes the result as its `syncSeq`, and
   checks the salt the client's key was made from, all in one transaction. The client sends that salt
   with its writes, because the one from when it connected can be newer than its key. Writes for one user conflict on
@@ -67,6 +76,9 @@ Three stacked PRs, each planned separately when the one before it is settled.
 **Conflicts**
 - If two devices edit the same entry, the server's version stays in place. The other version is kept
   beside it, encrypted, for the user to review. Neither is silently overwritten.
+- The exception is an entry that changes elsewhere while it's open in the editor with unsaved typing.
+  The typing stays in the editor and is saved, and the *other* version is kept for review, because
+  keeping the server's in place would swap the text under the user's cursor.
 - Permanent deletion always wins. Only a `TRASHED` entry can be deleted, so an offline trash and
   delete must reach the server as two ordered transitions even if they collapse into one document.
 - Only `DELETED` maps to RxDB's `_deleted`; `TRASHED` is an ordinary, restorable state.

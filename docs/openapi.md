@@ -10,6 +10,8 @@ oRPC 1.x has it in two packages, `@orpc/openapi` and `@orpc/zod`:
 - `OpenAPIHandler` (from `@orpc/openapi/node`) serves a router over HTTP. It takes the same
   `appRouter` as the WebSocket handler, so the procedures, their input checks and
   `authorizedProcedure` are shared.
+- A native app would keep its entries on the device and use the `sync` procedures (`pull`, `push`,
+  `changes` and `changePassword`). `changes` sends events, so over HTTP it needs a streamed response.
 - `.route({ method, path })` gives a procedure its HTTP method and path. The WebSocket client ignores
   it.
 - `OpenAPIGenerator`, with `ZodToJsonSchemaConverter`, writes the OpenAPI document from the Zod
@@ -23,11 +25,11 @@ It can listen on the HTTP server in `createServer.ts`, with a route such as `/ap
 - **Sign-in.** `getSession` reads a browser's cookie. A native app needs a token instead, and magic
   links that open the app.
 - **The salt check.** The server compares the user's salt with the one from when the client connected.
-  HTTP requests have no connection to remember it, so each has to send the salt its key was made from.
-  The [offline sync design](superpowers/specs/2026-12-27-offline-sync-design.md) plans that for the web
-  app too.
-- **Bytes.** `ciphertext`, `iv` and `salt` are sent as arrays of numbers. Base64 strings
-  (`format: byte`) are smaller, and generated clients understand them.
+  HTTP requests have no connection to remember it, so each write has to send the salt its key was made
+  from. `sync.push` and `sync.changePassword` already do.
+- **Bytes.** The `sync` procedures send `ciphertext`, `iv` and `salt` as base64 strings
+  (`format: byte`), which generated clients understand. `journal` and `user` send arrays of numbers,
+  which are larger.
 
 ## Encryption
 

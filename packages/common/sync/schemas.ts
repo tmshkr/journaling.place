@@ -58,5 +58,27 @@ export const pushRowSchema = z.object({
     .nullable(),
 });
 
+const base64OfBytes = (length: number) =>
+  base64Schema.refine((text) => {
+    const padding = text.length - text.replace(/=+$/, "").length;
+    return (text.length / 4) * 3 - padding === length;
+  }, `Expected ${length} bytes`);
+
+/** A password change: every entry's text, encrypted with the new key. */
+export const changePasswordSchema = z.object({
+  /** The salt of the key that the entries were encrypted with until now. */
+  salt: base64Schema,
+  newSalt: base64OfBytes(16),
+  /** What the device has pulled up to. */
+  checkpoint: z.number().int().nonnegative(),
+  entries: z.array(
+    z.object({
+      id: objectId,
+      ciphertext: base64Schema,
+      iv: base64OfBytes(12),
+    }),
+  ),
+});
+
 export type SyncEntry = z.infer<typeof syncEntrySchema>;
 export type PushRow = z.infer<typeof pushRowSchema>;
