@@ -9,6 +9,12 @@ const objectId = z
   .regex(/^[0-9a-fA-F]{24}$/)
   .toLowerCase();
 const date = z.string().datetime();
+/**
+ * The most bytes, decoded from base64, that an entry's ciphertext can have.
+ * MongoDB refuses a document over 16 MiB, so this leaves 16 KiB of that for
+ * the entry's other fields.
+ */
+export const MAX_CIPHERTEXT_BYTES = 16 * 1024 * 1024 - 16 * 1024;
 // Not zod's base64(), whose regex overflows the stack on a few million
 // characters, which an entry with a pasted image has.
 export const base64Schema = z

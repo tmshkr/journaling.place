@@ -1,4 +1,8 @@
-import type { PushRow, SyncEntry } from "common/sync/schemas.ts";
+import {
+  MAX_CIPHERTEXT_BYTES,
+  type PushRow,
+  type SyncEntry,
+} from "common/sync/schemas.ts";
 import { Binary, ObjectId } from "mongodb";
 import { describe, expect, it } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
@@ -301,7 +305,10 @@ describe("sync.push", () => {
 
     await expect(
       push(create(mine), create(newEntry({ id: theirs._id.toString() }))),
-    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    ).rejects.toMatchObject({
+      code: "NOT_FOUND",
+      data: { id: theirs._id.toString() },
+    });
 
     expect(await find(mine.id)).toBeNull();
     expect(await find(theirs._id.toString())).toEqual(theirs);
@@ -379,6 +386,7 @@ describe("sync.push", () => {
     ]) {
       await expect(push(create(good), row)).rejects.toMatchObject({
         code: "BAD_REQUEST",
+        data: { id: row.entry.id },
       });
     }
 
@@ -415,6 +423,43 @@ describe("sync.push", () => {
     const [saved] = await pull();
     // Not toEqual, which would print all of it on failure.
     expect(saved.ciphertext === ciphertext).toBe(true);
+  });
+
+  const ofBytes = (length: number) =>
+    Buffer.alloc(length, "image").toString("base64");
+
+  it("refuses text too large for the database, naming the entry", async () => {
+    const { user, push } = await account();
+    const good = newEntry();
+    const large = newEntry({
+      ciphertext: ofBytes(MAX_CIPHERTEXT_BYTES + 1),
+    });
+
+    await expect(push(create(good), create(large))).rejects.toMatchObject({
+      code: "PAYLOAD_TOO_LARGE",
+      data: { reason: "TOO_LARGE", id: large.id },
+    });
+
+    expect(await find(good.id)).toBeNull();
+    expect(await find(large.id)).toBeNull();
+    expect(await syncSeqOf(user._id)).toBeUndefined();
+  });
+
+  it("saves text of exactly the largest size, new and edited", async () => {
+    const { push } = await account();
+    const promptId = await insertPrompt("What did you keep?");
+    const ciphertext = ofBytes(MAX_CIPHERTEXT_BYTES);
+    const entry = newEntry({
+      ciphertext,
+      prompt: { id: promptId, text: "" },
+    });
+
+    await push(create(entry));
+    await push(change(entry, { contentId: "second", iv: ivOf(2) }));
+
+    const saved = await find(entry.id);
+    expect(saved.contentId).toBe("second");
+    expect(saved.ciphertext!.length()).toBe(MAX_CIPHERTEXT_BYTES);
   });
 
   it("gives a trashed entry without trashedAt its updatedAt", async () => {

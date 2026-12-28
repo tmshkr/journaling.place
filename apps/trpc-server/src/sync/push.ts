@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import {
   base64Schema,
+  MAX_CIPHERTEXT_BYTES,
   pushRowSchema,
   type PushRow,
 } from "common/sync/schemas.ts";
@@ -47,6 +48,17 @@ export const push = sessionProcedure
     ) {
       throw new ORPCError("CONFLICT", { data: { reason: "STALE_KEY" } });
     }
+    // The database would fail the whole batch without saying which entry it was.
+    const tooLarge = rows.find(
+      ({ entry }) =>
+        Buffer.byteLength(entry.ciphertext ?? "", "base64") >
+        MAX_CIPHERTEXT_BYTES,
+    );
+    if (tooLarge) {
+      throw new ORPCError("PAYLOAD_TOO_LARGE", {
+        data: { reason: "TOO_LARGE", id: tooLarge.entry.id },
+      });
+    }
 
     const conflicts = await userWrite(
       mongoClient,
@@ -76,7 +88,7 @@ async function applyRow(
 
   const current = await journals.findOne({ _id }, { session });
   if (current && !current.authorId.equals(user._id)) {
-    throw new ORPCError("NOT_FOUND");
+    throw new ORPCError("NOT_FOUND", { data: { id: row.entry.id } });
   }
 
   const decision = decidePush(
@@ -195,11 +207,12 @@ async function updateEntry(
 }
 
 /** The pushed text, for a version of it that the server doesn't have yet. */
-function newText({ ciphertext, iv }: PushRow["entry"]) {
+function newText({ id, ciphertext, iv }: PushRow["entry"]) {
   const ivBytes = iv && Buffer.from(iv, "base64");
   if (!ciphertext || !ivBytes || ivBytes.length !== 12) {
     throw new ORPCError("BAD_REQUEST", {
       message: "New text needs a ciphertext and a 12-byte iv",
+      data: { id },
     });
   }
   return {
