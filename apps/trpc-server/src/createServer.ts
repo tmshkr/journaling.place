@@ -40,7 +40,11 @@ function createOrpcServer() {
     // Without a listener, a broken connection would stop the server.
     ws.on("error", console.error);
     // Right away, because calls that arrive before this are lost.
-    handler.upgrade(ws, { context: createContext(req.headers.cookie) });
+    const context = createContext(req.headers.cookie);
+    handler.upgrade(ws, { context });
+    // The client reconnects, which looks the session up again. If this
+    // connection stayed open, every call on it would fail.
+    context.session.catch(() => ws.close(1011, "Couldn't load the session"));
   });
   return server;
 }
@@ -51,7 +55,12 @@ function createLegacyServer() {
     // tRPC has the CommonJS types of the same class.
     wss: server as any,
     router: legacyRouter,
-    createContext: ({ req }) => createContext(req.headers.cookie),
+    createContext: async ({ req }) => {
+      const context = createContext(req.headers.cookie);
+      // tRPC closes the connection if this fails, and the client reconnects.
+      await context.session;
+      return context;
+    },
   });
   return server;
 }

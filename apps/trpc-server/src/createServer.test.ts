@@ -49,6 +49,9 @@ const activeEntry = () =>
     data: { authorId: user.id, status: JournalStatus.ACTIVE },
   });
 
+const closed = (websocket: WebSocket) =>
+  new Promise<number>((resolve) => websocket.on("close", resolve));
+
 describe("/orpc", () => {
   function connect(): RouterClient<AppRouter> {
     const websocket = new WebSocket(`${url}/orpc`);
@@ -75,11 +78,24 @@ describe("/orpc", () => {
     });
   });
 
-  it("rejects a client whose session can't be loaded", async () => {
+  // Otherwise every later call on the connection would fail too. The web app's
+  // client reconnects when it's closed.
+  it("closes the connection if the session can't be loaded", async () => {
     vi.mocked(getSession).mockRejectedValue(new Error("database is down"));
-    await expect(connect().journal.getTestJournals()).rejects.toMatchObject({
-      code: "UNAUTHORIZED",
-    });
+    const websocket = new WebSocket(`${url}/orpc`);
+    closeClients.push(() => websocket.close());
+    await expect(closed(websocket)).resolves.toBe(1011);
+  });
+
+  it("keeps the connection of a client that isn't signed in", async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    const websocket = new WebSocket(`${url}/orpc`);
+    closeClients.push(() => websocket.close());
+    const outcome = Promise.race([
+      closed(websocket),
+      new Promise((resolve) => setTimeout(() => resolve("open"), 100)),
+    ]);
+    await expect(outcome).resolves.toBe("open");
   });
 
   it("rejects invalid input", async () => {
@@ -148,6 +164,16 @@ describe("/trpc", () => {
       message: "Cannot delete active journal",
       data: { code: "BAD_REQUEST" },
     });
+  });
+
+  it("lets an old client recover if the session can't be loaded at first", async () => {
+    vi.mocked(getSession).mockRejectedValueOnce(new Error("database is down"));
+    const client = connect();
+    await vi.waitFor(
+      () => client.journal.getTestJournals.query(),
+      { timeout: 4000, interval: 100 }
+    );
+    expect(getSession).toHaveBeenCalledTimes(2);
   });
 
   it("rejects an old client that isn't signed in", async () => {
