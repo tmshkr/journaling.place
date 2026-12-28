@@ -95,6 +95,8 @@ jobs:
           # The stack's Mongo, published on 27018, with its default password.
           MONGO_URI: mongodb://root:local-password@localhost:27018/jp-test?authSource=admin&directConnection=true
           TEST_USER_EMAIL: test@journaling.place
+          # The stack's Mailpit, with the sign-in links of a second account.
+          MAILPIT_URL: http://localhost:8025
           # Matches docker-compose.test.yml; global setup waits until the app reports it.
           VERSION_LABEL: test
       - name: Show app logs

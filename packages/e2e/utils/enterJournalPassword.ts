@@ -1,6 +1,15 @@
 import { Page } from "@playwright/test";
 
-export async function enterJournalPassword(page: Page) {
+/**
+ * Enters the journal password, or creates it for a new account.
+ *
+ * @param options.saveSession False for a session that ends during the test, or
+ *   of another account, because the other tests use the one that is saved.
+ */
+export async function enterJournalPassword(
+  page: Page,
+  { saveSession = true } = {}
+) {
   const passwordInput = await page.locator("#password");
   const submitButton = await page.locator("#password_submit");
   await submitButton.waitFor();
@@ -21,5 +30,6 @@ export async function enterJournalPassword(page: Page) {
   await submitButton.waitFor({ state: "detached" });
 
   // Save signed-in state to 'storageState.json'.
+  if (!saveSession) return;
   await page.context().storageState({ path: "storageState.json" });
 }
