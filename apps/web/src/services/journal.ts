@@ -1,14 +1,13 @@
+// The decrypted entries, in memory only. They're what the lists and the search
+// show, as the "journal" query. `sync/account.ts` passes on every entry that is
+// on this device, and then each one that changes.
 import { queryClient } from "src/pages/_app";
-import { JournalStatus } from "@prisma/client";
 import { store } from "src/store";
-import { setNetworkStatus, NetworkStatus } from "src/store/network";
-import { rpc } from "src/services/rpc";
 import { setModal } from "src/store/modal";
 const { Index } = require("flexsearch");
 
-import { decrypt, isKeySet } from "src/services/crypto";
-import { toArrayBuffer } from "src/utils/buffer";
-import { journalStore } from "src/services/localForage";
+import { decryptEntry, hasKeyFor } from "src/services/keyring";
+import type { LocalEntry } from "src/services/sync/database";
 
 export const journalIndex = new Index({
   preset: "default",
@@ -16,180 +15,161 @@ export const journalIndex = new Index({
   resolution: 5,
 });
 
-export type CachedJournal = {
-  id: string;
-  authorId: string;
-  promptId?: string | null;
-  ciphertext?: ArrayBuffer | null;
-  iv?: Uint8Array | null;
+export type CachedJournal = LocalEntry & {
   plaintext?: string;
-  // Set when the ciphertext can't be decrypted with the current key
+  // Set when the ciphertext can't be decrypted
   // (e.g. it was encrypted with a key from before a password change).
   decryptionFailed?: boolean;
-  status: JournalStatus;
-  createdAt: Date | string;
-  updatedAt: Date | string;
-  prompt: {
-    id: string;
-    text: string;
-  } | null;
 };
 
 export type JournalCache = {
   journalsById: Record<string, CachedJournal>;
   journalsByPromptId: Record<string, Set<string>>;
-  ts: number;
+  // Whether this device has had all the entries. Until then, an empty list
+  // doesn't mean that there are none.
+  loaded: boolean;
 };
 
 function emptyCache(): JournalCache {
-  return { journalsById: {}, journalsByPromptId: {}, ts: 0 };
+  return { journalsById: {}, journalsByPromptId: {}, loaded: false };
 }
 
 let quill;
-// A reset replaces this object. Each sync keeps using the one it started with,
-// so one that is still running during a reset can't change the new cache.
+// Closing the account replaces this object. Each change keeps using the one it
+// started with, so one that is still running then can't fill the new cache.
 let currentCache = emptyCache();
+/** The copy that components have. A new one for each change. */
+let publishedCache = currentCache;
+let changes = Promise.resolve();
+let pendingEntries: (LocalEntry & { _deleted?: boolean })[] = [];
 
-async function loadCache(cache: JournalCache) {
-  console.log("Loading journals from IndexedDB");
-  const savedJournals: CachedJournal[] = [];
-  await journalStore.iterate(function (value, key) {
-    if (key === "ts") {
-      cache.ts = value as number;
-    } else {
-      savedJournals.push(value as CachedJournal);
+/** The decrypted entries as they are now. */
+export function getJournalCache() {
+  return publishedCache;
+}
+
+function publish(cache: JournalCache) {
+  publishedCache = {
+    ...cache,
+    journalsById: { ...cache.journalsById },
+    journalsByPromptId: { ...cache.journalsByPromptId },
+  };
+  queryClient.setQueryData("journal", publishedCache);
+}
+
+/** Changes the cache after the changes made before, unless it was replaced. */
+function change(apply: (cache: JournalCache) => unknown) {
+  const cache = currentCache;
+  changes = changes
+    .then(async () => {
+      if (cache !== currentCache) return;
+      await apply(cache);
+      if (cache !== currentCache) return;
+      publish(cache);
+      if (cache.loaded) reportDecryptionFailures();
+    })
+    .catch((error) => {
+      console.error("Unable to update the entries", (error as Error)?.name);
+    });
+}
+
+/** Adds entries to the lists and the search, or updates or removes them there. */
+export function applyEntries(entries: (LocalEntry & { _deleted?: boolean })[]) {
+  if (!entries.length) return;
+  pendingEntries.push(...entries);
+  // What is added until the change runs is part of it.
+  if (pendingEntries.length > entries.length) return;
+  change(async (cache) => {
+    for (const { _deleted, ...entry } of pendingEntries.splice(0)) {
+      if (cache !== currentCache) return;
+      if (_deleted || entry.status === "DELETED") removeJournal(entry.id, cache);
+      else await processJournal(entry, cache);
     }
   });
-
-  for (let j of savedJournals) {
-    await processJournal(j, cache).catch((err) => {
-      console.error("Error processing journal", err);
-    });
-  }
-  console.log("Done loading journals from IndexedDB");
 }
 
-async function processJournal(j: CachedJournal, cache: JournalCache) {
-  cache.journalsById[j.id] = j;
-
-  j.decryptionFailed = false;
-  if (j.ciphertext && j.iv) {
-    let decrypted: string | null = null;
-    try {
-      decrypted = await decrypt(j.ciphertext as ArrayBuffer, j.iv as Uint8Array);
-    } catch (err) {
-      // Don't let one bad journal block the app: flag it and report it once
-      // the sync is done (see reportDecryptionFailures).
-      console.error(`Unable to decrypt journal ${j.id}`, err);
-      j.decryptionFailed = true;
-      j.plaintext = "";
-    }
-
-    if (decrypted !== null) {
-      try {
-        quill.setContents(JSON.parse(decrypted));
-        j.plaintext = quill.getText();
-      } catch (err) {
-        j.plaintext = decrypted;
-      }
-    }
-  }
-
-  if (j.status === JournalStatus.ACTIVE) {
-    journalIndex.add(j.id, j.plaintext || "");
-    if (j.prompt) {
-      journalIndex.append(j.id, j.prompt.text);
-      if (cache.journalsByPromptId[j.prompt.id]) {
-        cache.journalsByPromptId[j.prompt.id].add(j.id);
-      } else {
-        cache.journalsByPromptId[j.prompt.id] = new Set([j.id]);
-      }
-    }
-  } else {
-    journalIndex.remove(j.id);
-    if (j.promptId) {
-      cache.journalsByPromptId[j.promptId]?.delete(j.id);
-    }
-  }
+/** Notes that this device has had all the entries. */
+export function markLoaded() {
+  change((cache) => (cache.loaded = true));
 }
 
-interface SyncParams {
-  reset: boolean;
+/** Tries the entries that couldn't be decrypted again, after a key was added. */
+export function retryDecryption() {
+  change(async (cache) => {
+    for (const journal of Object.values(cache.journalsById)) {
+      if (journal.decryptionFailed) await processJournal(journal, cache);
+    }
+  });
 }
 
-/** Empties the journal cache and search index, in memory and in IndexedDB. */
-export async function clearCache() {
-  console.log("Resetting journal cache");
+/** Forgets every decrypted entry. Changes still under way are ignored. */
+export function clearJournals() {
   for (const id in currentCache.journalsById) journalIndex.remove(id);
-  // Replaced before anything is awaited, so that syncs already running stop
-  // writing to journalStore.
   currentCache = emptyCache();
-  await journalStore.clear();
-  await journalStore.setItem("ts", 0);
+  pendingEntries = [];
+  reportedFailures.clear();
+  publish(currentCache);
 }
 
-export async function sync(params?: SyncParams) {
-  if (params?.reset) await clearCache();
-  const cache = currentCache;
+function removeJournal(id: string, cache: JournalCache) {
+  const prompt = cache.journalsById[id]?.prompt;
+  if (prompt) cache.journalsByPromptId[prompt.id]?.delete(id);
+  journalIndex.remove(id);
+  delete cache.journalsById[id];
+}
 
-  console.log("Syncing journals");
-  if (!isKeySet()) {
-    console.log("No key set, returning empty cache");
-    await queryClient.cancelQueries({ queryKey: "journal" });
-    return emptyCache();
-  }
-
+/** The entry's text without its formatting. */
+async function toPlaintext(contents: string): Promise<string> {
   if (!quill) {
     const Quill = await import("quill").then((value) => value.default);
     quill = new Quill(document.createElement("div"));
   }
-
-  if (cache.ts === 0) {
-    await loadCache(cache);
+  try {
+    quill.setContents(JSON.parse(contents));
+    return quill.getText();
+  } catch (err) {
+    return contents;
   }
-
-  return getJournals(cache);
 }
 
-async function getJournals(
-  cache: JournalCache,
-  cursor?: string
-): Promise<JournalCache> {
-  store.dispatch(setNetworkStatus(NetworkStatus.pending));
-  const { journals, ts, nextCursor } = await rpc.journal.getJournals({
-    cursor,
-    ts: cache.ts,
-  });
-
-  for (const j of journals) {
-    if (j.ciphertext && j.iv) {
-      (j as CachedJournal).ciphertext = toArrayBuffer(j.ciphertext.data);
-      (j as CachedJournal).iv = new Uint8Array(j.iv.data);
+async function processJournal(entry: LocalEntry, cache: JournalCache) {
+  const j: CachedJournal = { ...entry, decryptionFailed: false };
+  const { ciphertext, iv, salt } = entry;
+  if (ciphertext && iv) {
+    try {
+      j.plaintext = await toPlaintext(
+        await decryptEntry({ ciphertext, iv, salt })
+      );
+    } catch (err) {
+      // Don't let one bad journal block the app: flag it and report it once
+      // the rest is loaded (see reportDecryptionFailures).
+      console.error(`Unable to decrypt journal ${j.id}`, err);
+      j.decryptionFailed = true;
+      j.plaintext = "";
     }
-    if (cache === currentCache) journalStore.setItem(j.id, j);
-    await processJournal(j as CachedJournal, cache);
   }
+  if (cache !== currentCache) return;
 
-  if (nextCursor) {
-    return getJournals(cache, nextCursor);
-  }
+  removeJournal(j.id, cache);
+  cache.journalsById[j.id] = j;
+  if (j.status !== "ACTIVE") return;
 
-  cache.ts = ts;
-  store.dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  if (cache === currentCache) {
-    await journalStore.setItem("ts", ts);
-    reportDecryptionFailures();
+  journalIndex.add(j.id, j.plaintext || "");
+  if (j.prompt) {
+    journalIndex.append(j.id, j.prompt.text);
+    (cache.journalsByPromptId[j.prompt.id] ??= new Set()).add(j.id);
   }
-  return cache;
 }
 
 // IDs of undecryptable journals the user has already been told about,
-// so a later sync doesn't open the same notice again.
+// so a later change doesn't open the same notice again.
 const reportedFailures = new Set<string>();
 
 function reportDecryptionFailures() {
+  // Without a key for an entry, the password was changed elsewhere, and the
+  // app asks for the new one.
   const encrypted = Object.values(currentCache.journalsById).filter(
-    (j) => j.ciphertext && j.iv && j.status !== JournalStatus.DELETED
+    (j) => j.ciphertext && j.iv && hasKeyFor(j.salt)
   );
   const failed = encrypted.filter((j) => j.decryptionFailed);
   if (failed.length === 0) return;
@@ -219,6 +199,6 @@ function reportDecryptionFailures() {
 
 export function getUndecryptableJournals() {
   return Object.values(currentCache.journalsById).filter(
-    (j) => j.decryptionFailed && j.status !== JournalStatus.DELETED
+    (j) => j.decryptionFailed
   );
 }

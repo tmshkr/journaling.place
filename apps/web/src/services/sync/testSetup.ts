@@ -6,7 +6,7 @@
 import type { SyncEntry } from "common/sync/schemas.ts";
 import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import { deriveKey, encrypt } from "../cipher";
+import { encrypt } from "../cipher";
 import * as keyring from "../keyring";
 import {
   type JournalDatabase,
@@ -16,18 +16,9 @@ import {
 import { type Connection, FakeServer } from "./fakeServer";
 import { cryptoItems } from "./memoryStorage";
 import { startReplication } from "./replication";
+import { base64, type Key, makeCurrent, newKey } from "./testKeys";
 
-export const base64 = (bytes: ArrayBuffer | Uint8Array) =>
-  Buffer.from(bytes as Uint8Array).toString("base64");
-
-export async function newKey(password: string) {
-  const saltBytes = crypto.getRandomValues(new Uint8Array(16));
-  const key = await deriveKey(password, saltBytes);
-  return { key, saltBytes, salt: base64(saltBytes) };
-}
-export type Key = Awaited<ReturnType<typeof newKey>>;
-export const makeCurrent = ({ key, saltBytes }: Key) =>
-  keyring.saveKey(key, saltBytes);
+export * from "./testKeys";
 
 export let ids = 0;
 export const newId = () => (++ids).toString(16).padStart(24, "0");
@@ -214,22 +205,6 @@ export const until = (check: () => unknown) =>
   vi.waitFor(check, { interval: 5, timeout: 4000 });
 export const untilClean = (db: JournalDatabase) =>
   until(async () => expect(await dirtyIds(db)).toEqual([]));
-
-/** A promise to wait at, and the function that lets everyone through. */
-export function gate() {
-  let open = () => {};
-  const opened = new Promise<void>((resolve) => (open = resolve));
-  let reach = () => {};
-  const reached = new Promise<void>((resolve) => (reach = resolve));
-  return {
-    open,
-    reached,
-    wait() {
-      reach();
-      return opened;
-    },
-  };
-}
 
 export type StorageMethod = "query" | "findDocumentsById" | "bulkWrite";
 

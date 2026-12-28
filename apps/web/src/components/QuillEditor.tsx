@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Quill, { Parchment } from "quill";
 import QuillMarkdown from "quilljs-markdown";
-import { useQueryClient } from "react-query";
+import { useQuery } from "react-query";
 import {
   CalendarIcon,
   ArchiveBoxIcon,
@@ -14,13 +14,10 @@ import "quill/dist/quill.core.css";
 import "quill/dist/quill.snow.css";
 
 import { setLoading } from "src/store/loading";
-import { createAutosave } from "src/services/autosave";
-import { encrypt, decrypt } from "src/services/crypto";
+import { type EntryState, openEntry } from "src/services/entryEditing";
+import type { JournalCache } from "src/services/journal";
+import { restoreEntry, trashEntry } from "src/services/sync/entries";
 import dayjs from "src/lib/dayjs";
-import { rpc } from "src/services/rpc";
-
-import { setNetworkStatus, NetworkStatus } from "src/store/network";
-import { JournalStatus } from "@prisma/client";
 
 import { OtherEntries } from "./OtherEntries";
 import { FollowUpQuestion } from "./FollowUpQuestion";
@@ -34,11 +31,17 @@ Quill.register(
   }),
 );
 
+const Delta = Quill.import("delta");
+
 export default function QuillEditor(props) {
-  const queryClient = useQueryClient();
   const { user, prompt, router, loading, dispatch, modal } = props;
-  const [journal, setJournal] = useState(props.journal);
-  const [undecryptable, setUndecryptable] = useState(false);
+  const { data: cache } = useQuery<JournalCache>({ queryKey: "journal" });
+  const [entryId, setEntryId] = useState<string | undefined>(props.journal?.id);
+  const [entryState, setEntryState] = useState<EntryState>("loading");
+  const [saveFailed, setSaveFailed] = useState(false);
+  const entryRef = useRef<ReturnType<typeof openEntry> | null>(null);
+  // Undefined for a new entry until it's saved.
+  const journal = entryId ? cache?.journalsById[entryId] : undefined;
 
   const quillRef: any = useRef(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -66,7 +69,7 @@ export default function QuillEditor(props) {
     if (!modal.isVisible) {
       quillRef.current.focus();
     }
-  }, [user, router, journal, prompt, modal]);
+  }, [user, router, prompt, modal]);
 
   // Updated in an effect, not while rendering, so that the last save of an
   // entry still sees that entry's prompt.
@@ -78,86 +81,62 @@ export default function QuillEditor(props) {
   // the user has moved on to another one.
   useEffect(() => {
     const quill: Quill = quillRef.current;
-    let isOpen = true;
-    let journalId: string | undefined = props.journal?.id;
+    let isShowing = false;
 
-    const autosave = createAutosave({
-      read: () => ({
-        contents: JSON.stringify(quill.getContents()),
-        promptId: promptRef.current?.id,
-      }),
-      save: async ({ contents, promptId }) => {
-        dispatch(setNetworkStatus(NetworkStatus.pending));
-        try {
-          if (journalId) {
-            await updateEntry(journalId, contents);
-          } else {
-            journalId = await createEntry(contents, promptId);
-          }
-        } catch (err) {
-          console.error(err);
-          dispatch(setNetworkStatus(NetworkStatus.failed));
-          return;
-        }
-        dispatch(setNetworkStatus(NetworkStatus.succeeded));
-
-        if (isOpen) {
-          const now = new Date();
-          setJournal((current) => ({
-            createdAt: now,
-            ...current,
-            id: journalId,
-            updatedAt: now,
-          }));
-        } else {
-          // The next page may have loaded the entries before this save.
-          queryClient.invalidateQueries("journal", undefined, {
-            cancelRefetch: true,
-          });
-        }
-      },
-    });
-
-    quill.enable();
-    setUndecryptable(false);
+    const existingId: string | null = props.journal?.id ?? null;
+    // Typing before the text is there would be lost.
+    quill.enable(!existingId);
     quill.setText("");
-    setJournal(props.journal);
+    setSaveFailed(false);
 
-    // Autosave starts once the entry is loaded, and never for one we couldn't
-    // decrypt: its ciphertext is the only copy of the entry.
-    if (props.journal?.id) {
-      decrypt(props.journal.ciphertext, props.journal.iv).then(
-        (decrypted) => {
-          if (!isOpen) return;
-          showContents(quill, decrypted);
-          quill.on("text-change", autosave.schedule);
+    const entry = openEntry({
+      id: existingId,
+      readEditor: () => ({
+        plaintext: JSON.stringify(quill.getContents()),
+        prompt: promptRef.current && {
+          id: promptRef.current.id,
+          text: promptRef.current.text,
         },
-        (err) => {
-          if (!isOpen) return;
-          console.error(`Unable to decrypt journal ${props.journal.id}`, err);
-          quill.disable();
-          setUndecryptable(true);
-        },
-      );
-    } else {
-      quill.on("text-change", autosave.schedule);
-    }
+      }),
+      showInEditor(plaintext) {
+        isShowing = true;
+        showContents(quill, plaintext);
+        isShowing = false;
+      },
+      onStateChange(state) {
+        setEntryState(state);
+        quill.enable(state === "editable");
+        // Unless the user is in a dialog or the search box by now.
+        const hasFocus = document.activeElement !== document.body;
+        if (state === "editable" && !hasFocus) quill.focus();
+      },
+      onSaved: () => setSaveFailed(false),
+      onSaveFailed: () => setSaveFailed(true),
+    });
+    entryRef.current = entry;
+    setEntryId(entry.id);
+    setEntryState(existingId ? "loading" : "editable");
+
+    const onTextChange = () => {
+      if (!isShowing) entry.edited();
+    };
+    quill.on("text-change", onTextChange);
 
     return () => {
-      isOpen = false;
-      quill.off("text-change", autosave.schedule);
-      autosave.saveNow();
+      quill.off("text-change", onTextChange);
+      entry.close();
     };
   }, [router]);
 
+  // The entry may have changed on another device or in another tab.
   useEffect(() => {
-    queryClient.prefetchQuery({ queryKey: "journal", staleTime: 1000 });
-  }, [journal]);
+    entryRef.current?.refresh();
+  }, [cache]);
 
   return (
     <>
       <Tooltip id="tooltip" className="entry-tooltip" />
-      {undecryptable && (
+      {entryState === "undecryptable" && (
         <div className="column mb-3">
           <p
             data-test="editor-decryption-error"
@@ -166,6 +145,18 @@ export default function QuillEditor(props) {
             This entry couldn&apos;t be decrypted with your current password, so
             it can&apos;t be shown or edited. It may have been encrypted with an
             earlier password.
+          </p>
+        </div>
+      )}
+      {(entryState === "deleted" || saveFailed) && (
+        <div className="column mb-3">
+          <p
+            role="alert"
+            className="rounded-page bg-paper-shade p-4 text-sm text-error"
+          >
+            {entryState === "deleted"
+              ? "This entry was permanently deleted, so it can't be edited any more."
+              : "Your latest changes couldn't be saved on this device. Keep this page open while it tries again."}
           </p>
         </div>
       )}
@@ -198,16 +189,14 @@ export default function QuillEditor(props) {
                 {dayjs(journal.updatedAt).format("MMM D h:mm A")}
               </p>
             </div>
-            {journal.status === JournalStatus.TRASHED ? (
+            {journal.status === "TRASHED" ? (
               <button
                 className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
                 data-tooltip-id="tooltip"
                 data-tooltip-html="Remove from Trash"
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
-                onClick={(e) => {
-                  removeFromTrash(journal, setJournal, dispatch);
-                }}
+                onClick={() => restoreEntry(journal.id)}
               >
                 <ArchiveBoxIcon className="w-5" />
               </button>
@@ -218,9 +207,7 @@ export default function QuillEditor(props) {
                 data-tooltip-html="Send to Trash"
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
-                onClick={(e) => {
-                  sendToTrash(journal, setJournal, dispatch);
-                }}
+                onClick={() => trashEntry(journal.id)}
               >
                 <ArchiveBoxXMarkIcon className="w-5" />
               </button>
@@ -228,7 +215,7 @@ export default function QuillEditor(props) {
           </div>
         )}
 
-        {!undecryptable && (
+        {entryState !== "undecryptable" && (
           // A new key for each page, so a question never outlives its entry.
           <FollowUpQuestion
             key={router.asPath}
@@ -305,56 +292,15 @@ function appendQuestion(quill: Quill, question: string) {
   quill.setSelection(quill.getLength() - 1, 0, "user");
 }
 
-async function createEntry(contents: string, promptId?: string) {
-  const { ciphertext, iv } = await encrypt(contents);
-  const { id } = await rpc.journal.createJournal({
-    promptId: promptId ? String(promptId) : undefined,
-    ciphertext: Buffer.from(ciphertext).toJSON(),
-    iv: Buffer.from(iv).toJSON(),
-  });
-  return id;
-}
-
-async function updateEntry(id: string, contents: string) {
-  const { ciphertext, iv } = await encrypt(contents);
-  await rpc.journal.updateJournal({
-    id,
-    ciphertext: Buffer.from(ciphertext).toJSON(),
-    iv: Buffer.from(iv).toJSON(),
-  });
-}
-
-function showContents(quill: Quill, decrypted: string) {
+/**
+ * Shows an entry's text. If there is an earlier version in the editor, only
+ * what differs is changed, which keeps the cursor where it was in the text.
+ */
+function showContents(quill: Quill, plaintext: string) {
   try {
-    quill.setContents(JSON.parse(decrypted));
+    const contents = new Delta(JSON.parse(plaintext));
+    quill.updateContents(quill.getContents().diff(contents));
   } catch (err) {
-    quill.setText(decrypted);
+    quill.setText(plaintext);
   }
-}
-
-async function sendToTrash(journal, setJournal, dispatch) {
-  dispatch(setNetworkStatus(NetworkStatus.pending));
-  await rpc.journal.updateJournalStatus({
-    id: journal.id,
-    status: JournalStatus.TRASHED,
-  });
-  dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  setJournal({
-    ...journal,
-    updatedAt: new Date(),
-    status: JournalStatus.TRASHED,
-  });
-}
-async function removeFromTrash(journal, setJournal, dispatch) {
-  dispatch(setNetworkStatus(NetworkStatus.pending));
-  await rpc.journal.updateJournalStatus({
-    id: journal.id,
-    status: JournalStatus.ACTIVE,
-  });
-  dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  setJournal({
-    ...journal,
-    updatedAt: new Date(),
-    status: JournalStatus.ACTIVE,
-  });
 }

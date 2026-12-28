@@ -45,6 +45,12 @@ export type RefusalReason =
   /** This device can't decrypt the entry, so it can't use the current key. */
   | "UNKNOWN_KEY";
 
+/** Something that this device has done for the account. */
+export interface Marker {
+  /** `loaded`: it has had every entry that was on the server. */
+  id: "loaded";
+}
+
 /** An entry whose last edit can't be synced. It stays `dirty` in `entries`. */
 export interface RefusedEntry {
   id: string;
@@ -60,6 +66,7 @@ export type JournalDatabase = RxDatabase<{
   setAside: RxCollection<SetAsideEntry>;
   sent: RxCollection<SentVersion>;
   refused: RxCollection<RefusedEntry>;
+  markers: RxCollection<Marker>;
 }>;
 
 const text = { type: "string" } as const;
@@ -110,6 +117,14 @@ const sentSchema: RxJsonSchema<SentVersion> = {
   required: ["id"],
 };
 
+const markerSchema: RxJsonSchema<Marker> = {
+  version: 0,
+  primaryKey: "id",
+  type: "object",
+  properties: { id: primaryKey },
+  required: ["id"],
+};
+
 const refusedSchema = {
   version: 0,
   primaryKey: "id",
@@ -138,6 +153,7 @@ export async function openDatabase(userId: string): Promise<JournalDatabase> {
     setAside: { schema: setAsideSchema },
     sent: { schema: sentSchema },
     refused: { schema: refusedSchema },
+    markers: { schema: markerSchema },
   });
   // RxDB only marks what is removed. Rows of `sent` come and go with every
   // save, and the others hold whole entries.

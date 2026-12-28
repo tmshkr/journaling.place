@@ -29,7 +29,11 @@ const toBase64 = (bytes: ArrayBuffer | Uint8Array) =>
 const fromBase64 = (text: string) =>
   new Uint8Array(Buffer.from(text, "base64"));
 
-async function addKey(salt: string, key: CryptoKey) {
+/**
+ * Stores a key without making it current. The password it was derived from must
+ * have been checked, because it replaces any key already stored for the salt.
+ */
+export async function addKey(salt: string, key: CryptoKey) {
   await cryptoStore.setItem(itemName(salt), key);
   keys.set(salt, key);
 }

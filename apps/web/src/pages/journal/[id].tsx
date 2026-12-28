@@ -22,9 +22,13 @@ export default function JournalPage() {
     };
   }, [journal]);
 
-  return journal ? (
-    <JournalView prompt={journal.prompt} journal={journal} />
-  ) : null;
+  if (journal) return <JournalView prompt={journal.prompt} journal={journal} />;
+  if (!data?.loaded) return null;
+  return (
+    <p className="column py-8 text-[15px] text-ink-muted">
+      This entry doesn&apos;t exist, or it was permanently deleted.
+    </p>
+  );
 }
 
 JournalPage.auth = true;

@@ -25,6 +25,8 @@ export function SearchResults({
     >
       {searchResults.map((key, index) => {
         const entry = cache.journalsById[key];
+        // Deleted, perhaps on another device, since the search.
+        if (!entry) return null;
         return (
           <Link
             key={`${key}#${index}`}

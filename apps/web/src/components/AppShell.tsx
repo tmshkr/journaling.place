@@ -1,6 +1,7 @@
 import { Fragment, useState, useEffect, useRef } from "react";
 import { Dialog, Transition } from "@headlessui/react";
 import {
+  ArrowDownOnSquareIcon,
   Bars3BottomLeftIcon,
   CloudIcon,
   FolderIcon,
@@ -17,7 +18,11 @@ import { clsx } from "clsx";
 import { useAppSelector } from "src/store";
 import { useSession } from "src/services/authClient";
 import { getPathRoot } from "src/utils/path";
-import { selectNetworkStatus, NetworkStatus } from "src/store/network";
+import {
+  NetworkStatus,
+  selectIsWaitingForServer,
+  selectNetworkStatus,
+} from "src/store/network";
 
 import { NotebookIcon } from "./NotebookIcon";
 import { SearchBar } from "./SearchBar";
@@ -30,9 +35,17 @@ import { logout } from "src/services/auth";
 
 import styles from "./AppShell.module.css";
 
+const statusLabels: Record<NetworkStatus, string> = {
+  idle: "Not synced yet",
+  pending: "Syncing",
+  succeeded: "Synced",
+  saved: "Saved on this device",
+  failed: "Couldn't sync",
+};
+
 export function AppShell({ children }) {
   const spinnerTimeoutRef: any = useRef(null);
-  const [statusIcon, setStatusIcon] = useState("idle");
+  const [statusIcon, setStatusIcon] = useState(NetworkStatus.idle);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [search, setSearch] = useState("");
@@ -40,6 +53,7 @@ export function AppShell({ children }) {
   const router = useRouter();
   const { user } = useSession();
   const networkStatus = useAppSelector(selectNetworkStatus);
+  const isWaitingForServer = useAppSelector(selectIsWaitingForServer);
 
   useEffect(() => {
     clearTimeout(spinnerTimeoutRef.current);
@@ -63,6 +77,13 @@ export function AppShell({ children }) {
     succeeded: (
       <CloudIcon
         data-test="network-succeeded"
+        className="h-[22px] w-[22px]"
+        aria-hidden="true"
+      />
+    ),
+    saved: (
+      <ArrowDownOnSquareIcon
+        data-test="network-saved"
         className="h-[22px] w-[22px]"
         aria-hidden="true"
       />
@@ -194,9 +215,10 @@ export function AppShell({ children }) {
             <button
               type="button"
               data-test="network-status"
+              title={statusLabels[statusIcon]}
+              aria-label={statusLabels[statusIcon]}
               className="grid h-11 w-11 flex-none place-items-center rounded-md"
             >
-              <span className="sr-only">View notifications</span>
               {statusIcons[statusIcon]}
             </button>
 
@@ -205,7 +227,17 @@ export function AppShell({ children }) {
             />
           </div>
 
-          <main className="shell-main flex flex-1 flex-col">{children}</main>
+          <main className="shell-main flex flex-1 flex-col">
+            {isWaitingForServer && (
+              <p
+                role="alert"
+                className="bg-paper-shade px-[22px] py-3 text-sm md:px-10"
+              >
+                Waiting for a connection to open your journal.
+              </p>
+            )}
+            {children}
+          </main>
           <FloatingActionButton />
         </div>
       </div>

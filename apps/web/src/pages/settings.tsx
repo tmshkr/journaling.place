@@ -9,7 +9,7 @@ import { useRouter } from "next/router";
 import { useSession } from "src/services/authClient";
 import { rpc } from "src/services/rpc";
 
-import { changePassword } from "src/services/crypto";
+import { changePassword, UnsyncedEntriesError } from "src/services/crypto";
 
 export enum SettingsStatus {
   READY = "READY",
@@ -51,6 +51,12 @@ export default function SettingsPage() {
           });
           setStatus(SettingsStatus.READY);
           setFocus("current_password");
+        } else if (err instanceof UnsyncedEntriesError) {
+          setError("new_password", {
+            message:
+              "Some of your entries haven't synced yet. Please try again once they have.",
+          });
+          setStatus(SettingsStatus.READY);
         } else {
           // The server saves nothing unless it can save everything, so the
           // old password still works and the user can simply try again.

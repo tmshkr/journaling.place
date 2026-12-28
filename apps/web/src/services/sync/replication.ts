@@ -37,6 +37,7 @@ import {
   type RefusalReason,
 } from "./database";
 import { Refusals } from "./refusals";
+import { setAside as keepSetAside } from "./setAside";
 
 /** The procedures of `rpc.sync` that the replication calls. */
 export type SyncApi = Pick<
@@ -523,16 +524,9 @@ async function replicate({
           : "nothing",
     });
     if (setAside) {
-      // Before RxDB replaces it, so that closing the tab can't lose it. This
-      // can run again for the same version, which has the same id.
-      const { _deleted, ...version } = setAside as Stored;
-      await db.setAside.insertIfNotExists({
-        id: `${version.id}:${version.contentId}`,
-        entryId: version.id,
-        entry: version,
-        reason: server.status === "DELETED" ? "deleted" : "edited",
-        createdAt: new Date().toISOString(),
-      });
+      // Before RxDB replaces it. This can run again for the same version.
+      const reason = server.status === "DELETED" ? "deleted" : "edited";
+      await keepSetAside(db, setAside, reason);
     }
     return {
       ...entry,

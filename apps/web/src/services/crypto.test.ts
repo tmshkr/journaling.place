@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as cipher from "./cipher";
-import { isKeySet, setKey } from "./crypto";
-import { journalIndex, sync } from "./journal";
+import {
+  changePassword,
+  isKeySet,
+  setKey,
+  UnsyncedEntriesError,
+} from "./crypto";
 import * as keyring from "./keyring";
 
 const mocks = vi.hoisted(() => {
@@ -23,38 +27,45 @@ const mocks = vi.hoisted(() => {
   };
   return {
     cryptoStore: createStore(),
-    journalStore: createStore(),
     session: { user: null as any },
     refreshSession: vi.fn(),
     dispatch: vi.fn(),
-    fetchQuery: vi.fn(),
-    getJournals: vi.fn(),
+    resetRpc: vi.fn(async () => {}),
+    pull: vi.fn(),
+    updatePassword: vi.fn(),
+    account: {
+      startAccount: vi.fn(async (userId: string) => {}),
+      stopAccount: vi.fn(async () => {}),
+      pauseSyncing: vi.fn(async () => {}),
+      countUnsynced: vi.fn(async () => 0),
+    },
   };
 });
 
 vi.mock("src/services/localForage", () => ({
   cryptoStore: mocks.cryptoStore,
-  journalStore: mocks.journalStore,
 }));
 vi.mock("src/services/authClient", () => ({
   getSessionUser: () => mocks.session.user,
   refreshSession: mocks.refreshSession,
 }));
 vi.mock("src/services/rpc", () => ({
-  rpc: { journal: { getJournals: mocks.getJournals } },
-  resetRpc: vi.fn(),
+  rpc: {
+    sync: { pull: mocks.pull },
+    user: { updatePassword: mocks.updatePassword },
+  },
+  resetRpc: mocks.resetRpc,
 }));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
-vi.mock("src/pages/_app", () => ({
-  queryClient: { fetchQuery: mocks.fetchQuery, cancelQueries: vi.fn() },
-}));
-vi.mock("quill", () => ({ default: class {} }));
+vi.mock("src/services/sync/account", () => mocks.account);
 
-const { cryptoStore, journalStore, session } = mocks;
+const { cryptoStore, session } = mocks;
+const { startAccount, stopAccount } = mocks.account;
 
 const newSalt = () => crypto.getRandomValues(new Uint8Array(16));
 const base64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 const userWithSalt = (salt: Uint8Array) => ({
+  id: "user",
   salt: Buffer.from(salt).toJSON(),
 });
 
@@ -65,44 +76,32 @@ async function storeKey(password: string) {
   return salt;
 }
 
-/** Caches an entry encrypted with the current key, and loads it. */
-async function cacheEntry(text: string) {
-  const { ciphertext, iv } = await cipher.encrypt(
-    text,
-    keyring.getCurrentKey()!.key
-  );
-  journalStore.items.set("entry", {
-    id: "entry",
-    status: "ACTIVE",
-    prompt: null,
-    ciphertext,
-    iv,
-  });
-  journalStore.items.set("ts", 1000);
-  await sync();
-  expect(journalIndex.search(text)).toEqual(["entry"]);
-}
-
 const passwordIsAskedFor = () =>
   mocks.dispatch.mock.calls.some(
     ([{ payload }]) => payload?.name === "PasswordInput"
   );
 
+/** Whether the app says that it waits for the server, or null if it never did. */
+const isWaiting = () =>
+  mocks.dispatch.mock.calls
+    .map(([action]) => action)
+    .filter(({ type }) => type === "network/setWaitingForServer")
+    .pop()?.payload ?? null;
+
 beforeEach(async () => {
   vi.clearAllMocks();
-  vi.stubGlobal("document", { createElement: () => ({}) });
-  mocks.getJournals.mockResolvedValue({ journals: [], ts: 2000 });
+  const window = Object.assign(new EventTarget(), { crypto });
+  vi.stubGlobal("window", window);
   mocks.refreshSession.mockResolvedValue(true);
   keyring.forgetKeys();
   cryptoStore.items.clear();
-  await sync({ reset: true });
-  journalStore.items.clear();
+  // Its entries were the last ones opened, whatever the test before did.
+  session.user = userWithSalt(newSalt());
 });
 
 describe("setKey", () => {
   it("uses the stored key when the salt is the server's, writing nothing", async () => {
     const salt = await storeKey("password");
-    await cacheEntry("kept");
     session.user = userWithSalt(salt);
     keyring.forgetKeys();
     cryptoStore.setItem.mockClear();
@@ -112,14 +111,12 @@ describe("setKey", () => {
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(cryptoStore.setItem).not.toHaveBeenCalled();
     expect(mocks.refreshSession).not.toHaveBeenCalled();
-    expect(mocks.fetchQuery).toHaveBeenCalled();
-    expect(journalStore.items.has("entry")).toBe(true);
+    expect(startAccount).toHaveBeenCalledWith("user");
   });
 
   it("refreshes a session that is older than the stored key", async () => {
     const oldSalt = await storeKey("old password");
     const salt = await storeKey("new password");
-    await cacheEntry("kept");
     session.user = userWithSalt(oldSalt);
     mocks.refreshSession.mockImplementation(async () => {
       session.user = userWithSalt(salt);
@@ -131,13 +128,11 @@ describe("setKey", () => {
 
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(cryptoStore.setItem).not.toHaveBeenCalled();
-    expect(journalStore.items.has("entry")).toBe(true);
   });
 
-  it("adopts a kept key for the server's salt, and clears the cache", async () => {
+  it("adopts a kept key for the server's salt", async () => {
     const serverSalt = await storeKey("server's password");
     await storeKey("password");
-    await cacheEntry("stale");
     session.user = userWithSalt(serverSalt);
     // The reload confirms that the session's salt, though older than the stored
     // one, is the server's.
@@ -148,19 +143,12 @@ describe("setKey", () => {
     expect(mocks.refreshSession).toHaveBeenCalled();
     expect(keyring.currentSalt()).toBe(base64(serverSalt));
     expect(cryptoStore.items.get("salt")).toEqual(serverSalt);
-    expect(journalStore.items).toEqual(new Map([["ts", 0]]));
-    expect(journalIndex.search("stale")).toEqual([]);
-    expect((await sync()).journalsById).toEqual({});
-    expect(mocks.getJournals).toHaveBeenLastCalledWith({
-      cursor: undefined,
-      ts: 0,
-    });
+    expect(startAccount).toHaveBeenCalledWith("user");
   });
 
   it("asks for the password when it has no key for the server's salt", async () => {
     await storeKey("password");
     const entry = await keyring.encryptEntry("written offline");
-    await cacheEntry("another account's");
     session.user = userWithSalt(newSalt());
 
     await setKey();
@@ -168,8 +156,6 @@ describe("setKey", () => {
     expect(passwordIsAskedFor()).toBe(true);
     expect(isKeySet()).toBe(false);
     await expect(keyring.decryptEntry(entry)).resolves.toBe("written offline");
-    expect(journalStore.items).toEqual(new Map([["ts", 0]]));
-    expect(journalIndex.search("another")).toEqual([]);
   });
 
   // Encrypting with it would save entries that nothing could decrypt after a
@@ -177,17 +163,14 @@ describe("setKey", () => {
   it("asks for a new password when the server has no salt for the stored key", async () => {
     await storeKey("another account's password");
     const entry = await keyring.encryptEntry("text");
-    await cacheEntry("another account's");
-    session.user = {};
+    session.user = { id: "user" };
 
     await setKey();
 
     expect(mocks.refreshSession).toHaveBeenCalled();
     expect(passwordIsAskedFor()).toBe(true);
     expect(isKeySet()).toBe(false);
-    expect(mocks.fetchQuery).not.toHaveBeenCalled();
-    expect(journalStore.items).toEqual(new Map([["ts", 0]]));
-    expect(journalIndex.search("another")).toEqual([]);
+    expect(startAccount).not.toHaveBeenCalled();
     await expect(keyring.decryptEntry(entry)).resolves.toBe("text");
   });
 
@@ -207,8 +190,7 @@ describe("setKey", () => {
 
   it("uses the stored key when a refresh supplies its salt", async () => {
     const salt = await storeKey("password");
-    await cacheEntry("kept");
-    session.user = {};
+    session.user = { id: "user" };
     mocks.refreshSession.mockImplementation(async () => {
       session.user = userWithSalt(salt);
       return true;
@@ -218,21 +200,154 @@ describe("setKey", () => {
 
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(passwordIsAskedFor()).toBe(false);
-    expect(journalStore.items.has("entry")).toBe(true);
   });
 
-  // A logout that raced with a sync can leave the last account's entries.
-  it("asks a new account for a password, and clears the cache", async () => {
-    journalStore.items.set("entry", { id: "entry" });
-    journalStore.items.set("ts", 1000);
-    session.user = {};
+  it("asks a new account for a password", async () => {
+    session.user = { id: "user" };
 
     await setKey();
 
     expect(passwordIsAskedFor()).toBe(true);
     expect(isKeySet()).toBe(false);
     expect(mocks.refreshSession).not.toHaveBeenCalled();
-    expect(journalStore.items).toEqual(new Map([["ts", 0]]));
+  });
+});
+
+describe("setKey, when the server says that the key is stale", () => {
+  it("reloads the session, though it has the salt of the stored key", async () => {
+    const oldSalt = await storeKey("password");
+    session.user = userWithSalt(oldSalt);
+    mocks.refreshSession.mockImplementation(async () => {
+      session.user = userWithSalt(newSalt());
+      return true;
+    });
+
+    await setKey({ isStale: true });
+
+    expect(passwordIsAskedFor()).toBe(true);
+    expect(isKeySet()).toBe(false);
+    // Checking the password needs a connection with the new session.
+    expect(mocks.resetRpc).toHaveBeenCalled();
+  });
+
+  it("goes on with a kept key", async () => {
+    const salt = await storeKey("new password");
+    const oldSalt = await storeKey("password");
+    session.user = userWithSalt(oldSalt);
+    mocks.refreshSession.mockImplementation(async () => {
+      session.user = userWithSalt(salt);
+      return true;
+    });
+
+    await setKey({ isStale: true });
+
+    expect(keyring.currentSalt()).toBe(base64(salt));
+    expect(startAccount).toHaveBeenCalledWith("user");
+  });
+});
+
+it("closes the last account's entries before another's key is used", async () => {
+  session.user = userWithSalt(await storeKey("password"));
+  await setKey();
+  expect(stopAccount).not.toHaveBeenCalled();
+
+  session.user = { id: "another", salt: null };
+  await setKey();
+  expect(stopAccount).toHaveBeenCalled();
+  expect(isKeySet()).toBe(false);
+});
+
+describe("changePassword", () => {
+  let salt: Uint8Array;
+  beforeEach(async () => {
+    salt = await storeKey("password");
+    session.user = userWithSalt(salt);
+    await setKey();
+    vi.clearAllMocks();
+  });
+
+  /** Serves these entries in pages, as the server does. */
+  async function serve(...texts: string[]) {
+    const entries = await Promise.all(
+      texts.map(async (text, i) => ({
+        ...(await keyring.encryptEntry(text)),
+        id: `entry${i}`,
+        status: "ACTIVE",
+      }))
+    );
+    mocks.pull.mockImplementation(async ({ after, limit }) => {
+      const page = entries.slice(after, after + limit);
+      return { entries: page, checkpoint: after + page.length };
+    });
+  }
+
+  it("sends every entry encrypted with the new key, and syncs again", async () => {
+    const texts = Array.from({ length: 45 }, (_, i) => `text ${i}`);
+    await serve(...texts);
+    mocks.updatePassword.mockImplementation(async (sent) => {
+      session.user = { id: "user", salt: sent.salt };
+    });
+
+    await changePassword("password", "new password");
+
+    const [sent] = mocks.updatePassword.mock.lastCall!;
+    const key = await cipher.deriveKey(
+      "new password",
+      new Uint8Array(sent.salt.data)
+    );
+    const decrypted = await Promise.all(
+      sent.journals.map(({ ciphertext, iv }) =>
+        cipher.decrypt(
+          new Uint8Array(ciphertext.data).buffer,
+          new Uint8Array(iv.data),
+          key
+        )
+      )
+    );
+    expect(decrypted).toEqual(texts);
+    expect(keyring.currentSalt()).toBe(
+      Buffer.from(sent.salt.data).toString("base64")
+    );
+    expect(startAccount).toHaveBeenLastCalledWith("user");
+  });
+
+  it("refuses while an edit isn't synced", async () => {
+    mocks.account.countUnsynced.mockResolvedValueOnce(1);
+    await expect(
+      changePassword("password", "new password")
+    ).rejects.toBeInstanceOf(UnsyncedEntriesError);
+    expect(mocks.updatePassword).not.toHaveBeenCalled();
+    expect(mocks.account.pauseSyncing).not.toHaveBeenCalled();
+  });
+
+  it("refuses the wrong password", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    await expect(changePassword("wrong", "new password")).rejects.toThrow(
+      "Incorrect password"
+    );
+  });
+
+  it("goes on with the old key when the server refuses", async () => {
+    await serve("text");
+    mocks.updatePassword.mockRejectedValue(new Error("refused"));
+    await expect(changePassword("password", "new password")).rejects.toThrow(
+      "refused"
+    );
+    expect(keyring.currentSalt()).toBe(base64(salt));
+    expect(startAccount).toHaveBeenLastCalledWith("user");
+  });
+
+  // The server has the new salt then, and nothing else could derive its key
+  // without asking for the password.
+  it("keeps the new key when the reply is lost", async () => {
+    await serve("text");
+    let sentSalt = "";
+    mocks.updatePassword.mockImplementation(async (sent) => {
+      sentSalt = Buffer.from(sent.salt.data).toString("base64");
+      throw new Error("lost");
+    });
+    await expect(changePassword("password", "new password")).rejects.toThrow();
+    expect(keyring.hasKeyFor(sentSalt)).toBe(true);
   });
 });
 
@@ -245,13 +360,9 @@ describe("setKey, when the session can't be refreshed", () => {
   beforeEach(async () => {
     oldSalt = await storeKey("old password");
     salt = await storeKey("new password");
-    await cacheEntry("kept");
     session.user = userWithSalt(oldSalt);
     mocks.refreshSession.mockResolvedValue(false);
     cryptoStore.setItem.mockClear();
-    journalStore.setItem.mockClear();
-    // Loading the cached entry reported the network status.
-    mocks.dispatch.mockClear();
     vi.useFakeTimers();
   });
 
@@ -266,13 +377,10 @@ describe("setKey, when the session can't be refreshed", () => {
   function expectNothingDecided() {
     expect(isKeySet()).toBe(false);
     expect(cryptoStore.setItem).not.toHaveBeenCalled();
-    expect(journalStore.setItem).not.toHaveBeenCalled();
-    expect(journalStore.items.has("entry")).toBe(true);
-    expect(journalIndex.search("kept")).toEqual(["entry"]);
     expect(keyring.hasKeyFor(base64(oldSalt))).toBe(true);
     expect(keyring.hasKeyFor(base64(salt))).toBe(true);
-    expect(mocks.dispatch).not.toHaveBeenCalled();
-    expect(mocks.fetchQuery).not.toHaveBeenCalled();
+    expect(passwordIsAskedFor()).toBe(false);
+    expect(startAccount).not.toHaveBeenCalled();
   }
 
   it("changes nothing, and waits twice as long after each failure", async () => {
@@ -281,6 +389,7 @@ describe("setKey, when the session can't be refreshed", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
     expectNothingDecided();
+    expect(isWaiting()).toBe(true);
 
     let calls = 1;
     for (const delay of [1, 2, 4, 8, 16, 30, 30]) {
@@ -294,6 +403,18 @@ describe("setKey, when the session can't be refreshed", () => {
     recover();
     await vi.advanceTimersByTimeAsync(30_000);
     await call;
+    expect(isWaiting()).toBe(false);
+  });
+
+  it("tries again as soon as the browser is online", async () => {
+    const call = setKey();
+    await vi.advanceTimersByTimeAsync(20_000);
+    const calls = mocks.refreshSession.mock.calls.length;
+    recover();
+    window.dispatchEvent(new Event("online"));
+    await call;
+    expect(mocks.refreshSession).toHaveBeenCalledTimes(calls + 1);
+    expect(keyring.currentSalt()).toBe(base64(salt));
   });
 
   it("adopts the other tab's key once a refresh succeeds", async () => {
@@ -305,8 +426,7 @@ describe("setKey, when the session can't be refreshed", () => {
 
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(cryptoStore.setItem).not.toHaveBeenCalled();
-    expect(journalStore.items.has("entry")).toBe(true);
-    expect(mocks.fetchQuery).toHaveBeenCalledTimes(1);
+    expect(startAccount).toHaveBeenCalledTimes(1);
   });
 
   it("stops retrying once the user is signed out", async () => {
@@ -316,6 +436,7 @@ describe("setKey, when the session can't be refreshed", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     await call;
 
+    expect(isWaiting()).toBe(false);
     expect(mocks.refreshSession).toHaveBeenCalledTimes(1);
     expectNothingDecided();
   });
@@ -334,7 +455,7 @@ describe("setKey, when the session can't be refreshed", () => {
     await Promise.all([first, second]);
 
     expect(mocks.refreshSession).toHaveBeenCalledTimes(3);
-    expect(mocks.fetchQuery).toHaveBeenCalledTimes(1);
+    expect(startAccount).toHaveBeenCalledTimes(1);
   });
 
   it("drops the answer of a call that a newer one has overtaken", async () => {
@@ -353,6 +474,6 @@ describe("setKey, when the session can't be refreshed", () => {
 
     expect(keyring.currentSalt()).toBe(base64(salt));
     expect(cryptoStore.setItem).not.toHaveBeenCalled();
-    expect(mocks.fetchQuery).toHaveBeenCalledTimes(1);
+    expect(startAccount).toHaveBeenCalledTimes(1);
   });
 });

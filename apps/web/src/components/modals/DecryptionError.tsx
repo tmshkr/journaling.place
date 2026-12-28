@@ -1,10 +1,9 @@
 import { Dialog } from "@headlessui/react";
-import { cryptoStore, journalStore } from "src/services/localForage";
+import { clearLocalData } from "src/services/auth";
 
 export function DecryptionError() {
-  const clearLocalData = async () => {
-    await cryptoStore.clear();
-    await journalStore.clear();
+  const clearAndReload = async () => {
+    await clearLocalData();
     window.location.reload();
   };
 
@@ -26,7 +25,7 @@ export function DecryptionError() {
           password.
         </p>
       </div>
-      <button type="button" onClick={clearLocalData} className="btn-primary">
+      <button type="button" onClick={clearAndReload} className="btn-primary">
         Clear Local Data
       </button>
     </>
