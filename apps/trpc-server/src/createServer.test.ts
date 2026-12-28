@@ -20,6 +20,17 @@ vi.mock("./session.ts", async (importOriginal) => ({
   getSession: vi.fn(),
 }));
 
+const unsubscribe = vi.hoisted(() => vi.fn());
+
+vi.mock("./sync/signals.ts", () => ({
+  createSignals: () => ({
+    subscribe: (_userId, listener) => {
+      listener(7);
+      return unsubscribe;
+    },
+  }),
+}));
+
 // These tests are about the connection, so writes go to a fake transaction in
 // which every entry is active. The writers have their own tests with MongoDB.
 vi.mock("./sync/userWrite.ts", () => ({
@@ -112,6 +123,17 @@ describe("/orpc", () => {
       new Promise((resolve) => setTimeout(() => resolve("open"), 100)),
     ]);
     await expect(outcome).resolves.toBe("open");
+  });
+
+  it("streams events until the client stops", async () => {
+    const events: { seq: number }[] = [];
+    for await (const event of await connect().sync.changes()) {
+      events.push(event);
+      break;
+    }
+
+    expect(events).toEqual([{ seq: 7 }]);
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalled());
   });
 
   it("rejects invalid input", async () => {

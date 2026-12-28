@@ -47,6 +47,7 @@ export function createMongoTest() {
 
   return {
     mongoClient,
+    prisma,
     users,
     journals,
 
