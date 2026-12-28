@@ -30,7 +30,6 @@
     "@prisma/client": "^5.5.2",
     "@types/node": "^22.20.8",
     "@vercel/ncc": "^0.38.1",
-    "axios": "^1.6.0",
     "dayjs": "^1.11.10",
     "eslint": "8.52.0",
     "eslint-config-custom": "workspace:*",
