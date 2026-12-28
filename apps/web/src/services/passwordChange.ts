@@ -5,24 +5,36 @@
 // to this device.
 import { ORPCError } from "@orpc/client";
 import type { SyncEntry } from "common/sync/schemas.ts";
-import { getSessionUser, refreshSession } from "src/services/authClient";
+import { getSessionUser } from "src/services/authClient";
 import * as cipher from "src/services/cipher";
 import { setKey, testPassword, unlockAgain } from "src/services/crypto";
 import {
   addPendingKey,
   currentSalt,
   decryptEntry,
-  discardPendingKey,
-  forgetPendingChange,
-  listPendingChanges,
+  discardKey,
+  listChanges,
+  type PasswordChange,
+  removeChange,
+  saveChange,
+  updateChange,
 } from "src/services/keyring";
+import {
+  refreshServerSalt,
+  writeChanges,
+} from "src/services/passwordChangeRecords";
 import { isTooLarge } from "src/services/passwordChangeSize";
-import { followPendingChanges } from "src/services/pendingChanges";
 import { onConnectionChange, resetRpc, rpc } from "src/services/rpc";
+import { getServerSalt } from "src/services/serverSalt";
 import type { PendingEdits } from "src/services/sync/account";
 import { hasUnsaved } from "src/services/unsaved";
 import { store } from "src/store";
-import { type PasswordChange, setPasswordChange } from "src/store/passwordChange";
+import {
+  type ChangeStep,
+  endRunning,
+  noteLostConnection,
+  setRunning,
+} from "src/store/passwordChange";
 import { waitOrOnline } from "src/utils/waitOrOnline";
 
 // It brings RxDB along, which the settings page can do without until then.
@@ -33,48 +45,36 @@ const POLL_TIME = 250;
 const MAX_ATTEMPTS = 3;
 const PULL_PAGE = 20;
 
-interface ErrorDetails {
-  status?: PasswordChange["status"];
-  entryId?: string;
-}
-
-/**
- * The password wasn't changed, or, with the status "unknown", perhaps not. The
- * message tells the user why.
- */
+/** The password wasn't changed. The message tells the user why. */
 export class PasswordChangeError extends Error {
-  name = "PasswordChangeError";
-  /** What the app shows about it. */
-  outcome: PasswordChange;
+  /** The entry that the message is about. */
+  entryId?: string;
 
-  constructor(
-    message: string,
-    { status = "unchanged", entryId }: ErrorDetails = {}
-  ) {
+  constructor(message: string, { entryId }: { entryId?: string } = {}) {
     super(message);
-    this.outcome = { status, reason: message, entryId };
+    this.entryId = entryId;
   }
 }
 
-/** The password that has to be entered to change it is wrong. */
-export class IncorrectPasswordError extends Error {
+/** The old password is wrong, or can't be checked. The message says which. */
+export class OldPasswordError extends Error {}
+
+/** Another change was carried out. The message tells the user so. */
+export class ChangedElsewhereError extends Error {
   constructor() {
-    super("Incorrect password");
+    super("Your password had already been changed, so it wasn't changed again.");
   }
 }
 
-/** The server has another salt than the one that the change was based on. */
-class OtherSaltError extends PasswordChangeError {
-  constructor(public salt: string | null) {
-    super(
-      "Your password was already changed elsewhere, so it wasn't changed here.",
-      { status: "changedElsewhere" }
-    );
+/** The server may have changed the password, or may still do it. */
+class UncertainError extends Error {
+  constructor() {
+    super("It isn't certain whether the password was changed");
   }
 }
 
-const report = (change: PasswordChange | null) =>
-  store.dispatch(setPasswordChange(change));
+/** The server's entries aren't encrypted with the key that they should be. */
+class OtherSaltError extends Error {}
 
 /**
  * Changes the password: re-encrypts every entry with a new key and has the
@@ -82,56 +82,91 @@ const report = (change: PasswordChange | null) =>
  * is kept. If the reply is lost, this waits until the server says whether it
  * happened.
  *
- * The store has how far it is and how it ended, so that the app can show that
- * on every page.
+ * What becomes of it is stored with keyring.ts, for passwordNotices() to tell
+ * in every tab, and the store has how far it is.
  *
- * @throws IncorrectPasswordError if the old password is wrong.
- * @throws PasswordChangeError, with a message for the user, if the password
- *   wasn't changed, or if that isn't certain.
+ * @throws OldPasswordError or ChangedElsewhereError, whose messages aren't
+ *   among those notices, so the caller has to show them.
+ * @throws Another error if it wasn't changed, or if that isn't certain.
  */
 export async function changePassword(oldPassword: string, newPassword: string) {
-  const userId = getSessionUser()!.id;
-  report(null);
-  try {
-    await checkAndChange({ oldPassword, newPassword, userId });
-  } catch (error) {
-    // The connection may be fine, and only the session is over.
-    if (isUnauthorized(error)) await refreshSession();
-    const isSignedIn = getSessionUser()?.id === userId;
-    if (isSignedIn && !(error instanceof IncorrectPasswordError)) {
-      report(outcomeOf(error));
-    }
-    throw error;
-  }
-}
-
-function outcomeOf(error: unknown): PasswordChange {
-  if (error instanceof PasswordChangeError) return error.outcome;
-  console.error("Unable to change the password", (error as Error)?.name);
-  return { status: "unchanged", reason: "Something went wrong. Try again." };
-}
-
-interface ChangeOptions {
-  oldPassword: string;
-  newPassword: string;
-  userId: string;
-}
-
-async function checkAndChange({
-  oldPassword,
-  newPassword,
-  userId,
-}: ChangeOptions) {
-  const salt = currentSalt();
-  if (!salt) {
-    throw new PasswordChangeError(
+  const from = currentSalt();
+  if (!from) {
+    throw new OldPasswordError(
       "The app is still opening your journal. Try again in a moment."
     );
   }
-  if (!(await testPassword(oldPassword))) throw new IncorrectPasswordError();
-  await refuseWhilePending({ salt, userId });
+  const newSalt = window.crypto.getRandomValues(new Uint8Array(16));
+  const userId = getSessionUser()!.id;
+  const change: PasswordChange = { userId, from, salt: toBase64(newSalt) };
 
-  report({ status: "syncing" });
+  let isConnected = true;
+  function show(step: ChangeStep) {
+    store.dispatch(setRunning({ userId, salt: change.salt, step }));
+    if (!isConnected) store.dispatch(noteLostConnection());
+  }
+  const stopListening = onConnectionChange((connected) => {
+    isConnected = connected;
+    if (!connected) store.dispatch(noteLostConnection());
+  });
+
+  try {
+    show("checking");
+    if (!(await testPassword(oldPassword))) {
+      throw new OldPasswordError("Incorrect password");
+    }
+    await writeChanges(() => endEarlierNotices(change));
+    show("syncing");
+    const newKey = await cipher.deriveKey(newPassword, newSalt);
+    await syncAndReplace({ change, newKey, show });
+  } catch (error) {
+    // The connection may be fine, and only the session is over.
+    if (isUnauthorized(error)) await refreshServerSalt();
+    const isRefused = ![
+      OldPasswordError,
+      ChangedElsewhereError,
+      UncertainError,
+    ].some((type) => error instanceof type);
+    if (isRefused) await noteRefusal(change, error);
+    throw error;
+  } finally {
+    stopListening();
+    store.dispatch(endRunning(change.salt));
+  }
+}
+
+const isSignedIn = (userId: string) => getSessionUser()?.id === userId;
+
+async function endEarlierNotices({ userId, from }: PasswordChange) {
+  for (const { salt, refusal } of await listChanges(userId)) {
+    if (refusal) await removeChange(salt);
+    else if (salt === from) await updateChange(salt, { dismissed: "changed" });
+  }
+}
+
+function noteRefusal(change: PasswordChange, error: unknown) {
+  const isExplained = error instanceof PasswordChangeError;
+  if (!isExplained) {
+    console.error("Unable to change the password", (error as Error)?.name);
+  }
+  const refusal = isExplained
+    ? { reason: error.message, entryId: error.entryId }
+    : { reason: "Something went wrong. Try again." };
+  return writeChanges(async () => {
+    await saveChange({ ...change, refusal });
+    await discardKey(change.salt);
+  });
+}
+
+interface ReplaceOptions {
+  change: PasswordChange;
+  newKey: CryptoKey;
+  /** Shows the user how far it is. */
+  show(step: ChangeStep): void;
+}
+
+async function syncAndReplace(options: ReplaceOptions) {
+  const { userId } = options.change;
   const { countPendingEdits, pauseSyncing, startAccount } = await loadAccount();
   // It may still be opening.
   await startAccount(userId);
@@ -141,39 +176,19 @@ async function checkAndChange({
   await pauseSyncing();
   let isKeyStale = true;
   try {
-    await replacePassword({ salt, newPassword, userId });
-    // Now, because finding the key again can take a while.
-    report({ status: "changed" });
+    await replacePassword(options);
   } catch (error) {
-    isKeyStale = error instanceof OtherSaltError;
+    isKeyStale = error instanceof ChangedElsewhereError;
     throw error;
   } finally {
-    // Syncing goes on, whatever happened.
-    if (getSessionUser()) await (isKeyStale ? unlockAgain() : setKey());
+    // Syncing goes on, whatever happened. An error here says nothing about the
+    // change, so it must not be taken for a refusal.
+    if (isSignedIn(userId)) {
+      await (isKeyStale ? unlockAgain() : setKey()).catch((error) =>
+        console.error("Unable to find the current key", error?.name)
+      );
+    }
   }
-}
-
-/**
- * With two changes from the same salt under way, the user couldn't tell which
- * new password it is once one of them has happened.
- */
-async function refuseWhilePending({
-  salt,
-  userId,
-}: {
-  salt: string;
-  userId: string;
-}) {
-  const changes = await listPendingChanges(userId);
-  const unsettled = changes.filter(
-    ({ from, isSettled }) => from === salt && !isSettled
-  );
-  if (!unsettled.length) return;
-  followPendingChanges(unsettled);
-  throw new PasswordChangeError(
-    "It isn't known yet whether your last password change happened. Try again in a few minutes.",
-    { status: "unknown" }
-  );
 }
 
 /** Waits until the server has everything that was written on this device. */
@@ -217,50 +232,54 @@ function refusedEntryError({ id, reason }: PendingEdits["refused"][number]) {
   });
 }
 
-interface ReplaceOptions {
-  /** The salt of the current key. */
-  salt: string;
-  newPassword: string;
-  userId: string;
-}
-
-/** Returns once the server has the new salt, or throws if it hasn't. */
-async function replacePassword({ salt, newPassword, userId }: ReplaceOptions) {
-  const newSaltBytes = window.crypto.getRandomValues(new Uint8Array(16));
-  const newSalt = toBase64(newSaltBytes);
-  const newKey = await cipher.deriveKey(newPassword, newSaltBytes);
-
+/**
+ * Returns once the server has the new salt.
+ *
+ * @throws UncertainError if it may still get it.
+ */
+async function replacePassword({ change, newKey, show }: ReplaceOptions) {
+  const { userId, from, salt: newSalt } = change;
+  let isStored = false;
   // A request that got no answer could still be carried out later on.
   let mayStillHappen = false;
-  let checkpoint = 0;
 
   async function attempt() {
     // Or it would hide that it isn't known.
-    if (!mayStillHappen) report({ status: "encrypting" });
-    const pulled = await fetchEntries(salt);
-    checkpoint = pulled.checkpoint;
-    const entries = await reencrypt(pulled.entries, newKey);
-    if (isTooLarge(entries)) {
+    if (!mayStillHappen) show("encrypting");
+    const { entries, checkpoint } = await fetchEntries(from);
+    const reencrypted = await reencrypt(entries, newKey);
+    if (isTooLarge(reencrypted)) {
       throw new PasswordChangeError(
-        "Your journal is too large for its password to be changed. Nothing was changed."
+        "Your journal is too large for that. Delete entries that you don't need, from the Trash as well, and try again."
       );
     }
     // Before the server has the salt, so that every tab finds the key for it,
     // also after a reload.
-    await addPendingKey({
-      salt: newSalt,
-      key: newKey,
-      userId,
-      from: salt,
-      sentAt: Date.now(),
-    });
-    if (!mayStillHappen) report({ status: "sending" });
+    if (!isStored) await writeChanges(() => storeChange(change, newKey));
+    isStored = true;
+    if (!mayStillHappen) show("sending");
     try {
-      await send({ salt, newSalt, checkpoint, entries });
+      await rpc.sync.changePassword({
+        salt: from,
+        newSalt,
+        checkpoint,
+        entries: reencrypted,
+      });
     } catch (error) {
       if (!isRefusal(error)) mayStillHappen = true;
       throw error;
     }
+  }
+
+  /** Whether the server has the new salt after an attempt failed. */
+  async function hasHappened(error: unknown) {
+    if (mayStillHappen) show("unanswered");
+    const serverSalt = await askForSalt(userId);
+    // The connection keeps the session that it was opened with.
+    if (isUnauthorized(error)) resetRpc().catch(() => {});
+    if (serverSalt === newSalt) return true;
+    if (serverSalt !== from) throw new ChangedElsewhereError();
+    return false;
   }
 
   try {
@@ -268,56 +287,43 @@ async function replacePassword({ salt, newPassword, userId }: ReplaceOptions) {
       try {
         return await attempt();
       } catch (error) {
+        const isOutOfDate = reasonOf(error) === "OUT_OF_DATE";
+        const isUnclear =
+          mayStillHappen ||
+          error instanceof OtherSaltError ||
+          reasonOf(error) === "STALE_KEY";
         if (error instanceof PasswordChangeError) throw error;
-        const reason = reasonOf(error);
-        if (reason !== "OUT_OF_DATE") {
-          // An earlier attempt can cause STALE_KEY too.
-          if (!mayStillHappen && reason !== "STALE_KEY") throw error;
-          const serverSalt = await askForSalt({ after: checkpoint, userId });
-          if (serverSalt !== salt) throw new OtherSaltError(serverSalt);
-        }
+        if (!isOutOfDate && !isUnclear) throw error;
+        if (isUnclear && (await hasHappened(error))) return;
         if (attempts < MAX_ATTEMPTS) continue;
-        if (reason !== "OUT_OF_DATE") throw error;
+        if (!isOutOfDate) throw error;
         throw new PasswordChangeError(
           "Your entries keep changing. Try again when no other device is in use."
         );
       }
     }
   } catch (error) {
-    if (error instanceof OtherSaltError) {
-      // Perhaps by an earlier attempt.
-      if (error.salt === newSalt) return;
-      // The server refuses it from now on, but may have carried it out before
-      // that, and then another tab may use the key.
-      if (mayStillHappen) await forgetPendingChange(newSalt);
-      else await discardPendingKey(newSalt);
-      throw error;
-    }
-    if (!mayStillHappen) {
-      await discardPendingKey(newSalt);
-      throw error;
-    }
-    if (getSessionUser()?.id !== userId) throw error;
+    if (!mayStillHappen || error instanceof ChangedElsewhereError) throw error;
     console.error("Unable to change the password", (error as Error)?.name);
-    throw new PasswordChangeError(
-      "It isn't certain whether your password was changed. Remember both, the old one and the new one.",
-      { status: "unknown" }
-    );
+    throw new UncertainError();
   }
 }
 
-type ChangeInput = Parameters<typeof rpc.sync.changePassword>[0];
-
-/** Sends the change. Without a connection, the reply may never come. */
-async function send(input: ChangeInput) {
-  const stopListening = onConnectionChange((connected) => {
-    if (!connected) report({ status: "unknown" });
-  });
-  try {
-    await rpc.sync.changePassword(input);
-  } finally {
-    stopListening();
+/**
+ * Whichever of several changes from the same salt the server carries out first,
+ * it refuses the others. So the user has to be told that it may be any of them.
+ */
+async function storeChange(change: PasswordChange, key: CryptoKey) {
+  const others = (await listChanges(change.userId)).filter(
+    ({ from, refusal }) => from === change.from && !refusal
+  );
+  for (const { salt } of others) {
+    await updateChange(salt, { isOneOfSeveral: true });
   }
+  await addPendingKey(
+    others.length ? { ...change, isOneOfSeveral: true } : change,
+    key
+  );
 }
 
 /**
@@ -334,7 +340,7 @@ async function fetchEntries(salt: string) {
   let isLast = false;
   while (!isLast) {
     const page = await rpc.sync.pull({ after: checkpoint, limit: PULL_PAGE });
-    if (page.salt !== salt) throw new OtherSaltError(page.salt);
+    if (page.salt !== salt) throw new OtherSaltError();
     page.entries.forEach((entry) => entries.set(entry.id, entry));
     checkpoint = page.checkpoint;
     isLast = page.entries.length < PULL_PAGE;
@@ -371,31 +377,16 @@ async function reencrypt(entries: SyncEntry[], key: CryptoKey) {
 }
 
 /**
- * Asks the server for the salt until it answers, which decides whether a
- * password change happened. The app says that it isn't known meanwhile.
+ * Asks for the user's salt until there is an answer, which decides whether a
+ * password change happened. It asks with the session, because the API's answers
+ * don't say whose salt it is, and someone else may have signed in.
  */
-async function askForSalt({ after, userId }: { after: number; userId: string }) {
-  function requireSameUser() {
-    if (getSessionUser()?.id !== userId) {
-      throw new Error("The user has signed out");
-    }
-  }
-
-  report({ status: "unknown" });
+async function askForSalt(userId: string) {
   for (let delay = 1000; ; delay = Math.min(delay * 2, 30_000)) {
-    try {
-      return (await rpc.sync.pull({ after, limit: 1 })).salt;
-    } catch (error) {
-      console.error("Unable to ask for the salt", (error as Error)?.name);
-      if (isUnauthorized(error)) {
-        await refreshSession();
-        requireSameUser();
-        // The connection keeps the session that it was opened with.
-        resetRpc().catch(() => {});
-      }
-    }
+    const isFresh = await refreshServerSalt();
+    if (!isSignedIn(userId)) throw new Error("The user has signed out");
+    if (isFresh) return getServerSalt();
     await waitOrOnline(delay);
-    requireSameUser();
   }
 }
 

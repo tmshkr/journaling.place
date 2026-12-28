@@ -237,8 +237,21 @@ const notice = (page: Page) =>
   page.locator('[data-test="password-change-unknown"]');
 const success = (page: Page) =>
   page.locator('[data-test="update-password-success"]');
-const restoreConnection = (page: Page) =>
-  page.evaluate(() => (window as any).restoreConnection());
+const refused = (page: Page) =>
+  page.locator('[data-test="password-change-failed"]');
+
+// The page asks for its salt with the session, which isn't sent on the socket.
+const sessionUrl = "**/api/auth/get-session*";
+
+async function loseConnection(page: Page) {
+  await page.route(sessionUrl, (route) => route.abort());
+  await page.evaluate(() => (window as any).closeConnections());
+}
+
+async function restoreConnection(page: Page) {
+  await page.unroute(sessionUrl);
+  await page.evaluate(() => (window as any).restoreConnection());
+}
 
 /**
  * Has the server change the password without the page hearing of it, and leaves
@@ -270,12 +283,13 @@ for (const next of ["the connection is back", "the page is reloaded"]) {
     browser,
   }) => {
     const page = await changePasswordUnheard(browser, `lost ${Date.now()}`);
-    await page.evaluate(() => (window as any).closeConnections());
+    await loseConnection(page);
     await expect(notice(page)).toBeVisible();
     await expect(success(page)).toHaveCount(0);
 
-    if (next === "the page is reloaded") await page.reload();
-    else await restoreConnection(page);
+    await (next === "the page is reloaded"
+      ? page.unroute(sessionUrl).then(() => page.reload())
+      : restoreConnection(page));
     await expect(success(page)).toBeVisible({ timeout: 15_000 });
     await expect(notice(page)).toHaveCount(0);
     await expectWorksWithNewKey(page);
@@ -296,7 +310,7 @@ test("whoever leaves the settings before the reply still hears how the password 
 }) => {
   const page = await changePasswordUnheard(browser, `left ${Date.now()}`);
   await navigate(page, "/journal");
-  await page.evaluate(() => (window as any).closeConnections());
+  await loseConnection(page);
   await expect(notice(page)).toBeVisible();
 
   await restoreConnection(page);
@@ -321,4 +335,70 @@ test("going offline before the reply tells at once that the password change isn'
   await page.context().setOffline(false);
   await restoreConnection(page);
   await expect(success(page)).toBeVisible({ timeout: 15_000 });
+});
+
+/** Tries to change the password in a tab without a connection. */
+async function beRefused(page: Page) {
+  await goToSettings(page);
+  await page.context().setOffline(true);
+  await submitPasswordChange(page);
+  await expect(refused(page)).toBeVisible();
+  await page.context().setOffline(false);
+}
+
+test("a tab hears how its password change ended though another tab found out", async ({
+  browser,
+}) => {
+  // The first one is the one that syncs, so it finds the new key.
+  const first = await openDevice(browser);
+  await expect(status(first, "succeeded")).toBeVisible();
+  const second = await first.context().newPage();
+  await loseReplyToChange(second);
+  await second.goto("/settings");
+  await expect(status(second, "succeeded")).toBeVisible();
+
+  const oldSalt = await getSalt();
+  await submitPasswordChange(second);
+  await expect.poll(getSalt).not.toBe(oldSalt);
+  await expect(success(first)).toBeVisible();
+  await loseConnection(second);
+  await restoreConnection(second);
+  await expect(success(second)).toBeVisible({ timeout: 15_000 });
+  await second.reload();
+  await expect(success(second)).toBeVisible();
+
+  await first.click('[data-test="dismiss-password-change"]');
+  await expect(success(first)).toHaveCount(0);
+  await expect(success(second)).toHaveCount(0);
+  await second.reload();
+  await expect(status(second, "succeeded")).toBeVisible();
+  await expect(success(second)).toHaveCount(0);
+});
+
+test("a tab stops saying that the old password is valid once another tab changes it", async ({
+  browser,
+}) => {
+  const first = await openDevice(browser);
+  const second = await first.context().newPage();
+  await second.goto("/journal");
+  await expect(status(second, "succeeded")).toBeVisible();
+  await beRefused(second);
+  await goToSettings(first);
+  await expect(status(first, "succeeded")).toBeVisible();
+  await changePassword(first);
+  await expect(refused(second)).toHaveCount(0);
+  await expect(success(second)).toBeVisible();
+});
+
+test("a device stops saying that the old password is valid once another device changes it", async ({
+  browser,
+}) => {
+  const one = await openDevice(browser);
+  const other = await openDevice(browser);
+  await beRefused(one);
+  await goToSettings(other);
+  await changePassword(other);
+  await enterJournalPassword(one);
+  await expect(refused(one)).toHaveCount(0);
+  await expect(success(one)).toHaveCount(0);
 });

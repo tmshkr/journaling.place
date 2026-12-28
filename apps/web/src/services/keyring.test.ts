@@ -357,13 +357,7 @@ describe("keyring", () => {
       const key = await deriveKey("new password", bytes);
       vi.resetModules();
       const otherTab = await import("./keyring");
-      await otherTab.addPendingKey({
-        key,
-        salt,
-        userId: "user",
-        from: current,
-        sentAt: 1,
-      });
+      await otherTab.addPendingKey({ salt, userId: "user", from: current }, key);
     });
 
     it("isn't dropped, or taken for one that this tab knows", async () => {
@@ -373,7 +367,7 @@ describe("keyring", () => {
       expect(keyring.hasKeyFor(salt)).toBe(false);
     });
 
-    it("is an ordinary key once it's adopted", async () => {
+    it("stays, also once it's adopted, until the change is removed", async () => {
       await expect(keyring.adoptKeyFor(salt)).resolves.toBe(true);
       expect(keyring.currentSalt()).toBe(salt);
       await keyring.dropUnusedKeys(new Set());
@@ -381,29 +375,24 @@ describe("keyring", () => {
 
       await usePassword("later password");
       await keyring.dropUnusedKeys(new Set());
-      expect(items.has(`keyring:${salt}`)).toBe(false);
-    });
-
-    it("is listed for the user who asked for the change", async () => {
-      const change = { salt, userId: "user", from: current, sentAt: 1 };
-      expect(await keyring.listPendingChanges("user")).toEqual([change]);
-      expect(await keyring.listPendingChanges("another")).toEqual([]);
-    });
-
-    it("is an ordinary key once the change is forgotten", async () => {
-      await keyring.forgetPendingChange(salt);
-      expect(await keyring.listPendingChanges("user")).toEqual([]);
-      await keyring.dropUnusedKeys(new Set([salt]));
       expect(items.has(`keyring:${salt}`)).toBe(true);
+      await keyring.removeChange(salt);
       await keyring.dropUnusedKeys(new Set());
       expect(items.has(`keyring:${salt}`)).toBe(false);
     });
 
-    it("can be discarded, leaving nothing behind", async () => {
-      await keyring.discardPendingKey(salt);
-      expect([...items.keys()].filter((name) => name.includes(salt))).toEqual(
-        []
-      );
+    it("is listed for the user who asked for the change", async () => {
+      const change = { salt, userId: "user", from: current };
+      expect(await keyring.listChanges("user")).toEqual([change]);
+      expect(await keyring.listChanges("another")).toEqual([]);
+    });
+
+    it("can be discarded, and the change isn't stored again once removed", async () => {
+      await keyring.discardKey(salt);
+      expect(items.has(`keyring:${salt}`)).toBe(false);
+      await keyring.removeChange(salt);
+      await keyring.updateChange(salt, { dismissed: "unknown" });
+      expect(await keyring.listChanges("user")).toEqual([]);
     });
   });
 

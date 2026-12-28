@@ -15,7 +15,9 @@ export async function submitPasswordChange(page: Page) {
 /** Changes the password on the settings page, and waits until that is done. */
 export async function changePassword(page: Page) {
   // Or the one about an earlier change would be taken for this one's.
-  const dismiss = page.locator('[data-test="dismiss-password-change"]');
+  const dismiss = page
+    .locator('[data-test="dismiss-password-change"]')
+    .first();
   if (await dismiss.isVisible()) await dismiss.click();
   await submitPasswordChange(page);
   await page.waitForSelector('[data-test="update-password-success"]');

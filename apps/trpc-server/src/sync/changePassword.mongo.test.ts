@@ -342,6 +342,38 @@ describe("sync.changePassword", () => {
     }
   });
 
+  it("carries out one of two changes from the same salt, and refuses the other as STALE_KEY", async () => {
+    for (let run = 0; run < 20; run++) {
+      const { user, client, checkpoint, active, trashed } = await account();
+      const salts = [2, 3].map((fill) =>
+        Buffer.alloc(16, fill).toString("base64"),
+      );
+      const change = (newSalt: string) =>
+        client.sync.changePassword({
+          salt,
+          newSalt,
+          checkpoint,
+          entries: [active._id, trashed._id].map(reencrypted),
+        });
+
+      const results = await Promise.allSettled(salts.map(change));
+
+      const done = results.findIndex(({ status }) => status === "fulfilled");
+      const { user: saved } = await stored(user._id);
+      expect(saved!.salt).toEqual(binary(salts[done]));
+      const staleKey = {
+        code: "CONFLICT",
+        data: { reason: "STALE_KEY" },
+      };
+      expect(results[1 - done]).toMatchObject({
+        status: "rejected",
+        reason: staleKey,
+      });
+      // Also when it arrives long after the other one.
+      await expect(change(salts[1 - done])).rejects.toMatchObject(staleKey);
+    }
+  });
+
   it("refuses as STALE_KEY a push that was authorized before the change was saved", async () => {
     const { user, change } = await account();
     const pusher = createClient(user, () => change());

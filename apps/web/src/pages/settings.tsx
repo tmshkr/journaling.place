@@ -8,20 +8,21 @@ import { useSession } from "src/services/authClient";
 import { rpc } from "src/services/rpc";
 
 import {
+  ChangedElsewhereError,
   changePassword,
-  IncorrectPasswordError,
+  OldPasswordError,
 } from "src/services/passwordChange";
 import { useAppSelector } from "src/store";
 import {
-  type PasswordChange,
-  selectIsPasswordChanging,
+  type ChangeStep,
   selectPasswordChange,
 } from "src/store/passwordChange";
 
-const progressLabels: Partial<Record<PasswordChange["status"], string>> = {
+const progressLabels: Partial<Record<ChangeStep, string>> = {
   syncing: "Waiting until your entries are synced…",
   encrypting: "Encrypting your entries with the new password…",
   sending: "Waiting for the server to save them…",
+  unanswered: "The connection was lost. Waiting for the server…",
 };
 
 const labelClasses = (error?: unknown) =>
@@ -30,8 +31,8 @@ const labelClasses = (error?: unknown) =>
 export default function SettingsPage() {
   const { user } = useSession();
   // From the store, because it goes on while the user is on another page.
-  const change = useAppSelector(selectPasswordChange);
-  const isChanging = useAppSelector(selectIsPasswordChanging);
+  const { running } = useAppSelector(selectPasswordChange);
+  const isChanging = running !== null && running.userId === user?.id;
   const { register, handleSubmit, formState, setError, setFocus, reset } =
     useForm();
   const { errors, isSubmitting }: { errors: any; isSubmitting: boolean } =
@@ -58,11 +59,13 @@ export default function SettingsPage() {
       await changePassword(current_password, new_password);
       reset();
     } catch (error) {
-      if (error instanceof IncorrectPasswordError) {
-        setError("current_password", {
-          message: "Provided password is incorrect.",
-        });
+      if (error instanceof OldPasswordError) {
+        setError("current_password", { message: error.message });
         setFocus("current_password");
+        return;
+      }
+      if (error instanceof ChangedElsewhereError) {
+        setError("new_password", { message: error.message });
         return;
       }
     }
@@ -179,7 +182,7 @@ export default function SettingsPage() {
           data-test="password-change-progress"
           className="mt-3 min-h-[20px] text-sm text-ink-muted"
         >
-          {change && progressLabels[change.status]}
+          {isChanging && progressLabels[running.step]}
         </p>
       </form>
     </div>

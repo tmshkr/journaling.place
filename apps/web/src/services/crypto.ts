@@ -5,7 +5,6 @@ import {
   setNetworkStatus,
   setWaitingForServer,
 } from "src/store/network";
-import { setPasswordChange } from "src/store/passwordChange";
 import * as cipher from "src/services/cipher";
 import {
   adoptKeyFor,
@@ -13,12 +12,14 @@ import {
   getCurrentKey,
   getStoredSalt,
   isKeyStored,
-  listPendingChanges,
   loadKeys,
   saveKey,
   unsetCurrentKey,
 } from "src/services/keyring";
-import { followPendingChanges } from "src/services/pendingChanges";
+import {
+  openPasswordChanges,
+  refreshServerSalt,
+} from "src/services/passwordChangeRecords";
 import { rpc, resetRpc } from "src/services/rpc";
 import { getServerSalt } from "src/services/serverSalt";
 import { toArrayBuffer } from "src/utils/buffer";
@@ -26,7 +27,7 @@ import { waitOrOnline } from "src/utils/waitOrOnline";
 import { clearJournals } from "src/services/journal";
 import { setOpenFailed } from "src/services/sync/ready";
 import { waitForSaves } from "src/services/unsaved";
-import { getSessionUser, refreshSession } from "src/services/authClient";
+import { getSessionUser } from "src/services/authClient";
 
 // It brings RxDB along, which a visitor who isn't signed in doesn't need.
 const loadAccount = () => import("src/services/sync/account");
@@ -57,7 +58,7 @@ let isAskingForPassword = false;
  */
 async function waitForFreshSession(isOvertaken: () => boolean) {
   for (let delay = 1000; ; delay = Math.min(delay * 2, 30_000)) {
-    const refreshed = await refreshSession();
+    const refreshed = await refreshServerSalt();
     if (isOvertaken() || !getSessionUser()) return false;
     if (refreshed) return true;
     store.dispatch(setWaitingForServer(true));
@@ -81,7 +82,6 @@ function closeEntries() {
   store.dispatch(setModal({ isVisible: false }));
   isAskingForPassword = false;
   store.dispatch(setWaitingForServer(false));
-  store.dispatch(setPasswordChange(null));
   const closed = closing.then(async () => {
     // The editor saves what it still has when it closes, with the old key.
     await waitForSaves();
@@ -192,10 +192,10 @@ async function findKey({
   // Only a key whose salt the server has may encrypt: with another, nothing
   // could decrypt the entries after a logout. Earlier keys are kept, to decrypt
   // with.
-  // Listed first, because adopting the key of a password change ends that.
-  const changes = await listPendingChanges(getSessionUser()!.id);
   if (serverSalt) await adoptKeyFor(serverSalt, { isOvertaken });
-  followPendingChanges(changes);
+  openPasswordChanges().catch((error) =>
+    console.error("Unable to follow password changes", error?.name)
+  );
   if (isOvertaken()) return;
 
   if (isKeySet()) {
@@ -292,7 +292,7 @@ async function updateSession() {
   // Nothing may be encrypted with the old key while reconnecting
   unsetCurrentKey();
   // Update session
-  await refreshSession();
+  await refreshServerSalt();
   // Reconnect with new session
   await resetRpc();
 }

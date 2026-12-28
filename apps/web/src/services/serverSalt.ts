@@ -1,7 +1,12 @@
 import { getSessionUser } from "src/services/authClient";
+import type { SessionUser } from "src/types";
 
-/** The salt in the session, in base64, or null if the user has none yet. */
+/** A user's salt in base64, or null if they have none yet. */
+export const saltText = ({ salt }: SessionUser) =>
+  salt ? Buffer.from(salt.data).toString("base64") : null;
+
+/** The salt that the signed-in user had when the session was last loaded. */
 export function getServerSalt() {
-  const salt = getSessionUser()?.salt;
-  return salt ? Buffer.from(salt.data).toString("base64") : null;
+  const user = getSessionUser();
+  return user && saltText(user);
 }

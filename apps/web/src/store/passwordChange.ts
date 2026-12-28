@@ -1,47 +1,99 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import type { PasswordChange } from "src/services/keyring";
 import type { AppState } from "./index";
 
-/** How far a password change is, or how it ended. */
-export interface PasswordChange {
-  status:
-    | "syncing"
-    | "encrypting"
-    | "sending"
-    // The server may have carried it out, but hasn't said so.
-    | "unknown"
-    | "changed"
-    // The old password goes on being the right one.
-    | "unchanged"
-    // Neither is: the right one was chosen on another device.
-    | "changedElsewhere";
-  /** Why it's unchanged, for the user. */
-  reason?: string;
-  /** The entry that the reason is about. */
-  entryId?: string;
+/** What a password change made in this tab is doing. */
+export type ChangeStep =
+  | "checking"
+  | "syncing"
+  | "encrypting"
+  | "sending"
+  // It was sent, and the connection was lost before the reply.
+  | "unanswered";
+
+interface RunningChange {
+  userId: string;
+  /** The new salt. */
+  salt: string;
+  step: ChangeStep;
 }
+
+interface PasswordChangeState {
+  /** The changes stored on this device, which every tab has. */
+  changes: PasswordChange[];
+  running: RunningChange | null;
+}
+
+const initialState: PasswordChangeState = { changes: [], running: null };
 
 const passwordChangeSlice = createSlice({
   name: "passwordChange",
-  initialState: null as PasswordChange | null,
+  initialState,
   reducers: {
-    // null once the user has dismissed how it ended.
-    setPasswordChange: (_, action: PayloadAction<PasswordChange | null>) =>
-      action.payload,
-    /** For a change that no longer matters, whatever became of it. */
-    clearUnknownPasswordChange: (state) =>
-      state?.status === "unknown" ? null : state,
+    setChanges(state, action: PayloadAction<PasswordChange[]>) {
+      state.changes = action.payload;
+    },
+    setRunning(state, action: PayloadAction<RunningChange>) {
+      state.running = action.payload;
+    },
+    noteLostConnection(state) {
+      if (state.running?.step === "sending") state.running.step = "unanswered";
+    },
+    endRunning(state, { payload: salt }: PayloadAction<string>) {
+      if (state.running?.salt === salt) state.running = null;
+    },
   },
 });
 
-export const { clearUnknownPasswordChange, setPasswordChange } =
+export const { endRunning, noteLostConnection, setChanges, setRunning } =
   passwordChangeSlice.actions;
 
 export const selectPasswordChange = (state: AppState) => state.passwordChange;
 
-/** Whether another change has to wait, because this one isn't over. */
-export const selectIsPasswordChanging = ({ passwordChange }: AppState) =>
-  ["syncing", "encrypting", "sending", "unknown"].includes(
-    passwordChange?.status ?? ""
-  );
+export interface PasswordNotice {
+  status: "unknown" | "unchanged" | "changed";
+  changes: PasswordChange[];
+}
+
+interface NoticeOptions extends PasswordChangeState {
+  userId: string;
+  /** From the same session as the user's id, or it could be someone else's. */
+  serverSalt: string | null;
+}
+
+/**
+ * What to tell the user about their password. It follows from the salt that the
+ * server has now, so that no tab goes on saying what is no longer true.
+ */
+export function passwordNotices({
+  changes,
+  running,
+  userId,
+  serverSalt,
+}: NoticeOptions): PasswordNotice[] {
+  const isRunning = running?.userId === userId;
+  const statusOf = (change: PasswordChange) => {
+    if (change.salt === serverSalt) return "changed";
+    // The password was changed elsewhere, whatever became of this change.
+    if (change.from !== serverSalt) return null;
+    return change.refusal ? "unchanged" : "unknown";
+  };
+  const isShown = (change: PasswordChange) =>
+    change.userId === userId &&
+    change.dismissed !== statusOf(change) &&
+    // The settings page shows how far it is.
+    !(isRunning && running.salt === change.salt && running.step !== "unanswered");
+
+  return (["unknown", "unchanged", "changed"] as const)
+    // How earlier ones ended is over once another is made.
+    .filter((status) => !isRunning || status === "unknown")
+    .map((status) => ({
+      status,
+      changes: changes.filter(
+        (change) => isShown(change) && statusOf(change) === status
+      ),
+    }))
+    .filter(({ changes }) => changes.length);
+}
 
 export default passwordChangeSlice.reducer;

@@ -24,9 +24,8 @@ let current: { key: CryptoKey; salt: string } | null = null;
 
 const ITEM_PREFIX = "keyring:";
 const itemName = (salt: string) => ITEM_PREFIX + salt;
-// Marks a key whose password change the server hasn't confirmed.
-const PENDING_PREFIX = "pending:";
-const pendingName = (salt: string) => PENDING_PREFIX + salt;
+const CHANGE_PREFIX = "change:";
+const changeName = (salt: string) => CHANGE_PREFIX + salt;
 const toBase64 = (bytes: ArrayBuffer | Uint8Array) =>
   Buffer.from(bytes as Uint8Array).toString("base64");
 const fromBase64 = (text: string) =>
@@ -41,66 +40,78 @@ export async function addKey(salt: string, key: CryptoKey) {
   keys.set(salt, key);
 }
 
-/** A password change that the server was asked for, until its reply. */
-export interface PendingChange {
-  /** The new salt. */
-  salt: string;
+/**
+ * A password change that this device asked for. Nothing in it can be used to
+ * read an entry. It stays until the server has a salt that is neither of these.
+ */
+export interface PasswordChange {
   userId: string;
   /** The salt that the change replaces. The server refuses it at any other. */
   from: string;
-  sentAt: number;
-  /** The user has been told that it didn't happen. */
-  isSettled?: boolean;
+  /** The new salt. */
+  salt: string;
+  /** Why it certainly didn't happen, for the user. */
+  refusal?: {
+    reason: string;
+    /** The entry that the reason is about. */
+    entryId?: string;
+  };
+  /** What the user was told and has dismissed. */
+  dismissed?: "unknown" | "changed";
+  /** Another change from the same salt may have been carried out instead. */
+  isOneOfSeveral?: boolean;
 }
 
-/**
- * Stores the key of a password change before the server is asked for it, so that
- * it isn't lost if the reply is. No tab drops it until it's adopted, discarded
- * or forgotten. Call it again when the change is sent again.
- */
-export async function addPendingKey({
-  key,
-  ...change
-}: PendingChange & { key: CryptoKey }) {
-  // First, so that no tab finds the key without it.
-  await cryptoStore.setItem(pendingName(change.salt), change);
-  await addKey(change.salt, key);
+/** Stores a password change, in place of what is stored about it. */
+export async function saveChange(change: PasswordChange) {
+  await cryptoStore.setItem(changeName(change.salt), change);
 }
 
-/** The user's password changes whose outcome isn't known on this device. */
-export async function listPendingChanges(userId: string) {
-  const changes: PendingChange[] = [];
+/** Changes what is stored about a password change, unless it was removed. */
+export async function updateChange(
+  salt: string,
+  fields: Partial<PasswordChange>
+) {
+  const change = await cryptoStore.getItem<PasswordChange>(changeName(salt));
+  if (change) await saveChange({ ...change, ...fields });
+}
+
+/** The password changes that a user asked for on this device. */
+export async function listChanges(userId: string) {
+  const changes: PasswordChange[] = [];
   for (const name of await cryptoStore.keys()) {
-    if (!name.startsWith(PENDING_PREFIX)) continue;
-    const change = await cryptoStore.getItem<PendingChange>(name);
+    if (!name.startsWith(CHANGE_PREFIX)) continue;
+    const change = await cryptoStore.getItem<PasswordChange>(name);
     if (change?.userId === userId) changes.push(change);
   }
   return changes;
 }
 
-/** Notes that the user has been told that a change didn't happen. */
-export async function settlePendingChange(change: PendingChange) {
-  const settled: PendingChange = { ...change, isSettled: true };
-  await cryptoStore.setItem(pendingName(change.salt), settled);
+/** Forgets a password change. Its key can then be dropped if it's unused. */
+export async function removeChange(salt: string) {
+  await cryptoStore.removeItem(changeName(salt));
 }
 
-/** Makes the key of a change an ordinary one, which can be dropped if unused. */
-export async function forgetPendingChange(salt: string) {
-  await cryptoStore.removeItem(pendingName(salt));
+/**
+ * Stores a password change and its key before the server is asked for it, so
+ * that the key isn't lost if the reply is. No tab drops it before the change is
+ * removed.
+ */
+export async function addPendingKey(change: PasswordChange, key: CryptoKey) {
+  // First, so that no tab finds the key without it.
+  await saveChange(change);
+  await addKey(change.salt, key);
 }
 
-/** Removes the key of a password change that the server has refused. */
-export async function discardPendingKey(salt: string) {
+/** Removes the key of a password change that didn't happen. */
+export async function discardKey(salt: string) {
   keys.delete(salt);
   await cryptoStore.removeItem(itemName(salt));
-  await cryptoStore.removeItem(pendingName(salt));
 }
 
 async function storeAsCurrent(salt: string, key: CryptoKey) {
   await cryptoStore.setItem("key", key);
   await cryptoStore.setItem("salt", fromBase64(salt));
-  // Last, so that at any time either this or the salt protects the key.
-  await cryptoStore.removeItem(pendingName(salt));
 }
 
 /** The salt of the stored current key in base64, or null if there is none. */
@@ -122,8 +133,8 @@ async function keepStoredKey() {
 }
 
 /**
- * The salts of the stored keys, except those that a password change has added
- * and that aren't confirmed.
+ * The salts of the stored keys, except those of password changes that are still
+ * stored, which may not have happened yet.
  */
 async function listStoredSalts() {
   const names = await cryptoStore.keys();
@@ -131,7 +142,7 @@ async function listStoredSalts() {
   return names
     .filter((name) => name.startsWith(ITEM_PREFIX))
     .map((name) => name.slice(ITEM_PREFIX.length))
-    .filter((salt) => !items.has(pendingName(salt)));
+    .filter((salt) => !items.has(changeName(salt)));
 }
 
 /** Reads every stored key, without making one current. */
@@ -297,7 +308,7 @@ export async function hasEarlierKeys() {
 
 /**
  * Removes the keys that no entry needs, except the current one and those of
- * password changes that aren't confirmed.
+ * password changes that are still stored.
  *
  * @returns The keys that were removed, by salt, for restoreKeys().
  */
