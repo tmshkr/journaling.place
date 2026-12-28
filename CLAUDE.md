@@ -87,6 +87,8 @@ In the browser, the oRPC client (`apps/web/src/services/rpc.ts`) connects by Web
 ### End-to-end encryption (`apps/web/src/services/crypto.ts`)
 - The server never sees plaintext or the password. Journals are stored as `ciphertext` + `iv` bytes.
 - Key = PBKDF2(SHA-256, 100k iterations, per-user 16-byte `salt` stored on `User`) → AES-GCM 256, non-extractable. The `CryptoKey` and salt are persisted in IndexedDB (localForage `cryptoStore`).
+- `services/keyring.ts` keeps every key by its salt, one `cryptoStore` item each (`keyring:<salt>`), so two tabs can add keys without overwriting each other, and earlier keys stay until `dropUnusedKeys` removes them. The `key` and `salt` items are still the current key, which older versions of the app read. It holds the current key for `crypto.ts`, and imports nothing from the store, the API or `_app`, so that sync code and tests can use it alone; the derivation and encryption they share are in `services/cipher.ts`.
+- If the server's salt has no stored key (the password was changed elsewhere), the app asks for the password, and the earlier key is kept to decrypt with.
 - Password is verified by trying to decrypt the user's 5 most recently updated non-deleted journals (`journal.getTestJournals`); it's accepted if any one decrypts, so a single corrupt or stale journal can't lock the user out.
 - Changing the password decrypts and re-encrypts every journal client-side and sends them in one `user.updatePassword` call with the new salt. The server rejects the call if any journal that isn't `DELETED` is missing from it, because that journal could never be decrypted again.
 - Plaintext is a Quill Delta serialized as JSON before encryption.

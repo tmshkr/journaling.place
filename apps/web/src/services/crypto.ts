@@ -1,25 +1,26 @@
 import { store } from "src/store";
 import { setModal } from "src/store/modal";
-import { cryptoStore, journalStore } from "src/services/localForage";
+import * as cipher from "src/services/cipher";
+import {
+  adoptKeyFor,
+  forgetKeys,
+  getCurrentKey,
+  loadKeys,
+  saveKey,
+  unsetCurrentKey,
+} from "src/services/keyring";
 import { sync } from "src/services/journal";
 import { rpc, resetRpc } from "src/services/rpc";
 import { toArrayBuffer } from "src/utils/buffer";
 import { queryClient } from "src/pages/_app";
 import { getSessionUser, refreshSession } from "src/services/authClient";
 
-let key: CryptoKey | null;
-let salt: Uint8Array | null;
-
-function getKey() {
-  return key;
-}
-
 export function isKeySet() {
-  return !!key;
+  return !!getCurrentKey();
 }
 
 export function clearKey() {
-  key = null;
+  forgetKeys();
 }
 
 export async function setKey() {
@@ -28,29 +29,16 @@ export async function setKey() {
     throw new Error("No user session available");
   }
 
-  key = await cryptoStore.getItem(`key`);
-  salt = await cryptoStore.getItem(`salt`);
+  await loadKeys();
 
-  // check if local salt is the same as on the server
-  if (user.salt && salt) {
-    try {
-      for (let i = 0; i < user.salt.data.length; i++) {
-        if (user.salt.data[i] !== salt[i]) {
-          throw new Error("Salt mismatch");
-        }
-      }
-    } catch (err) {
-      console.error(err);
-      key = null;
-      salt = null;
-      store.dispatch(
-        setModal({ name: "DecryptionError", isVisible: true, keepOpen: true })
-      );
-      return;
-    }
+  // The password may have been changed on another device since the current
+  // key was stored. The earlier key is kept, to decrypt with.
+  if (user.salt) {
+    const serverSalt = Buffer.from(user.salt.data).toString("base64");
+    if (!(await adoptKeyFor(serverSalt))) unsetCurrentKey();
   }
 
-  if (key) {
+  if (isKeySet()) {
     queryClient.fetchQuery({ queryKey: "journal" });
   } else {
     store.dispatch(
@@ -69,9 +57,7 @@ export async function createKey(password: string) {
     ? new Uint8Array(user.salt.data)
     : window.crypto.getRandomValues(new Uint8Array(16));
 
-  // Derive a key from a password
-  const keyMaterial = await getKeyMaterial(password);
-  const key = await deriveKey(keyMaterial, salt);
+  const key = await cipher.deriveKey(password, salt);
 
   if (user.salt) {
     // If user has salt, test the key against the user's most recent
@@ -107,8 +93,7 @@ export async function createKey(password: string) {
   }
 
   // Persist key and salt to IndexedDB
-  await cryptoStore.setItem("key", key);
-  await cryptoStore.setItem("salt", salt);
+  await saveKey(key, salt);
 
   await updateSession();
 
@@ -117,95 +102,37 @@ export async function createKey(password: string) {
 }
 
 async function updateSession() {
-  // Clear old key and salt
-  key = null;
-  salt = null;
+  // Nothing may be encrypted with the old key while reconnecting
+  unsetCurrentKey();
   // Update session
   await refreshSession();
   // Reconnect with new session
   await resetRpc();
 }
 
-/*
-  Get some key material to use as input to the deriveKey method.
-  The key material is a password supplied by the user.
-*/
-async function getKeyMaterial(password: string) {
-  if (!password) throw new Error("No password provided");
-  const enc = new TextEncoder();
-  return window.crypto.subtle.importKey(
-    "raw",
-    enc.encode(password),
-    { name: "PBKDF2" },
-    false,
-    ["deriveBits", "deriveKey"]
-  );
-}
-
-/*
-  Given some key material and some random salt
-  derive an AES-GCM key using PBKDF2.
-*/
-function deriveKey(keyMaterial: CryptoKey, salt: Uint8Array) {
-  if (!keyMaterial) throw new Error("No key material provided");
-  if (!salt) throw new Error("No salt provided");
-  return window.crypto.subtle.deriveKey(
-    {
-      name: "PBKDF2",
-      salt: salt as BufferSource,
-      iterations: 100000,
-      hash: "SHA-256",
-    },
-    keyMaterial,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["encrypt", "decrypt"]
-  );
-}
-
-export async function encrypt(plaintext: string, key = getKey()) {
+export async function encrypt(plaintext: string, key = getCurrentKey()?.key) {
   if (!key) throw new Error("No key provided");
-  const iv = window.crypto.getRandomValues(new Uint8Array(12));
-  const enc = new TextEncoder();
-  const encoded = enc.encode(plaintext);
-  const ciphertext = await window.crypto.subtle.encrypt(
-    {
-      name: "AES-GCM",
-      iv,
-    },
-    key,
-    encoded
-  );
-  return { ciphertext, iv };
+  return cipher.encrypt(plaintext, key);
 }
 
 export async function decrypt(
   ciphertext: ArrayBuffer,
   iv: Uint8Array,
-  key = getKey()
+  key = getCurrentKey()?.key
 ) {
   if (!key) throw new Error("No key provided");
-
-  const decrypted = await window.crypto.subtle.decrypt(
-    {
-      name: "AES-GCM",
-      iv: iv as BufferSource,
-    },
-    key,
-    ciphertext
-  );
-
-  const dec = new TextDecoder();
-  return dec.decode(decrypted);
+  return cipher.decrypt(ciphertext, iv, key);
 }
 
 export async function testPassword(password: string) {
-  if (!salt) throw new Error("No salt available");
-  if (!key) throw new Error("No key available");
+  const salt = getCurrentKey()?.salt;
+  if (!salt) throw new Error("No key available");
 
   const testEncrypted = await encrypt("test");
-  const keyMaterial = await getKeyMaterial(password);
-  const testKey = await deriveKey(keyMaterial, salt);
+  const testKey = await cipher.deriveKey(
+    password,
+    new Uint8Array(Buffer.from(salt, "base64"))
+  );
   const testDecrypted = await decrypt(
     testEncrypted.ciphertext,
     testEncrypted.iv,
@@ -228,9 +155,8 @@ export async function changePassword(oldPassword: string, newPassword: string) {
   const updatedJournals: any = [];
 
   // create new key from new password
-  const keyMaterial = await getKeyMaterial(newPassword);
   const newSalt = window.crypto.getRandomValues(new Uint8Array(16));
-  const newKey = await deriveKey(keyMaterial, newSalt);
+  const newKey = await cipher.deriveKey(newPassword, newSalt);
 
   // decrypt then re-encrypt journals
   for (const id in journalsById) {
@@ -256,15 +182,13 @@ export async function changePassword(oldPassword: string, newPassword: string) {
   });
 
   // Update local crypto store
-  await cryptoStore.setItem("key", newKey);
-  await cryptoStore.setItem("salt", newSalt);
+  const storedSalt = await saveKey(newKey, newSalt);
 
   // Update session
   await updateSession();
 
-  // Set new key and salt
-  key = newKey;
-  salt = newSalt;
+  // updateSession left no key current
+  await adoptKeyFor(storedSalt);
 
   // Sync with server
   await sync({ reset: true });
