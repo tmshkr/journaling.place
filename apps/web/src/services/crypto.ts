@@ -50,10 +50,10 @@ export async function setKey() {
   // the cached entries may be out of date or someone else's.
   if (serverSalt !== storedSalt) await clearCache();
 
-  // Earlier keys are kept, to decrypt with. A session without a salt uses the
-  // stored key.
-  const salt = serverSalt ?? storedSalt;
-  if (!salt || !(await adoptKeyFor(salt))) unsetCurrentKey();
+  // Only a key whose salt the server has may encrypt: with another, nothing
+  // could decrypt the entries after a logout. Earlier keys are kept, to decrypt
+  // with.
+  if (!serverSalt || !(await adoptKeyFor(serverSalt))) unsetCurrentKey();
 
   if (isKeySet()) {
     queryClient.fetchQuery({ queryKey: "journal" });

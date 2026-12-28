@@ -167,4 +167,50 @@ describe("setKey", () => {
     expect(journalStore.items).toEqual(new Map([["ts", 0]]));
     expect(journalIndex.search("another")).toEqual([]);
   });
+
+  // Encrypting with it would save entries that nothing could decrypt after a
+  // logout, because the server never gets its salt.
+  it("asks for a new password when the server has no salt for the stored key", async () => {
+    await storeKey("another account's password");
+    const entry = await keyring.encryptEntry("text");
+    await cacheEntry("another account's");
+    session.user = {};
+
+    await setKey();
+
+    expect(mocks.refreshSession).toHaveBeenCalled();
+    expect(passwordIsAskedFor()).toBe(true);
+    expect(isKeySet()).toBe(false);
+    expect(mocks.fetchQuery).not.toHaveBeenCalled();
+    expect(journalStore.items).toEqual(new Map([["ts", 0]]));
+    expect(journalIndex.search("another")).toEqual([]);
+    await expect(keyring.decryptEntry(entry)).resolves.toBe("text");
+  });
+
+  it("uses the stored key when a refresh supplies its salt", async () => {
+    const salt = await storeKey("password");
+    await cacheEntry("kept");
+    session.user = {};
+    mocks.refreshSession.mockImplementation(async () => {
+      session.user = userWithSalt(salt);
+    });
+
+    await setKey();
+
+    expect(keyring.currentSalt()).toBe(base64(salt));
+    expect(passwordIsAskedFor()).toBe(false);
+    expect(journalStore.items.has("entry")).toBe(true);
+  });
+
+  it("asks a new account for a password, clearing nothing", async () => {
+    journalStore.items.set("ts", 1000);
+    session.user = {};
+
+    await setKey();
+
+    expect(passwordIsAskedFor()).toBe(true);
+    expect(isKeySet()).toBe(false);
+    expect(mocks.refreshSession).not.toHaveBeenCalled();
+    expect(journalStore.items).toEqual(new Map([["ts", 1000]]));
+  });
 });
