@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 
 // The unit tests of every workspace. The browser tests in packages/e2e run
@@ -18,7 +19,15 @@ export default defineConfig({
           env: { MONGO_URI: "mongodb://unit-tests.invalid/none" },
         },
       },
-      { test: { name: "web", root: "apps/web", include: ["src/**/*.test.ts"] } },
+      {
+        // The web app imports by paths from "src/", as its tsconfig allows.
+        resolve: {
+          alias: {
+            src: fileURLToPath(new URL("apps/web/src", import.meta.url)),
+          },
+        },
+        test: { name: "web", root: "apps/web", include: ["src/**/*.test.ts"] },
+      },
       { test: { name: "mailer", root: "apps/mailer" } },
       { test: { name: "env", root: "packages/env" } },
     ],

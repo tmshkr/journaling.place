@@ -5,11 +5,12 @@ import {
   adoptKeyFor,
   forgetKeys,
   getCurrentKey,
+  getStoredSalt,
   loadKeys,
   saveKey,
   unsetCurrentKey,
 } from "src/services/keyring";
-import { sync } from "src/services/journal";
+import { clearCache, sync } from "src/services/journal";
 import { rpc, resetRpc } from "src/services/rpc";
 import { toArrayBuffer } from "src/utils/buffer";
 import { queryClient } from "src/pages/_app";
@@ -23,20 +24,36 @@ export function clearKey() {
   forgetKeys();
 }
 
+function getServerSalt() {
+  const salt = getSessionUser()?.salt;
+  return salt ? Buffer.from(salt.data).toString("base64") : null;
+}
+
 export async function setKey() {
-  const user = getSessionUser();
-  if (!user) {
+  if (!getSessionUser()) {
     throw new Error("No user session available");
   }
 
   await loadKeys();
 
-  // The password may have been changed on another device since the current
-  // key was stored. The earlier key is kept, to decrypt with.
-  if (user.salt) {
-    const serverSalt = Buffer.from(user.salt.data).toString("base64");
-    if (!(await adoptKeyFor(serverSalt))) unsetCurrentKey();
+  let storedSalt = await getStoredSalt();
+  let serverSalt = getServerSalt();
+  if (serverSalt !== storedSalt) {
+    // The session may be older than a password change that was stored here
+    await refreshSession();
+    if (!getSessionUser()) return;
+    serverSalt = getServerSalt();
+    storedSalt = await getStoredSalt();
   }
+
+  // The password was changed elsewhere, or another account has signed in, so
+  // the cached entries may be out of date or someone else's.
+  if (serverSalt !== storedSalt) await clearCache();
+
+  // Earlier keys are kept, to decrypt with. A session without a salt uses the
+  // stored key.
+  const salt = serverSalt ?? storedSalt;
+  if (!salt || !(await adoptKeyFor(salt))) unsetCurrentKey();
 
   if (isKeySet()) {
     queryClient.fetchQuery({ queryKey: "journal" });

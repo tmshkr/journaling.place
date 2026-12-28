@@ -117,15 +117,19 @@ interface SyncParams {
   reset: boolean;
 }
 
+/** Empties the journal cache and search index, in memory and in IndexedDB. */
+export async function clearCache() {
+  console.log("Resetting journal cache");
+  for (const id in currentCache.journalsById) journalIndex.remove(id);
+  // Replaced before anything is awaited, so that syncs already running stop
+  // writing to journalStore.
+  currentCache = emptyCache();
+  await journalStore.clear();
+  await journalStore.setItem("ts", 0);
+}
+
 export async function sync(params?: SyncParams) {
-  if (params?.reset) {
-    console.log("Resetting journal cache");
-    // Replaced before anything is awaited, so that syncs already running stop
-    // writing to journalStore.
-    currentCache = emptyCache();
-    await journalStore.clear();
-    await journalStore.setItem("ts", 0);
-  }
+  if (params?.reset) await clearCache();
   const cache = currentCache;
 
   console.log("Syncing journals");

@@ -4,16 +4,28 @@ import * as keyring from "./keyring";
 
 // Outlives vi.resetModules, as IndexedDB outlives a tab.
 const items = vi.hoisted(() => new Map<string, unknown>());
+/** What another tab does while this one is using the store. */
+const meanwhile = vi.hoisted(() => ({
+  afterRead: null as null | ((name: string) => unknown),
+  afterList: null as null | (() => unknown),
+}));
 
 vi.mock("./localForage", () => ({
   cryptoStore: {
-    getItem: async (name: string) => items.get(name) ?? null,
+    getItem: async (name: string) => {
+      const value = items.get(name) ?? null;
+      await meanwhile.afterRead?.(name);
+      return value;
+    },
     setItem: async (name: string, value: unknown) => {
       items.set(name, value);
       return value;
     },
     removeItem: async (name: string) => void items.delete(name),
-    keys: async () => [...items.keys()],
+    keys: async () => {
+      await meanwhile.afterList?.();
+      return [...items.keys()];
+    },
   },
 }));
 
@@ -45,6 +57,8 @@ async function entryFromElsewhere(password: string, text: string) {
 
 beforeEach(() => {
   items.clear();
+  meanwhile.afterRead = null;
+  meanwhile.afterList = null;
   keyring.forgetKeys();
 });
 
@@ -93,9 +107,11 @@ describe("keyring", () => {
 
     await keyring.loadKeys();
 
-    expect(keyring.currentSalt()).toBe(base64(salt));
+    // Choosing the current key is left to the caller.
+    expect(keyring.currentSalt()).toBeNull();
     expect(keyring.hasKeyFor(base64(salt))).toBe(true);
     expect(items.get(`keyring:${base64(salt)}`)).toBe(items.get("key"));
+    await expect(keyring.adoptKeyFor(base64(salt))).resolves.toBe(true);
     const entry = await keyring.encryptEntry("text");
     await expect(keyring.decryptEntry(entry)).resolves.toBe("text");
   });
@@ -127,6 +143,57 @@ describe("keyring", () => {
     await keyring.loadKeys();
 
     expect(items.get(`keyring:${salt}`)).toBe(stored);
+  });
+
+  // An older version writes `key` and then `salt`, so this pair would be the
+  // old key with the new salt.
+  it("doesn't import a key and salt written while it reads them", async () => {
+    items.set("key", await deriveKey("old password", newSalt()));
+    items.set("salt", newSalt());
+    const changedTo = newSalt();
+    const changedKey = await deriveKey("new password", changedTo);
+    meanwhile.afterRead = (name) => {
+      if (name !== "key") return;
+      meanwhile.afterRead = null;
+      items.set("key", changedKey);
+      items.set("salt", changedTo);
+    };
+
+    await keyring.loadKeys();
+
+    expect(items.has(`keyring:${base64(changedTo)}`)).toBe(false);
+  });
+
+  // Read between an older version's two writes, the pair is the new key with
+  // the old salt, which nothing can tell from a right one.
+  it.each(["saveKey", "addPreviousPassword"])(
+    "lets %s replace a key imported under the wrong salt",
+    async (how) => {
+      const sample = await entryFromElsewhere("old password", "text");
+      const salt = new Uint8Array(Buffer.from(sample.salt, "base64"));
+      items.set("key", await deriveKey("new password", newSalt()));
+      items.set("salt", salt);
+      await keyring.loadKeys();
+      await expect(keyring.decryptEntry(sample)).rejects.toThrow();
+
+      if (how === "saveKey") await usePassword("old password", salt);
+      else {
+        await keyring.addPreviousPassword("old password", sample.salt, sample);
+      }
+
+      await expect(keyring.decryptEntry(sample)).resolves.toBe("text");
+    }
+  );
+
+  it("writes nothing when adopting the key that is already stored", async () => {
+    const salt = await usePassword("password");
+    const before = items.get("salt");
+    keyring.unsetCurrentKey();
+
+    await expect(keyring.adoptKeyFor(salt)).resolves.toBe(true);
+
+    expect(items.get("salt")).toBe(before);
+    expect(keyring.currentSalt()).toBe(salt);
   });
 
   it("adopts a key that another tab stored", async () => {
@@ -222,6 +289,22 @@ describe("keyring", () => {
     const otherTab = await import("./keyring");
     const salt = newSalt();
     await otherTab.saveKey(await deriveKey("new password", salt), salt);
+
+    await keyring.dropUnusedKeys(new Set());
+
+    expect(items.has(`keyring:${base64(salt)}`)).toBe(true);
+  });
+
+  it("doesn't drop a key that another tab is adding", async () => {
+    await usePassword("old password");
+    vi.resetModules();
+    const otherTab = await import("./keyring");
+    const salt = newSalt();
+    const key = await deriveKey("new password", salt);
+    meanwhile.afterList = async () => {
+      meanwhile.afterList = null;
+      await otherTab.saveKey(key, salt);
+    };
 
     await keyring.dropUnusedKeys(new Set());
 

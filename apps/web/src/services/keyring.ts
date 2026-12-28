@@ -40,23 +40,25 @@ async function writeCurrentKey(salt: string, key: CryptoKey) {
   current = { key, salt };
 }
 
-async function getStoredSalt() {
+/** The salt of the stored current key in base64, or null if there is none. */
+export async function getStoredSalt() {
   const salt = await cryptoStore.getItem<Uint8Array>("salt");
   return salt && toBase64(salt);
 }
 
 // Puts the `key` and `salt` items in the keyring, for an older version of the
-// app writes only those. It never replaces a key, because another tab may be
-// between writing one item and the other.
+// app writes only those. It may be writing them now, `key` first, so reading
+// `salt` on both sides of `key` rules out the old key with the new salt. The
+// new key with the old salt can still be read, so this never replaces a key,
+// while a key from a password that was just checked does.
 async function keepStoredKey() {
-  const key = await cryptoStore.getItem<CryptoKey>("key");
   const salt = await getStoredSalt();
-  if (key && salt && !(await cryptoStore.getItem(itemName(salt)))) {
-    await addKey(salt, key);
-  }
+  const key = await cryptoStore.getItem<CryptoKey>("key");
+  if (!salt || !key || salt !== (await getStoredSalt())) return;
+  if (!(await cryptoStore.getItem(itemName(salt)))) await addKey(salt, key);
 }
 
-/** Reads every stored key, and makes the stored current one current. */
+/** Reads every stored key, without making one current. */
 export async function loadKeys() {
   await keepStoredKey();
   for (const name of await cryptoStore.keys()) {
@@ -64,13 +66,12 @@ export async function loadKeys() {
     const key = await cryptoStore.getItem<CryptoKey>(name);
     if (key) keys.set(name.slice(ITEM_PREFIX.length), key);
   }
-  const salt = await getStoredSalt();
-  const key = salt ? keys.get(salt) : undefined;
-  current = salt && key ? { key, salt } : null;
 }
 
 /**
- * Stores a key and makes it the current one, keeping the earlier keys.
+ * Stores a key and makes it the current one, keeping the earlier keys. It
+ * replaces any key already stored for the salt, so the password it was derived
+ * from must have been checked.
  *
  * @returns The salt in base64, which the other functions know the key by.
  */
@@ -180,15 +181,20 @@ export async function adoptKeyFor(salt: string) {
   const key = await cryptoStore.getItem<CryptoKey>(itemName(salt));
   if (!key) return false;
   keys.set(salt, key);
-  await writeCurrentKey(salt, key);
+  // Writing what's already stored could undo a change or a logout that another
+  // tab is making.
+  if ((await getStoredSalt()) === salt) current = { key, salt };
+  else await writeCurrentKey(salt, key);
   return true;
 }
 
 /** Removes the keys that no entry needs, except the current one. */
 export async function dropUnusedKeys(saltsInUse: Set<string>) {
-  // Another tab may have made a different key current.
+  const names = await cryptoStore.keys();
+  // Another tab may have made a different key current. Read after listing, so
+  // that a key it added before the list was made is known to be in use.
   const storedSalt = await getStoredSalt();
-  for (const name of await cryptoStore.keys()) {
+  for (const name of names) {
     if (!name.startsWith(ITEM_PREFIX)) continue;
     const salt = name.slice(ITEM_PREFIX.length);
     if (saltsInUse.has(salt)) continue;
