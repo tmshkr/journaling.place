@@ -112,6 +112,20 @@ describe("the old key", () => {
     expect(isStored(key)).toBe(false);
   });
 
+  // It takes the refused version's place if it wins the conflict.
+  it("is kept for the server's version of a refused entry", async () => {
+    const theirs = await writtenElsewhere("theirs");
+    await tab.db.refused.insert({
+      id: theirs.id,
+      reason: "TOO_LARGE",
+      base: null,
+      server: theirs,
+    });
+    await makeCurrent(next);
+    await tidy();
+    expect(isStored(key)).toBe(true);
+  });
+
   it("is kept if the browser can't tell which accounts there are", async () => {
     await makeCurrent(next);
     vi.spyOn(indexedDB, "databases").mockRejectedValue(new Error("no"));
