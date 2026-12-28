@@ -66,6 +66,37 @@ describe("getJournals", () => {
     expect(ids(page.journals)).toEqual([recent._id.toString()]);
   });
 
+  // Numbering changes nothing that an old tab shows, so it mustn't download the
+  // whole journal again after the deploy.
+  it("doesn't return an old entry again once it has its first number", async () => {
+    const { user, client } = await account();
+    await insertJournal(user._id, { updatedAt: minutesAgo(60) });
+    await client.sync.pull({ after: 0, limit: 100 });
+
+    const page = await client.journal.getJournals({
+      ts: minutesAgo(1).getTime(),
+    });
+
+    expect(page.journals).toEqual([]);
+  });
+
+  // Older code doesn't set writtenAt, and may leave updatedAt as it was.
+  it("returns a numbered entry that older code has changed since", async () => {
+    const { user, client } = await account();
+    const { _id } = await insertJournal(user._id, {
+      updatedAt: minutesAgo(60),
+    });
+    const { checkpoint } = await client.sync.pull({ after: 0, limit: 100 });
+    await journals.updateOne({ _id }, { $set: { status: "TRASHED" } });
+    await client.sync.pull({ after: checkpoint, limit: 100 });
+
+    const page = await client.journal.getJournals({
+      ts: minutesAgo(1).getTime(),
+    });
+
+    expect(ids(page.journals)).toEqual([_id.toString()]);
+  });
+
   it("returns every entry without a ts", async () => {
     const { user, client } = await account();
     await insertJournal(user._id);

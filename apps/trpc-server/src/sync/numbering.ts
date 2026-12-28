@@ -59,6 +59,7 @@ export async function numberEntries({
     .find(unnumbered(user._id), {
       session,
       projection: {
+        syncSeq: 1,
         status: 1,
         iv: 1,
         stampedIv: 1,
@@ -97,8 +98,12 @@ function numbering(entry: JournalDocument, syncSeq: number) {
     ...(entry.status === "ACTIVE" && { trashedAt: "" as const }),
   };
 
+  // writtenAt tells tabs from before sync to download an entry again. A first
+  // number changes nothing that they haven't found by its updatedAt.
+  const { writtenAt, ...set } = stamped(fields, entry);
+
   return {
-    $set: stamped(fields, entry),
+    $set: entry.syncSeq === undefined ? set : { ...set, writtenAt },
     // MongoDB refuses an empty $unset.
     ...(Object.keys(unset).length && { $unset: unset }),
     $inc: { version: 1 },
