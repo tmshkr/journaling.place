@@ -71,7 +71,7 @@ export interface Replication {
 
 // RxDB takes a page that isn't full as the last one.
 const PULL_PAGE = 100;
-// The entries can be 16 MiB each, so the server is asked for fewer at a time.
+// The most that the server takes. The entries can be 16 MiB each.
 const SERVER_PULL_PAGE = 20;
 // The most rows that the server takes.
 const PUSH_ROWS = 20;
@@ -423,6 +423,7 @@ async function replicate({
         for (const entry of page.entries) {
           if (await refusals.noteChange(entry)) await touch(entry.id);
         }
+        await keepNewerTexts(page.entries);
       }
       // Again, and last, because that took a while.
       if (!isOutdated()) {
@@ -442,8 +443,10 @@ async function replicate({
     let checkpoint = after;
     let isLast = false;
     while (!isLast && entries.length < pageSize) {
+      // Never more than RxDB asked for, as the server's pages can be any size.
+      const limit = Math.min(SERVER_PULL_PAGE, pageSize - entries.length);
       const page = await callServer(() =>
-        api.pull({ after: checkpoint, limit: SERVER_PULL_PAGE }, { signal })
+        api.pull({ after: checkpoint, limit }, { signal })
       );
       // Before anything of it is stored. After a password change it has to be
       // pulled again with the new key. It can also be another account's, if
@@ -452,10 +455,27 @@ async function replicate({
       const salt = currentSalt();
       if (!salt || page.salt !== salt) throw staleKey();
       entries.push(...page.entries);
-      checkpoint = page.checkpoint;
-      isLast = page.entries.length < SERVER_PULL_PAGE;
+      ({ checkpoint, isLast } = page);
     }
     return { entries, checkpoint, isLast };
+  }
+
+  /**
+   * Sets aside the texts on this device that the server had, and lost when its
+   * database was restored from a backup. RxDB would replace them with the older
+   * ones, and no other device may have them. The server's `version` of an entry
+   * goes up with each write, so otherwise a new text comes with a higher one.
+   */
+  async function keepNewerTexts(entries: SyncEntry[]) {
+    const docs = await read(db.entries.findByIds(entries.map(({ id }) => id)));
+    for (const { id, contentId, version, status } of entries) {
+      const mine = docs.get(id)?.toMutableJSON();
+      // An edit that wasn't sent yet is dealt with as a conflict.
+      if (!mine?.ciphertext || mine.dirty) continue;
+      if (mine.contentId === contentId || version > mine.version) continue;
+      const reason = status === "DELETED" ? "deleted" : "edited";
+      await keepSetAside(db, mine, reason);
+    }
   }
 
   /**

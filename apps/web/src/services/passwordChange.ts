@@ -399,8 +399,7 @@ async function fetchEntries(salt: string) {
     const page = await rpc.sync.pull({ after: checkpoint, limit: PULL_PAGE });
     if (page.salt !== salt) throw new OtherSaltError();
     page.entries.forEach((entry) => entries.set(entry.id, entry));
-    checkpoint = page.checkpoint;
-    isLast = page.entries.length < PULL_PAGE;
+    ({ checkpoint, isLast } = page);
   }
   return { entries: [...entries.values()], checkpoint };
 }

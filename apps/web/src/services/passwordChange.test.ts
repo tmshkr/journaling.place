@@ -240,6 +240,18 @@ describe("changePassword", () => {
     expect(passwordIsAskedFor()).toBe(false);
   });
 
+  it("encrypts every entry if the server sends smaller pages", async () => {
+    server.maxPage = 2;
+    const ids = await open("one", "two", "three");
+    await change();
+    await until(() => expect(keyring.currentSalt()).toBe(server.salt));
+    expect(await Promise.all(ids.map(textOnServer))).toEqual([
+      "one",
+      "two",
+      "three",
+    ]);
+  });
+
   it("has the server check passwords against the new one", async () => {
     await open("text");
     await change();

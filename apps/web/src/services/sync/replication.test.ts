@@ -59,6 +59,36 @@ describe("pulling", () => {
     await until(async () => expect(await tab.find(id)).toBeDefined());
   });
 
+  it("goes on after a page that is smaller than it asked for", async () => {
+    server.maxPage = 7;
+    await onServer(...Array.from({ length: 120 }, (_, i) => `entry ${i}`));
+    const tab = await openSyncedTab();
+    expect(await tab.db.entries.find().exec()).toHaveLength(120);
+  });
+
+  it("gets everything again after the server's database was restored", async () => {
+    const [edited, untouched] = await onServer("in the backup", "untouched");
+    const restore = server.backUp();
+    const tab = await openSyncedTab();
+    await tab.edit(edited, "since the backup");
+    await untilClean(tab.db);
+    await onServer("only on this device");
+    server.signal();
+    await until(async () =>
+      expect(await tab.db.entries.find().exec()).toHaveLength(3)
+    );
+
+    restore();
+    // Its number is one that this device has already passed.
+    const [id] = await onServer("since the restore");
+    server.signal();
+    await until(async () => expect(await tab.find(id)).toBeDefined());
+    expect(await read(await tab.find(edited))).toBe("in the backup");
+    expect(await read(await tab.find(untouched))).toBe("untouched");
+    // Nothing else has it any more.
+    expect(await setAsideTexts(tab.db)).toEqual(["since the backup"]);
+  });
+
   it("removes an entry that was deleted elsewhere", async () => {
     const [id] = await onServer("gone soon");
     const tab = await openSyncedTab();

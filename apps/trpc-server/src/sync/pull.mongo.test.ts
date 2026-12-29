@@ -17,7 +17,7 @@ const salt = Buffer.from([1, 2, 3]);
 async function account() {
   const user = await createUser({ salt: new Binary(salt) });
   const client = createClient(user);
-  const pull = (after = 0, limit = 100) => client.sync.pull({ after, limit });
+  const pull = (after = 0, limit = 20) => client.sync.pull({ after, limit });
   return { user, client, pull };
 }
 
@@ -66,10 +66,10 @@ afterEach(() => {
 });
 
 describe("sync.pull", () => {
-  it("returns 250 entries with equal updatedAt in three pages, each exactly once", async () => {
+  it("returns 50 entries with equal updatedAt in three pages, each exactly once", async () => {
     const { user, pull } = await account();
     const updatedAt = new Date(2026, 0, 1);
-    const entries = Array.from({ length: 250 }, () => ({
+    const entries = Array.from({ length: 50 }, () => ({
       _id: new ObjectId(),
       authorId: user._id,
       ciphertext: new Binary(Buffer.from("text")),
@@ -85,7 +85,12 @@ describe("sync.pull", () => {
     const third = await pull(second.checkpoint);
 
     const pages = [first, second, third].map((page) => ids(page.entries));
-    expect(pages.map((page) => page.length)).toEqual([100, 100, 50]);
+    expect(pages.map((page) => page.length)).toEqual([20, 20, 10]);
+    expect([first, second, third].map(({ isLast }) => isLast)).toEqual([
+      false,
+      false,
+      true,
+    ]);
     expect(pages.flat().sort()).toEqual(
       entries.map(({ _id }) => _id.toString()).sort(),
     );
@@ -101,7 +106,7 @@ describe("sync.pull", () => {
       ciphertext: Buffer.from("text").toJSON(),
       iv: Buffer.from("iv").toJSON(),
     });
-    const second = await pull(first.checkpoint, 100);
+    const second = await pull(first.checkpoint);
 
     expect(first.checkpoint).toBe(2);
     expect(ids(second.entries)).toContain(written.id);
@@ -151,6 +156,7 @@ describe("sync.pull", () => {
     expect(page).toEqual({
       salt: salt.toString("base64"),
       checkpoint: 1,
+      isLast: true,
       entries: [
         {
           id: entry._id.toString(),
@@ -173,7 +179,7 @@ describe("sync.pull", () => {
     const user = await createUser();
     await insertJournal(user._id);
 
-    const page = await createClient(user).sync.pull({ after: 0, limit: 100 });
+    const page = await createClient(user).sync.pull({ after: 0, limit: 20 });
 
     expect(page.salt).toBeNull();
     expect(syncEntrySchema.parse(page.entries[0]).salt).toBe("");
@@ -228,6 +234,44 @@ describe("sync.pull", () => {
     expect(second.entries[0].contentId).not.toBe(first.entries[0].contentId);
   });
 
+  it("starts over for a checkpoint from before the database was restored", async () => {
+    const { user, pull } = await account();
+    const entries = await Promise.all(
+      [1, 2, 3].map(() => insertJournal(user._id)),
+    );
+    const { checkpoint } = await pull();
+
+    const page = await pull(checkpoint + 1, 2);
+    expect(page.entries).toHaveLength(2);
+    expect(page.checkpoint).toBe(2);
+    expect(page.isLast).toBe(false);
+    const rest = await pull(page.checkpoint, 2);
+    expect(ids([...page.entries, ...rest.entries]).sort()).toEqual(
+      ids(entries.map(({ _id }) => ({ id: _id.toString() }))).sort(),
+    );
+    // One that is up to date still gets nothing.
+    expect((await pull(checkpoint)).entries).toEqual([]);
+  });
+
+  // The commands in "After restoring a backup" in pulumi/README.md.
+  it("returns every entry once the numbers were raised after a restore", async () => {
+    const { user, pull } = await account();
+    await Promise.all([1, 2].map(() => insertJournal(user._id)));
+    const before = await pull();
+    // What a device had pulled that saw more writes than the backup has.
+    const checkpoint = before.checkpoint + 500;
+
+    await users.updateMany({}, { $inc: { syncSeq: 1_000_000 } });
+    await journals.updateMany({}, { $unset: { syncSeq: "" } });
+
+    const { entries } = await pull(checkpoint);
+    const contentIds = (page: typeof before) =>
+      page.entries.map(({ id, contentId }) => `${id}:${contentId}`).sort();
+    // The texts are the same, so no edit made offline conflicts with them.
+    expect(contentIds({ ...before, entries })).toEqual(contentIds(before));
+    expect(await syncSeqOf(user._id)).toBeGreaterThan(1_000_000);
+  });
+
   it("never returns another user's entries", async () => {
     const { user, pull } = await account();
     const other = await createUser();
@@ -237,9 +281,11 @@ describe("sync.pull", () => {
     expect(ids((await pull()).entries)).toEqual([mine._id.toString()]);
   });
 
-  it("returns at most 100 entries at a time", async () => {
+  // Each can have 22 MiB of base64, and Node can't make a longer string than
+  // 512 MiB of the reply.
+  it("returns at most 20 entries at a time", async () => {
     const { pull } = await account();
 
-    await expect(pull(0, 101)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(pull(0, 21)).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

@@ -191,8 +191,10 @@ Good to know:
 - **Nothing rolls back by itself.** If a new pod never becomes ready, the old one
   keeps serving. But the e2e tests run once the new version is live, so it stays
   live if they fail.
-- **The database isn't rolled back.** Each start runs `prisma db push` with that
-  version's schema, so a schema change has to work with the previous version too.
+- **The database isn't rolled back.** If you restore a backup of it, see
+  [below](#after-restoring-a-backup-of-the-database). Each start runs
+  `prisma db push` with that version's schema, so a schema change has to work with
+  the previous version too.
   Local-first sync doesn't fully: see [below](#rolling-back-past-local-first-sync).
   Entries are encrypted, so the server can't convert them to an older format.
 - **To turn off follow-up questions**, set `jp:followUpQuestions` to `false` (see
@@ -264,6 +266,35 @@ by themselves:
   before a password change could then save entries that the new password can't open.
 
 Run these in `mongosh`, on that environment's database.
+
+### After restoring a backup of the database
+
+Devices remember the number of the last write that they got, in a sequence that
+the server keeps for each user (`User.syncSeq`). A backup has lower numbers. The
+server gives a device everything again if its number is higher than the user's, but
+it can't tell once new writes have passed the device's number, and the device then
+never gets some of the entries. So give every entry a new number, higher than any
+that a device can have. **Before the app runs on the restored database**, run this
+in `mongosh`, on that database, in this order:
+
+```js
+db.User.updateMany({}, { $inc: { syncSeq: 1000000 } })
+db.Journal.updateMany({}, { $unset: { syncSeq: "" } })
+```
+
+The server numbers the entries again when each user's are next read or written, and
+every device then gets all of them. After another restore, add a million more than
+the last time (`2000000`, and so on), because that backup can be from before this
+one.
+
+What was saved after the backup was made:
+
+- **A text that was changed since** is replaced by the one from the backup. A
+  device that had the newer one sets it aside, and asks the user to review it. The
+  user should open the app on each device, because no other one gets that text.
+- **An entry that was created since** stays on the devices that have it, but isn't
+  sent again until its text is edited there.
+- **A password that was changed since** is the old one again.
 
 ### Moving an environment to another cluster
 

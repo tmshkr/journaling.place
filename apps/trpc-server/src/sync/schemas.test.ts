@@ -25,6 +25,16 @@ describe("the bytes in a sync entry", () => {
   });
 });
 
+it("takes a contentId of up to 100 characters", () => {
+  const { contentId } = syncEntrySchema.shape;
+
+  // As the web app makes them.
+  const id = `${Date.now()}-${crypto.randomUUID()}`;
+  expect(contentId.safeParse(id).success).toBe(true);
+  expect(contentId.safeParse("a".repeat(100)).success).toBe(true);
+  expect(contentId.safeParse("a".repeat(101)).success).toBe(false);
+});
+
 describe("the bytes of a password change", () => {
   const { newSalt, entries } = changePasswordSchema.shape;
   const { iv } = entries.element.shape;

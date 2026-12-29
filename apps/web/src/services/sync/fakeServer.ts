@@ -42,6 +42,8 @@ export class FakeServer {
   /** Ids of entries that belong to another account. */
   notYours = new Set<string>();
   maxCiphertextBytes = MAX_CIPHERTEXT_BYTES;
+  /** The most entries that it returns at a time, whatever it's asked for. */
+  maxPage = Infinity;
   /** The ids in each push that was let through or refused. */
   pushes: string[][] = [];
   /** Every row that was pushed, as it was sent. */
@@ -61,6 +63,16 @@ export class FakeServer {
       version: version + versions,
       syncSeq: ++this.seq,
     });
+  }
+
+  /** Backs up the entries, and returns the function that restores them. */
+  backUp() {
+    const entries = new Map(this.entries);
+    const { seq } = this;
+    return () => {
+      this.entries = new Map(entries);
+      this.seq = seq;
+    };
   }
 
   signal() {
@@ -110,7 +122,7 @@ export class FakeServer {
         .input(
           z.object({
             after: z.number().int().nonnegative(),
-            limit: z.number().int().min(1).max(100),
+            limit: z.number().int().min(1).max(20),
           })
         )
         .handler(async ({ input }) => {
@@ -224,14 +236,16 @@ export class FakeServer {
   }
 
   private pull({ after, limit }: { after: number; limit: number }) {
+    const pageSize = Math.min(limit, this.maxPage);
     const entries = [...this.entries.values()]
-      .filter(({ syncSeq }) => syncSeq > after)
+      .filter(({ syncSeq }) => after > this.seq || syncSeq > after)
       .sort((a, b) => a.syncSeq - b.syncSeq)
-      .slice(0, limit);
+      .slice(0, pageSize);
+    const isLast = entries.length < pageSize;
     return {
       entries: entries.map((entry) => this.toSyncEntry(entry)),
-      checkpoint:
-        entries.length === limit ? entries[limit - 1].syncSeq : this.seq,
+      checkpoint: isLast ? this.seq : entries[pageSize - 1].syncSeq,
+      isLast,
       salt: this.salt,
     };
   }

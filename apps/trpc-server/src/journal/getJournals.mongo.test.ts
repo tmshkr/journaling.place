@@ -71,7 +71,7 @@ describe("getJournals", () => {
   it("doesn't return an old entry again once it has its first number", async () => {
     const { user, client } = await account();
     await insertJournal(user._id, { updatedAt: minutesAgo(60) });
-    await client.sync.pull({ after: 0, limit: 100 });
+    await client.sync.pull({ after: 0, limit: 20 });
 
     const page = await client.journal.getJournals({
       ts: minutesAgo(1).getTime(),
@@ -86,9 +86,9 @@ describe("getJournals", () => {
     const { _id } = await insertJournal(user._id, {
       updatedAt: minutesAgo(60),
     });
-    const { checkpoint } = await client.sync.pull({ after: 0, limit: 100 });
+    const { checkpoint } = await client.sync.pull({ after: 0, limit: 20 });
     await journals.updateOne({ _id }, { $set: { status: "TRASHED" } });
-    await client.sync.pull({ after: checkpoint, limit: 100 });
+    await client.sync.pull({ after: checkpoint, limit: 20 });
 
     const page = await client.journal.getJournals({
       ts: minutesAgo(1).getTime(),

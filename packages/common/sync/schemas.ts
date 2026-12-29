@@ -33,7 +33,7 @@ const status = z.enum([
 export const syncEntrySchema = z.object({
   id: objectId,
   /** A new id for each version of the text. The server only compares it. */
-  contentId: z.string().min(1),
+  contentId: z.string().min(1).max(100),
   status,
   ciphertext: base64Schema.nullable(),
   iv: base64Schema.nullable(),

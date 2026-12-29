@@ -70,7 +70,7 @@ async function account() {
   });
 
   const client = createClient(user);
-  const pull = () => client.sync.pull({ after: 0, limit: 100 });
+  const pull = () => client.sync.pull({ after: 0, limit: 20 });
   const { checkpoint } = await pull();
   const change = (
     ids: (string | ObjectId)[] = [active._id, trashed._id],
@@ -157,7 +157,7 @@ describe("sync.changePassword", () => {
       code: "CONFLICT",
       data: { reason: "STALE_KEY" },
     });
-    const page = await other.sync.pull({ after: 0, limit: 100 });
+    const page = await other.sync.pull({ after: 0, limit: 20 });
     expect(page.salt).toBe(newSalt);
     expect(
       page.entries.find(({ id }) => id === active._id.toString()),

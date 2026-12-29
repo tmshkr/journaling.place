@@ -25,7 +25,7 @@ async function account() {
   const client = createClient(user);
   const push = (...rows: PushRow[]) => client.sync.push({ salt, rows });
   const pull = async () =>
-    (await client.sync.pull({ after: 0, limit: 100 })).entries;
+    (await client.sync.pull({ after: 0, limit: 20 })).entries;
   return { user, client, push, pull };
 }
 
