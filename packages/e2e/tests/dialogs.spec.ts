@@ -32,6 +32,7 @@ test("a dialog that opens while another one fades out isn't empty", async ({
     await expect(page.getByRole("dialog").locator(":focus")).toHaveCount(1);
   }
 
+  await page.waitForTimeout(400);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.context().close();
