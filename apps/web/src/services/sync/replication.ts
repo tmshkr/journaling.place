@@ -358,16 +358,21 @@ async function replicate({
     isIdleAgain = true;
     if (isSendingMissed) return;
     isSendingMissed = true;
+    const { up } = replication.internalReplicationState!.events.active;
     try {
       while (isIdleAgain && !signal.aborted) {
         isIdleAgain = false;
         const missed = await findUnpushed();
-        if (signal.aborted || !missed.length) continue;
+        // If RxDB has been at work meanwhile, they may be what it's pushing. It
+        // is idle again after that, so this looks again.
+        if (signal.aborted || isIdleAgain || up.getValue()) continue;
+        if (!missed.length) continue;
         await Promise.all(missed.map(({ id }) => touch(id)));
         // RxDB can drop these too, if it resyncs just now. But not at once: it
         // may be that it can't note what was pushed.
         await wait(retryTime, signal);
-        isIdleAgain = true;
+        // It can still be pushing them, for as long as the device is offline.
+        isIdleAgain = !up.getValue();
       }
     } finally {
       isSendingMissed = false;

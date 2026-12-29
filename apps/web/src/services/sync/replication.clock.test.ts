@@ -187,6 +187,38 @@ it("tries an entry again whose key was added, after the clock was ahead", async 
   expect(await page.db.refused.find().exec()).toEqual([]);
 });
 
+it("doesn't write a missed edit again while it's being sent", async () => {
+  clockIsOffBy = HOUR;
+  const id = await syncedEntry();
+
+  clockIsOffBy = 0;
+  const offline = await loadPage();
+  await offline.save(id, "second");
+
+  const page = await loadPage();
+  let isOffline = true;
+  let failed = 0;
+  page.sync({
+    get pushError() {
+      if (!isOffline) return undefined;
+      failed++;
+      return new Error("offline");
+    },
+  });
+  // From now on RxDB is pushing it, until the device is online.
+  await until(() => expect(failed).toBeGreaterThan(0));
+  const writes = vi.fn();
+  const subscription = page.db.entries.$.subscribe(writes);
+  // The time between these is also how long it waits before it looks again.
+  await until(() => expect(failed).toBeGreaterThan(20));
+  subscription.unsubscribe();
+  expect(writes).not.toHaveBeenCalled();
+
+  isOffline = false;
+  await untilClean(page.db);
+  expect(await page.textOnServer(id)).toBe("second");
+});
+
 it("doesn't send an entry again and again that the server refuses", async () => {
   clockIsOffBy = HOUR;
   const id = await syncedEntry();
@@ -198,15 +230,19 @@ it("doesn't send an entry again and again that the server refuses", async () => 
   server!.pushes = [];
 
   const page = await loadPage();
-  const { resync } = page.sync();
+  let pulls = 0;
+  const { resync } = page.sync({ beforePull: () => pulls++ });
   await until(async () =>
     expect(await page.db.refused.find().exec()).toHaveLength(1)
   );
   const writes = vi.fn();
   const subscription = page.db.entries.$.subscribe(writes);
   for (let count = 0; count < 5; count++) {
-    resync();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    const before = pulls;
+    await until(() => {
+      resync();
+      expect(pulls).toBeGreaterThan(before);
+    });
   }
   subscription.unsubscribe();
   expect(server!.pushes).toEqual([[id]]);
