@@ -7,6 +7,7 @@ import { removeDatabase } from "./database";
 import { FakeServer } from "./fakeServer";
 import { cryptoItems } from "./memoryStorage";
 import { startReplication, type SyncApi } from "./replication";
+import { markDiscarded, setAside } from "./setAside";
 import {
   deleteElsewhere,
   dirtyIds,
@@ -316,6 +317,8 @@ describe("pushing", () => {
   });
 
   it("stores no plaintext", async () => {
+    // Reading the large entries of other tests can take seconds.
+    const existing = (await indexedDB.databases()).map(({ name }) => name);
     const tab = await openSyncedTab();
     const id = await tab.create("secret words");
     await untilClean(tab.db);
@@ -327,7 +330,7 @@ describe("pushing", () => {
       expect(await setAsideTexts(tab.db)).toHaveLength(1)
     );
 
-    const stored = await dumpIndexedDb();
+    const stored = await dumpIndexedDb({ except: existing });
     expect(stored).toContain(id);
     expect(stored).not.toContain("secret words");
     expect(JSON.stringify(server.received)).not.toContain("secret words");
@@ -601,6 +604,37 @@ describe("refused entries", () => {
     await until(async () =>
       expect(await read(await tab.find(id))).toBe("theirs again")
     );
+  });
+
+  it("give way to the server's version once the user discards their text", async () => {
+    const { id, tab } = await withRefusedEdit();
+    const entry = (await tab.find(id))!;
+    // As when the edit was skipped before its earlier password was entered.
+    await setAside(tab.db, entry, "locked");
+    await markDiscarded(tab.db, `${id}:${entry.contentId}`);
+    await tab.stop();
+    tab.sync();
+    await untilClean(tab.db);
+    expect(await read(await tab.find(id))).toBe("small");
+    expect(await textOnServer(id)).toBe("small");
+    await until(async () => expect(await refusals(tab.db)).toEqual([]));
+  });
+
+  it("are tried once more after an answer that doesn't help", async () => {
+    const { id, tab } = await withRefusedEdit();
+    const refusal = await tab.db.refused.findOne(id).exec();
+    await refusal!.incrementalPatch({ isAnswered: true });
+    const pushes = server.pushes.length;
+    await tab.stop();
+    tab.sync();
+    await until(async () =>
+      expect((await refusals(tab.db))[0].isAnswered).toBeUndefined()
+    );
+    await tab.stop();
+    const again = tab.sync();
+    await again.firstPull;
+    expect(server.pushes).toHaveLength(pushes + 1);
+    expect(await dirtyIds(tab.db)).toEqual([id]);
   });
 
   it("are set aside when the entry is deleted elsewhere", async () => {
@@ -1202,7 +1236,8 @@ describe("removeDatabase", () => {
 });
 
 /** Everything in every IndexedDB database, as text. */
-async function dumpIndexedDb() {
+/** Everything in the databases, except in those with the given names. */
+async function dumpIndexedDb({ except }: { except: (string | undefined)[] }) {
   const result = <T>(request: IDBRequest<T>) =>
     new Promise<T>((resolve, reject) => {
       request.onsuccess = () => resolve(request.result);
@@ -1210,6 +1245,7 @@ async function dumpIndexedDb() {
     });
   const values: unknown[] = [];
   for (const { name } of await indexedDB.databases()) {
+    if (except.includes(name)) continue;
     const db = await result(indexedDB.open(name!));
     for (const store of db.objectStoreNames) {
       values.push(

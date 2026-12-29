@@ -26,8 +26,11 @@ export class Refusals {
   /** Reads what is stored, and returns it. */
   async load(): Promise<Refusal[]> {
     for (const row of await read(this.db.refused.find())) {
-      // Its key may have been added, or its conflict not dealt with yet.
-      const retry = row.reason === "UNKNOWN_KEY" || row.server !== null;
+      // Its key may have been added, or the user has discarded its text, or its
+      // conflict wasn't dealt with yet. If it's refused again, add() forgets
+      // the answer, so it isn't tried on and on.
+      const retry =
+        row.reason === "UNKNOWN_KEY" || !!row.isAnswered || row.server !== null;
       this.rows.set(row.id, { ...row.toMutableJSON(), retry });
     }
     return [...this.rows.values()];
