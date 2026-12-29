@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   askForSessionId,
   getAccountUser,
+  getOtherUser,
   getSessionUser,
   refreshSession,
   useSession,
@@ -19,6 +20,16 @@ const session = vi.hoisted(() => ({
   ask: vi.fn(),
 }));
 
+/** The user with typed text that isn't stored. */
+const unsaved = vi.hoisted(() => ({ userId: null as string | null }));
+vi.mock("src/services/unsaved", () => ({
+  hasUnsavedOf: (userId: string) => unsaved.userId === userId,
+  onUnsavedChange: () => () => {},
+}));
+// The hook is called without a component here.
+vi.mock("react", () => ({
+  useSyncExternalStore: (_subscribe: unknown, get: () => unknown) => get(),
+}));
 vi.mock("better-auth/react", () => ({
   createAuthClient: () => ({
     useSession: () => session,
@@ -104,5 +115,29 @@ describe("useSession", () => {
     session.data = { user: { id: "another" } };
     expect(getAccountUser()).toEqual({ id: "another" });
     expect(useSession().status).toBe("authenticated");
+  });
+
+  it("stays with the user whose text isn't saved, though another one signs in", () => {
+    const [me, another] = [{ id: "writer" }, { id: "next" }];
+    session.data = { user: me };
+    useSession();
+    expect(getOtherUser()).toBeNull();
+    unsaved.userId = "writer";
+    session.data = { user: another };
+    expect(useSession()).toEqual({ user: me, status: "replaced" });
+    expect(getAccountUser()).toEqual(me);
+    // Nothing may use the other one's session.
+    expect(getSessionUser()).toBeNull();
+    expect(getOtherUser()).toEqual(another);
+
+    // They have signed in again.
+    session.data = { user: me };
+    expect(useSession()).toEqual({ user: me, status: "authenticated" });
+
+    session.data = { user: another };
+    unsaved.userId = null;
+    expect(useSession()).toEqual({ user: another, status: "authenticated" });
+    expect(getSessionUser()).toEqual(another);
+    expect(getOtherUser()).toBeNull();
   });
 });

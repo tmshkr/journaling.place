@@ -14,4 +14,5 @@ export const logoutFailures: Record<LogoutFailure, string> = {
     "You couldn't be logged out, so you're still logged in. Nothing was removed from this device. Please try again.",
   passwordChange:
     "You weren't logged out, because your password is being changed. Please try again once that's done.",
+  busy: "You weren't logged out, because another tab is busy. Nothing was changed. Please try again.",
 };

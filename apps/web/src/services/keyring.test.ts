@@ -22,6 +22,7 @@ vi.mock("./localForage", () => ({
       return value;
     },
     removeItem: async (name: string) => void items.delete(name),
+    clear: async () => items.clear(),
     keys: async () => {
       await meanwhile.afterList?.();
       return [...items.keys()];
@@ -500,5 +501,44 @@ describe("keyring", () => {
     expect(entry.ciphertext.length % 4).toBe(0);
     expect(entry.ciphertext).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
     await expect(keyring.decryptEntry(entry)).resolves.toBe(text);
+  });
+});
+
+describe("removeAllKeys", () => {
+  const change = (userId: string, salt: string) => ({
+    userId,
+    from: "old",
+    salt,
+  });
+
+  it("keeps only what others have to be told of a password change", async () => {
+    await keyring.setKeysOwner("me");
+    await usePassword("password");
+    await keyring.addPendingKey(
+      change("me", "mine"),
+      await deriveKey("new password", newSalt())
+    );
+    await keyring.saveChange(change("another", "unknown"));
+    await keyring.saveChange({
+      ...change("another", "refused"),
+      refusal: { reason: "Too large" },
+    });
+    await keyring.saveChange({
+      ...change("another", "confirmed"),
+      isConfirmed: true,
+    });
+    await keyring.removeAllKeys({ userId: "me" });
+    expect([...items.keys()]).toEqual(["change:unknown"]);
+    // What another tab would need to put a key back.
+    expect(await keyring.getStoredSalt()).toBeNull();
+  });
+
+  it("removes everything if the changes can't be read", async () => {
+    await keyring.saveChange(change("another", "unknown"));
+    vi.spyOn(items, "get").mockImplementationOnce(() => {
+      throw new Error("damaged");
+    });
+    await keyring.removeAllKeys({ userId: "me" });
+    expect(items.size).toBe(0);
   });
 });

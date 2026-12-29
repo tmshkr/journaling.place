@@ -14,6 +14,7 @@ import {
   findSamples,
   pauseSyncing,
   setAsideLockedEdits,
+  openWithoutSyncing,
   startAccount,
   stopAccount,
   unlockEdits,
@@ -268,6 +269,28 @@ describe("closing an account", () => {
 });
 
 // Signing in in another tab replaces the session that all tabs share.
+describe("an account that is open without syncing", () => {
+  it("stores what is written, and sends it once it syncs again", async () => {
+    await startAccount(userId);
+    await untilLoaded();
+    await openWithoutSyncing(userId);
+    const id = await write("written meanwhile");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(texts()).toContain("written meanwhile");
+    expect(server.entries.has(id)).toBe(false);
+
+    await startAccount(userId);
+    await until(() => expect(server.entries.has(id)).toBe(true));
+  });
+
+  it("lets a write go on that has waited for the account", async () => {
+    const written = write("typed too early");
+    await openWithoutSyncing(userId);
+    const id = await written;
+    expect(server.entries.has(id)).toBe(false);
+  });
+});
+
 describe("another account's session", () => {
   it("shows and stores each account's own entries only, and misses none", async () => {
     await onServer("mine");

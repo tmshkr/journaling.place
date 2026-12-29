@@ -55,7 +55,7 @@ export function AppShell({ children }) {
   const [search, setSearch] = useState("");
 
   const router = useRouter();
-  const { user } = useSession();
+  const { user, status } = useSession();
   const networkStatus = useAppSelector(selectNetworkStatus);
   const isWaitingForServer = useAppSelector(selectIsWaitingForServer);
   const hasFailedSave = useAppSelector(selectHasFailedSave);
@@ -253,8 +253,8 @@ export function AppShell({ children }) {
               </p>
             )}
             <SessionNotices />
-            <PasswordChangeNotice />
-            {hasFailedSave && (
+            {status !== "replaced" && <PasswordChangeNotice />}
+            {hasFailedSave && status !== "replaced" && (
               <p
                 role="alert"
                 className="bg-paper-shade px-[22px] py-3 text-sm text-error md:px-10"
@@ -299,7 +299,9 @@ function Navigation({
           key={item.name}
           href={item.href ? item.href : "#"}
           aria-current={item.current ? "page" : undefined}
-          onClick={() => {
+          onClick={(event) => {
+            // Going to "#" would open a new entry in place of the one on screen.
+            if (!item.href) event.preventDefault();
             item.onClick?.();
             onNavigate?.();
           }}

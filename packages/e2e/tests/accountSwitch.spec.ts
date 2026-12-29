@@ -530,6 +530,119 @@ test("after another account signed in, the first one's keys are gone, and its en
   await expect(listed(otherTab, text)).toHaveCount(1);
 });
 
+/** Makes storing entries fail in a tab, as a full disk does, until it's undone. */
+const setDiskFull = (page: Page, isFull: boolean) =>
+  page.evaluate((isFull) => {
+    const state = window as unknown as { isFull?: boolean };
+    if (state.isFull === undefined) {
+      for (const name of ["put", "add"] as const) {
+        const write = IDBObjectStore.prototype[name];
+        IDBObjectStore.prototype[name] = function (...args) {
+          // The keys are in the other database.
+          const isEntry = this.transaction.db.name !== "journaling.place";
+          if (state.isFull && isEntry) {
+            throw new DOMException("Full", "QuotaExceededError");
+          }
+          return write.apply(this, args);
+        };
+      }
+    }
+    state.isFull = isFull;
+  }, isFull);
+
+/**
+ * Types text that a tab can't store, ends the session, and signs another
+ * account in in a second tab, which waits for the first one. Then the first tab
+ * is shown, and finds out who is signed in.
+ */
+async function openWithUnsavedText(browser: Browser, text: string) {
+  const page = await openDevice(browser);
+  await navigate(page, "/new");
+  await page.waitForURL("**/new");
+  await setDiskFull(page, true);
+  await typeInEditor(page, text);
+  await expect(page.getByText("aren't saved yet")).toBeVisible();
+
+  await sessions().deleteMany({ token: await tokenOf(page) });
+  const otherTab = await page.context().newPage();
+  const email = `second-${Date.now()}@example.com`;
+  await otherTab.goto(await requestMailedLink(otherTab, email));
+  await expect(modal(otherTab, "other-account-text")).toBeVisible({
+    timeout: 15_000,
+  });
+  await page.bringToFront();
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange"))
+  );
+  const notice = modal(page, "unsaved-text-of-account");
+  await expect(notice).toBeVisible();
+  return { page, otherTab, email, notice };
+}
+
+const editor = (page: Page) => page.locator(".ql-editor");
+
+test("a tab keeps its account's text on screen while it can't be saved, though another one has signed in", async ({
+  browser,
+}) => {
+  skipWithoutMailpit();
+  const text = `couldn't be saved ${Date.now()}`;
+  const { page, otherTab, email, notice } = await openWithUnsavedText(
+    browser,
+    text
+  );
+  await expect(notice).toContainText(TEST_USER_EMAIL);
+  await expect(notice).toContainText(email);
+  await expect(editor(page)).toHaveText(text);
+  await expect(passwordInput(page)).toHaveCount(0);
+  await editor(page).selectText();
+  expect(await page.evaluate(() => String(getSelection()))).toContain(text);
+  // The next account can't write yet, and nothing of the last one is removed.
+  await expect(editor(otherTab)).toHaveAttribute("contenteditable", "false");
+  await page.waitForTimeout(5000);
+  await expect(editor(page)).toHaveText(text);
+  expect(await storedKeys(page)).toContain("key");
+
+  await setDiskFull(page, false);
+  await expect(passwordInput(page)).toBeVisible({ timeout: 15_000 });
+  await expect(editor(page)).not.toContainText(text);
+  await enterJournalPassword(otherTab, { saveSession: false });
+  await expect(editor(otherTab)).toHaveAttribute("contenteditable", "true");
+
+  await clickLogOut(otherTab);
+  await expect(signedOutPage(otherTab)).toBeVisible({ timeout: 15_000 });
+  await signIn(otherTab, mongoClient);
+  await enterJournalPassword(otherTab, { saveSession: false });
+  await navigate(otherTab, "/journal");
+  await expect(listed(otherTab, text)).toHaveCount(1);
+});
+
+test("text of the last account can be discarded, after asking once more", async ({
+  browser,
+}) => {
+  skipWithoutMailpit();
+  const text = `not needed ${Date.now()}`;
+  const { page, otherTab, notice } = await openWithUnsavedText(browser, text);
+  const token = await tokenOf(page);
+  const keep = notice.getByRole("button", { name: "Keep the text" });
+
+  // Logging out would end the other account's session.
+  await clickLogOut(page);
+  await expect(notice).toContainText("can't be brought back");
+  await expect(editor(page)).toHaveText(text);
+  await keep.click();
+  await expect(modal(page, "LogoutWarning")).toHaveCount(0);
+  expect(await sessions().countDocuments({ token })).toBe(1);
+
+  await notice.getByRole("button", { name: "Discard the text" }).click();
+  await expect(notice).toContainText("can't be brought back");
+  await expect(editor(page)).toHaveText(text);
+  await notice.getByRole("button", { name: "Discard the text" }).click();
+  await expect(passwordInput(page)).toBeVisible({ timeout: 15_000 });
+  await expect(editor(page)).not.toContainText(text);
+  await enterJournalPassword(otherTab, { saveSession: false });
+  await expect(status(otherTab, "succeeded")).toBeVisible();
+});
+
 test("the dialog that asks for the password has a way out", async ({
   browser,
 }) => {

@@ -5,6 +5,7 @@ import {
   createKey,
   hidePasswordPrompt,
   isKeySet,
+  keepForUnsavedText,
   setKey,
   unlockAgain,
 } from "./crypto";
@@ -34,26 +35,30 @@ const mocks = vi.hoisted(() => {
     refreshSession: vi.fn(),
     dispatch: vi.fn(),
     resetRpc: vi.fn(async () => {}),
+    closeRpc: vi.fn(),
     clearJournals: vi.fn(),
     account: {
       startAccount: vi.fn(async (userId: string) => {}),
       stopAccount: vi.fn(async () => {}),
+      pauseSyncing: vi.fn(async () => {}),
+      openWithoutSyncing: vi.fn(async (_userId: string) => {}),
       findSamples: vi.fn(
         async (_salt: string): Promise<{ ciphertext: string; iv: string }[]> =>
           []
       ),
     },
     logoutTabs: {
-      runLogout: (task: () => Promise<void>) => task(),
+      runLogout: vi.fn(async (task: () => Promise<void>) => {
+        await task();
+        return true;
+      }),
       /** Another tab has text that it can't store. */
       isTextLeft: false,
-      // The first is for a browser with locks, and the second for one without.
-      hasTextElsewhere: async () => mocks.logoutTabs.isTextLeft,
-      saveInOtherTabs: async () => ({
+      saveInOtherTabs: vi.fn(async () => ({
         tabs: [],
         unsavedIds: [],
-        isComplete: !mocks.logoutTabs.isTextLeft,
-      }),
+        isComplete: true,
+      })),
       closeOtherTabs: vi.fn(async () => true),
     },
     getTestJournals: vi.fn(async (): Promise<any[]> => []),
@@ -65,11 +70,19 @@ vi.mock("src/services/localForage", () => ({
 }));
 vi.mock("src/services/authClient", () => ({
   getSessionUser: () => mocks.session.user,
+  getAccountUser: () => ({ id: "user" }),
   refreshSession: mocks.refreshSession,
 }));
 vi.mock("src/services/rpc", () => ({
   rpc: { journal: { getTestJournals: mocks.getTestJournals } },
   resetRpc: mocks.resetRpc,
+  closeRpc: mocks.closeRpc,
+}));
+vi.mock("src/services/locks", async (load) => ({
+  ...(await load<typeof import("./locks")>()),
+  hasLocks: () => true,
+  tabsWithUnsavedText: async () =>
+    mocks.logoutTabs.isTextLeft ? ["other"] : [],
 }));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
 vi.mock("src/services/sync/account", () => mocks.account);
@@ -301,6 +314,8 @@ describe("setKey, with the keys of another account on this device", () => {
     mocks.logoutTabs.isTextLeft = true;
     await setKey();
     await vi.advanceTimersByTimeAsync(20_000);
+    // Each time, the other tabs can't be written in for a moment.
+    expect(mocks.logoutTabs.saveInOtherTabs).toHaveBeenCalledOnce();
     expect(isBlocked()).toBe(true);
     expect(passwordIsAskedFor()).toBe(false);
     expect(keys()).toEqual(before);
@@ -311,6 +326,95 @@ describe("setKey, with the keys of another account on this device", () => {
     expect(passwordIsAskedFor()).toBe(true);
     expect(keys()).toEqual([]);
   });
+});
+
+it("goes on saying so while another tab is busy with it", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  await storeKey("password");
+  session.user = { ...userWithSalt(newSalt()), id: "another" };
+  const blocked = () =>
+    mocks.dispatch.mock.calls
+      .map(([action]) => action)
+      .filter(({ type }) => type === "logout/setWaitingForOtherTab")
+      .pop()?.payload;
+  mocks.logoutTabs.isTextLeft = true;
+  await setKey();
+  mocks.logoutTabs.isTextLeft = false;
+  mocks.logoutTabs.runLogout.mockResolvedValueOnce(false);
+  await vi.advanceTimersByTimeAsync(2500);
+  expect(blocked()).toBe(true);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(blocked()).toBe(false);
+  vi.useRealTimers();
+});
+
+describe("keepForUnsavedText", () => {
+  const { openWithoutSyncing, pauseSyncing } = mocks.account;
+
+  it("goes on storing with the key in memory, without the other's session", async () => {
+    session.user = userWithSalt(await storeKey("password"));
+    await setKey();
+    const salt = keyring.currentSalt();
+    mocks.clearJournals.mockClear();
+    session.user = null;
+    await keepForUnsavedText();
+    expect(mocks.closeRpc).toHaveBeenCalled();
+    expect(pauseSyncing).toHaveBeenCalled();
+    expect(openWithoutSyncing).toHaveBeenCalledWith("user");
+    expect(keyring.currentSalt()).toBe(salt);
+    expect(mocks.clearJournals).not.toHaveBeenCalled();
+  });
+
+  // The session is found to be another's because the key looked stale.
+  it("uses the stored key again if the app was looking for a newer one", async () => {
+    const salt = await storeKey("password");
+    session.user = userWithSalt(salt);
+    await setKey();
+    mocks.refreshSession.mockImplementationOnce(async () => {
+      session.user = null;
+      return true;
+    });
+    await unlockAgain();
+    expect(isKeySet()).toBe(false);
+    await keepForUnsavedText();
+    expect(keyring.currentSalt()).toBe(base64(salt));
+    expect(openWithoutSyncing).toHaveBeenCalledWith("user");
+  });
+
+  it("never uses another account's key", async () => {
+    await storeKey("password", "another");
+    keyring.forgetKeys();
+    session.user = null;
+    await keepForUnsavedText();
+    expect(isKeySet()).toBe(false);
+  });
+
+  it("connects again when the user has signed in again", async () => {
+    const user = userWithSalt(await storeKey("password"));
+    session.user = user;
+    await setKey();
+    session.user = null;
+    await keepForUnsavedText();
+    mocks.resetRpc.mockClear();
+    session.user = user;
+    await setKey();
+    expect(mocks.resetRpc).toHaveBeenCalledOnce();
+    expect(startAccount).toHaveBeenLastCalledWith("user");
+    await setKey();
+    expect(mocks.resetRpc).toHaveBeenCalledOnce();
+  });
+});
+
+it("copes with a password change whose key a logout has removed", async () => {
+  const [from, salt] = [newSalt(), newSalt()].map(base64);
+  await keyring.saveChange({ userId: "user", from, salt });
+  session.user = userWithSalt(new Uint8Array(Buffer.from(salt, "base64")));
+  await setKey();
+  expect(passwordIsAskedFor()).toBe(true);
+  await createKey("password");
+  expect(keyring.currentSalt()).toBe(salt);
+  expect(await keyring.listChanges("user")).toHaveLength(1);
 });
 
 it("doesn't store a key once another account has taken over in another tab", async () => {

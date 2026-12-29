@@ -59,13 +59,27 @@ const sleep = (time: number) =>
  * had stopped. Another account that is open is closed first.
  */
 export function startAccount(userId: string): Promise<void> {
+  return inTurn(async () => (await switchTo(userId)).startSyncing());
+}
+
+/**
+ * Opens the account's entries, if they aren't open, and lets writes go on that
+ * waited for that or for a key. Nothing is synced until startAccount() is
+ * called.
+ */
+export function openWithoutSyncing(userId: string): Promise<void> {
   return inTurn(async () => {
-    if (account?.userId !== userId || account.isClosed()) {
-      await closeAccount();
-      account = await openAccount(userId);
-    }
-    account.startSyncing();
+    const opened = await switchTo(userId);
+    await opened.stopSyncing();
+    opened.resume();
   });
+}
+
+async function switchTo(userId: string) {
+  if (account?.userId === userId && !account.isClosed()) return account;
+  await closeAccount();
+  account = await openAccount(userId);
+  return account;
 }
 
 /**
@@ -493,12 +507,16 @@ async function openAccount(userId: string) {
     await stopping?.stop();
   }
 
-  function startSyncing() {
-    // Writes may have waited for the key that there is now.
+  /** Goes on with what may have waited for the key that there is now. */
+  function resume() {
     setReady({ userId, db });
     updateSyncStatus({});
-    // Also in a tab that isn't the one that syncs, and never stopped.
     retryDecryption();
+  }
+
+  function startSyncing() {
+    // Also in a tab that isn't the one that syncs, and never stopped.
+    resume();
     if (replication) return;
 
     const started = startReplication(db, rpc.sync, {
@@ -528,6 +546,7 @@ async function openAccount(userId: string) {
     userId,
     db,
     leave,
+    resume,
     startSyncing,
     stopSyncing,
     /** Another tab may have closed it by removing the database. */

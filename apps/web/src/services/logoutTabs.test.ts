@@ -82,6 +82,7 @@ async function openTab({
       dispatch({ type, payload }) {
         if (type === "logout/hidePages") done.push("hide");
         if (type === "logout/logoutFailed") told.push(`failed: ${payload}`);
+        if (type === "logout/noteStillSignedIn") told.push("still signed in");
         if (type === "logout/setRunningElsewhere") {
           told.push(payload ? "read-only" : "writable");
         }
@@ -112,8 +113,8 @@ async function openTab({
         () => new Promise(() => {})
       ),
     settleSignOut: () => inTab(tabs.settleSignOut),
-    runLogout: (task: () => Promise<void>) =>
-      inTab(() => tabs.runLogout(task)),
+    runLogout: (task: () => Promise<void>, options = {}) =>
+      inTab(() => tabs.runLogout(task, options)),
     /** Knows the server's session, as after a reload of it. */
     learnSession: () => void (sessionId = server.sessionId),
     checkForLogout: () => inTab(tabs.checkForLogout),
@@ -401,10 +402,35 @@ describe("while the user logs out in another tab", () => {
   it("another logout doesn't start", async () => {
     const [tab, other] = [await openTab(), await openTab()];
     const task = vi.fn(async () => {});
-    await tab.runLogout(() => skipTime(() => other.runLogout(task)));
+    let hasRun: boolean | null = null;
+    await tab.runLogout(async () => {
+      hasRun = await skipTime(() => other.runLogout(task));
+    });
+    expect(hasRun).toBe(false);
     expect(task).not.toHaveBeenCalled();
-    await other.runLogout(task);
+    await expect(other.runLogout(task)).resolves.toBe(true);
     expect(task).toHaveBeenCalledOnce();
+  });
+
+  it("another logout can wait for that, unless it has closed its tab", async () => {
+    const [tab, other] = [await openTab(), await openTab()];
+    const task = vi.fn(async () => {});
+    let waiting: Promise<boolean> | null = null;
+    const start = async () => {
+      waiting = other.runLogout(task, { timeout: 5000 });
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+    };
+    await tab.runLogout(start);
+    await expect(waiting).resolves.toBe(true);
+    expect(task).toHaveBeenCalledOnce();
+
+    await tab.runLogout(async () => {
+      await start();
+      tab.noteLogout();
+    });
+    await expect(waiting).resolves.toBe(true);
+    expect(task).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(other.done).toContain("leave"));
   });
 });
 
@@ -450,6 +476,21 @@ describe("a sign-out whose end isn't known", () => {
     expect(muchLater.pendingSignOut()).toBeNull();
     expect(muchLater.needsCleanup()).toBe(false);
     expect(muchLater.done).toEqual([]);
+  });
+
+  it("is said not to have happened once it can't any more", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const tab = await openTab();
+    tab.noteSignOut("session");
+    tab.fire("storage");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(tab.told).toEqual([]);
+
+    vi.setSystemTime(Date.now() + 40_000);
+    tab.fire("online");
+    await vi.waitFor(() => expect(tab.told).toEqual(["still signed in"]));
+    expect(tab.pendingSignOut()).toBeNull();
+    expect(tab.done).toEqual([]);
   });
 
   it("keeps a page from opening the entries until the server answers", async () => {

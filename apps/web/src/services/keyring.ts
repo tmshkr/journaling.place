@@ -198,6 +198,36 @@ export async function removeKeysExcept(salts: Set<string>) {
   await cryptoStore.removeItem("salt");
 }
 
+/**
+ * Removes every key from this device, and all that is stored with them. Only
+ * password changes of other users stay whose end isn't known: they have no key
+ * in them, and those users still have to be told which password may be valid.
+ *
+ * @param options.userId Who is known already, or has agreed to lose it.
+ */
+export async function removeAllKeys({ userId }: { userId?: string | null }) {
+  const kept = await findUntoldChanges(userId).catch(() => new Set<string>());
+  if (!kept.size) return cryptoStore.clear();
+  // First, because no tab puts a key back without them.
+  await cryptoStore.removeItem("key");
+  await cryptoStore.removeItem("salt");
+  for (const name of await cryptoStore.keys()) {
+    if (!kept.has(name)) await cryptoStore.removeItem(name);
+  }
+}
+
+/** The items of password changes of others that may have been carried out. */
+async function findUntoldChanges(userId?: string | null) {
+  const names = new Set<string>();
+  for (const name of await cryptoStore.keys()) {
+    if (!name.startsWith(CHANGE_PREFIX)) continue;
+    const change = await cryptoStore.getItem<PasswordChange>(name);
+    if (!change || change.userId === userId) continue;
+    if (!change.refusal && !change.isConfirmed) names.add(name);
+  }
+  return names;
+}
+
 /** Reads every stored key, without making one current. */
 export async function loadKeys() {
   owner = await getKeysOwner();

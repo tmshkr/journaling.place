@@ -18,20 +18,25 @@ import {
   saveKey,
   unsetCurrentKey,
 } from "src/services/keyring";
-import { OtherAccountTextError, takeOverKeys } from "src/services/keysOwner";
+import {
+  isLastTextLeft,
+  OtherAccountTextError,
+  TabBusyError,
+  takeOverKeys,
+} from "src/services/keysOwner";
 import {
   openPasswordChanges,
   refreshServerSalt,
   tellOtherTabs,
 } from "src/services/passwordChangeRecords";
-import { rpc, resetRpc } from "src/services/rpc";
+import { closeRpc, rpc, resetRpc } from "src/services/rpc";
 import { getServerSalt } from "src/services/serverSalt";
 import { toArrayBuffer } from "src/utils/buffer";
 import { waitOrOnline } from "src/utils/waitOrOnline";
 import { clearJournals } from "src/services/journal";
 import { setOpenFailed } from "src/services/sync/ready";
 import { waitForSaves } from "src/services/unsaved";
-import { getSessionUser } from "src/services/authClient";
+import { getAccountUser, getSessionUser } from "src/services/authClient";
 
 // It brings RxDB along, which a visitor who isn't signed in doesn't need.
 const loadAccount = () => import("src/services/sync/account");
@@ -48,6 +53,8 @@ let latestSetKey = 0;
 let lastUserId: string | null = null;
 /** The closing of an account, which has to end before one is opened. */
 let closing: Promise<unknown> = Promise.resolve();
+/** The connection is closed, because the session is another account's. */
+let isDisconnected = false;
 /** The dialog that asks for the password is open. */
 let isAskingForPassword = false;
 
@@ -135,18 +142,72 @@ async function openWithKey({ isStale }: { isStale: boolean }) {
   if (!getSessionUser()) {
     throw new Error("No user session available");
   }
+  if (isDisconnected) {
+    isDisconnected = false;
+    resetRpc().catch(() => {});
+  }
+  await openUntilDone({
+    open: (isOvertaken) => findKey({ isStale, isOvertaken }),
+    isWanted: () => !!getSessionUser(),
+  });
+}
 
+/**
+ * Keeps the entries open for text that isn't stored yet, though another account
+ * has signed in. Until setKey() is called, saving goes on with the last
+ * account's key, but nothing is synced, and nothing uses the other's session.
+ */
+export async function keepForUnsavedText() {
+  hidePasswordPrompt();
+  store.dispatch(closeLogoutWarning());
+  store.dispatch(setWaitingForServer(false));
+  store.dispatch(setWaitingForOtherTab(false));
+  // It would connect again by itself, as the other account.
+  isDisconnected = true;
+  closeRpc();
+  await openUntilDone({ open: openToSave, isWanted: () => isDisconnected });
+}
+
+async function openToSave(isOvertaken: () => boolean) {
+  const { openWithoutSyncing, pauseSyncing } = await loadAccount();
+  await pauseSyncing();
+  await closing;
+  if (isOvertaken()) return;
+  const userId = getAccountUser()!.id;
+  lastUserId = userId;
+  // findKey() may have been looking for a newer one. This one still encrypts
+  // the text, and the password for it opens it again.
+  if (!isKeySet() && (await getKeysOwner()) === userId) {
+    await loadKeys();
+    const salt = await getStoredSalt();
+    if (salt) await adoptKeyFor(salt, { isOvertaken });
+  }
+  if (!isOvertaken()) await openWithoutSyncing(userId);
+}
+
+interface OpenOptions {
+  /** Opens the entries. It stops early once something newer does that. */
+  open(isOvertaken: () => boolean): Promise<void>;
+  /** Whether to try again after a failure. */
+  isWanted(): boolean;
+}
+
+/** Tries to open the entries, and goes on in the background if that fails. */
+async function openUntilDone({ open, isWanted }: OpenOptions) {
   const call = ++latestSetKey;
   const isOvertaken = () => call !== latestSetKey;
   let isWaitingForOtherTab = false;
 
   async function attempt() {
     try {
-      await findKey({ isStale, isOvertaken });
+      await open(isOvertaken);
       return true;
     } catch (error) {
       if (isOvertaken()) return true;
-      isWaitingForOtherTab = error instanceof OtherAccountTextError;
+      // While a tab is busy, nothing is known about the text any more.
+      if (!(error instanceof TabBusyError)) {
+        isWaitingForOtherTab = error instanceof OtherAccountTextError;
+      }
       store.dispatch(setWaitingForOtherTab(isWaitingForOtherTab));
       console.error("Unable to open the entries", (error as Error)?.name);
       setOpenFailed(error as Error);
@@ -158,12 +219,20 @@ async function openWithKey({ isStale }: { isStale: boolean }) {
   async function keepTrying() {
     for (let delay = 1000; ; delay = Math.min(delay * 2, 30_000)) {
       await waitOrOnline(isWaitingForOtherTab ? OTHER_TAB_TIME : delay);
-      if (isOvertaken() || !getSessionUser()) return;
+      if (isOvertaken() || !isWanted()) return;
+      if (isWaitingForOtherTab && (await isTextStillLeft())) continue;
+      if (isOvertaken() || !isWanted()) return;
       if (await attempt()) return;
     }
   }
 
   if (!(await attempt())) void keepTrying();
+}
+
+/** Whether trying again would only disturb the other tabs. */
+async function isTextStillLeft() {
+  const userId = getSessionUser()?.id;
+  return !!userId && (await isLastTextLeft(userId).catch(() => false));
 }
 
 async function findKey({

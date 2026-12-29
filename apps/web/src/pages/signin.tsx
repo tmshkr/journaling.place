@@ -7,7 +7,7 @@ import { authClient, useSession } from "src/services/authClient";
 export default function SignInPage() {
   const router = useRouter();
   const { status } = useSession();
-  const isSignedIn = status === "authenticated";
+  const isSignedIn = status === "authenticated" || status === "replaced";
   const [sentTo, setSentTo] = useState("");
   // Anything typed or sent before the page is interactive would be lost.
   const [isInteractive, setIsInteractive] = useState(false);

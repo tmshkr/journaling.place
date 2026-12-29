@@ -4,13 +4,14 @@ import { useSession } from "src/services/authClient";
 import { useAppDispatch, useAppSelector } from "src/store";
 import { dismissLogoutFailure, selectLogout } from "src/store/logout";
 import { logoutFailures } from "./logoutFailures";
+import { UnsavedTextNotice } from "./UnsavedTextNotice";
 
 const linkStyle = "font-medium text-pen underline";
 const noticeStyle = "bg-paper-shade px-[22px] py-3 text-sm md:px-10";
 
 /**
- * Tells on every page if the session has expired, another account's text keeps
- * the entries from being opened, or logging out failed.
+ * Tells on every page if the session has expired, text that isn't stored keeps
+ * another account's entries from being opened, or logging out failed.
  */
 export function SessionNotices() {
   const dispatch = useAppDispatch();
@@ -33,11 +34,12 @@ export function SessionNotices() {
           .
         </p>
       )}
+      {status === "replaced" && <UnsavedTextNotice />}
       {isWaitingForOtherTab && (
         <p role="alert" data-test="other-account-text" className={noticeStyle}>
           Another tab has text that isn&apos;t saved yet, from the account that
-          was signed in before. Open that tab to save the text, or close it if
-          you don&apos;t need the text. Your journal opens after that.
+          was signed in before. Open that tab to save or discard the text. Your
+          journal opens after that, and you can&apos;t write here until then.
         </p>
       )}
       {failure && (

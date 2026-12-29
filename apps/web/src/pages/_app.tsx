@@ -22,7 +22,11 @@ import { AppShell } from "src/components/AppShell";
 import { ClosedNotebook } from "src/components/ClosedNotebook";
 import { LoadingScreen } from "src/components/LoadingScreen";
 import { finishLogout } from "src/services/auth";
-import { hidePasswordPrompt, setKey } from "src/services/crypto";
+import {
+  hidePasswordPrompt,
+  keepForUnsavedText,
+  setKey,
+} from "src/services/crypto";
 import { checkForLogout, watchLogouts } from "src/services/logoutTabs";
 import { watchTheme } from "src/services/theme";
 import { getPathRoot } from "src/utils/path";
@@ -85,6 +89,9 @@ function PageAuth({ Component, pageProps }) {
         hidePasswordPrompt();
         await checkForLogout();
         break;
+      case "replaced":
+        await keepForUnsavedText();
+        break;
       default:
         break;
     }
@@ -117,7 +124,12 @@ function PageAuth({ Component, pageProps }) {
         {/* Nothing of one account stays on the page of another. */}
         <AppShell key={user.id}>
           <Component {...pageProps} />
-          <Modal arePasswordsHidden={Component.hidesPasswordDialogs} />
+          <Modal
+            // Nothing can be unlocked or changed with another one's session.
+            arePasswordsHidden={
+              Component.hidesPasswordDialogs || status === "replaced"
+            }
+          />
         </AppShell>
       </>
     );

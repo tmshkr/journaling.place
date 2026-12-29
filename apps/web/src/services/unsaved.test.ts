@@ -5,9 +5,11 @@ import {
   createText,
   findUnsaved,
   forgetUnsaved,
+  hasUnsavedOf,
   noteFailed,
   noteSaved,
   noteUnsaved,
+  onUnsavedChange,
   waitForSaves,
 } from "./unsaved";
 
@@ -28,6 +30,18 @@ it("finds an entry's unsaved text, only for its own account", () => {
   expect(findUnsaved({ userId: "someone else", id: "entry" })).toBeUndefined();
   noteSaved(text);
   expect(findUnsaved({ userId: "me", id: "entry" })).toBeUndefined();
+});
+
+it("tells whose text isn't saved, and when that changes", () => {
+  const seen: boolean[] = [];
+  const stop = onUnsavedChange(() => seen.push(hasUnsavedOf("me")));
+  const text = textOf("me");
+  noteUnsaved(text);
+  expect(hasUnsavedOf("someone else")).toBe(false);
+  noteSaved(text);
+  stop();
+  noteUnsaved(text);
+  expect(seen).toEqual([true, false]);
 });
 
 it("warns until every text that failed is saved", () => {

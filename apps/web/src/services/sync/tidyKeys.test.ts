@@ -90,6 +90,17 @@ describe("the old key", () => {
     expect(isStored(key)).toBe(false);
   });
 
+  it("is dropped though a password change is stored whose key is gone", async () => {
+    const old = key;
+    const change = { userId, from: next.salt, salt: "gone" };
+    await keyring.saveChange(change);
+    await makeCurrent(next);
+    await tidy();
+    expect(isStored(old)).toBe(false);
+    expect(isStored(next)).toBe(true);
+    expect(await keyring.listChanges(userId)).toEqual([change]);
+  });
+
   it("is kept for the entries of another account on this device", async () => {
     const other = await openDatabase(newId());
     const entry = { ...(await writtenElsewhere("theirs")), dirty: true };

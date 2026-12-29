@@ -1,5 +1,7 @@
+import { useSyncExternalStore } from "react";
 import { createAuthClient } from "better-auth/react";
 import { magicLinkClient } from "better-auth/client/plugins";
+import { hasUnsavedOf, onUnsavedChange } from "src/services/unsaved";
 import { SessionUser } from "src/types";
 
 export const authClient = createAuthClient({ plugins: [magicLinkClient()] });
@@ -9,12 +11,13 @@ const sessionStore = authClient.$store.atoms.session;
 /**
  * `expired` means that the user was signed in on this page, and hasn't logged
  * out. The entries stay open, and the app asks them to sign in again.
+ *
+ * `replaced` means that another account has signed in, and that this tab still
+ * has typed text of its own one that isn't stored. It stays that one's until
+ * the text is stored or given up, and doesn't use the other's session.
  */
 export type SessionStatus =
-  | "loading"
-  | "authenticated"
-  | "expired"
-  | "unauthenticated";
+  "loading" | "authenticated" | "expired" | "replaced" | "unauthenticated";
 
 /** The user who was signed in last. A logout reloads the page. */
 let accountUser: SessionUser | null = null;
@@ -22,6 +25,13 @@ let accountUser: SessionUser | null = null;
 export function useSession() {
   const { data, isPending } = authClient.useSession();
   const user = (data?.user ?? null) as SessionUser | null;
+  // The tab changes over as soon as the text is stored.
+  const isReplaced = useSyncExternalStore(
+    onUnsavedChange,
+    () => isOtherUser(user),
+    () => false
+  );
+  if (isReplaced) return { user: accountUser, status: "replaced" as const };
   if (user) accountUser = user;
 
   let status: SessionStatus = "unauthenticated";
@@ -40,9 +50,33 @@ export function getAccountUser(): SessionUser | null {
   return getSessionUser() ?? accountUser;
 }
 
-/** The signed-in user, for code outside of React components. */
+/** Whoever the session is of. */
+const signedInUser = (): SessionUser | null =>
+  sessionStore.get().data?.user ?? null;
+
+/** Whether this tab stays its last user's though this one is signed in. */
+const isOtherUser = (user: SessionUser | null) =>
+  !!user &&
+  !!accountUser &&
+  user.id !== accountUser.id &&
+  hasUnsavedOf(accountUser.id);
+
+/**
+ * The signed-in user, for code outside of React components. It's null while the
+ * session is one that this tab mustn't use (`replaced`).
+ */
 export function getSessionUser(): SessionUser | null {
-  return sessionStore.get().data?.user ?? null;
+  const user = signedInUser();
+  return isOtherUser(user) ? null : user;
+}
+
+/**
+ * The user who is signed in while this tab is still another one's (`replaced`),
+ * or null.
+ */
+export function getOtherUser(): SessionUser | null {
+  const user = signedInUser();
+  return isOtherUser(user) ? user : null;
 }
 
 /** The id of the session, or null if nobody is signed in. */

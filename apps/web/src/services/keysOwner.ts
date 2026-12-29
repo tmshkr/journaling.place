@@ -7,23 +7,32 @@ import {
   removeKeysExcept,
   setKeysOwner,
 } from "src/services/keyring";
-import { hasLocks } from "src/services/locks";
+import { hasLocks, tabsWithUnsavedText } from "src/services/locks";
 import {
   closeOtherTabs,
-  hasTextElsewhere,
   runLogout,
   saveInOtherTabs,
 } from "src/services/logoutTabs";
+import { hasUnsavedOf } from "src/services/unsaved";
 
 // It brings RxDB along, which a visitor who isn't signed in doesn't need.
 const loadAccount = () => import("src/services/sync/account");
 
-/** Another tab has typed text of the last account, which only its key saves. */
+/** A tab has typed text of the last account, which only its key saves. */
 export class OtherAccountTextError extends Error {
   name = "OtherAccountTextError";
 
   constructor() {
-    super("Another tab has text of another account that isn't stored");
+    super("A tab has text of another account that isn't stored");
+  }
+}
+
+/** Another tab is logging out, or removing the last account's keys. */
+export class TabBusyError extends Error {
+  name = "TabBusyError";
+
+  constructor() {
+    super("Another tab is logging out or changing the account");
   }
 }
 
@@ -41,6 +50,7 @@ interface NewOwner {
  *
  * @throws OtherAccountTextError if a tab can't store its text, or doesn't
  *   answer. Nothing has changed then, and the user has to go to that tab.
+ * @throws TabBusyError if it can't start now.
  */
 export async function takeOverKeys(newOwner: NewOwner) {
   const { userId } = newOwner;
@@ -61,7 +71,18 @@ export async function takeOverKeys(newOwner: NewOwner) {
     await removeOthersKeys(newOwner);
     isDone = true;
   });
-  if (!isDone) throw new Error("The user is logging out in another tab");
+  if (!isDone) throw new TabBusyError();
+}
+
+/**
+ * Whether a tab, this one included, still has text of the last account, so that
+ * takeOverKeys() can't succeed yet. Unlike a try, it doesn't keep the other tabs
+ * from typing. False if the browser can't tell.
+ */
+export async function isLastTextLeft(userId: string) {
+  const lastUserId = await getKeysOwner();
+  if (!lastUserId || lastUserId === userId) return false;
+  return !!(await tabsWithUnsavedText(lastUserId))?.length;
 }
 
 async function removeOthersKeys(newOwner: NewOwner) {
@@ -74,11 +95,12 @@ async function removeOthersKeys(newOwner: NewOwner) {
     lastUserId ?? undefined
   );
   // Text of the new account doesn't matter, but only the locks say whose it is.
-  const isTextLeft =
+  const isLeftElsewhere =
     lastUserId && hasLocks()
-      ? await hasTextElsewhere(lastUserId)
+      ? await isLastTextLeft(userId)
       : unsavedIds.length > 0 || !isComplete;
-  if (isTextLeft) throw new OtherAccountTextError();
+  const isLeftHere = !!lastUserId && hasUnsavedOf(lastUserId);
+  if (isLeftElsewhere || isLeftHere) throw new OtherAccountTextError();
   await closeOtherTabs(tabs, { exceptUserId: userId });
 
   const { ownSalts } = await findOthersKeys(newOwner);

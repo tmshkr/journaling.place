@@ -20,7 +20,7 @@ let connection = typeof window === "undefined" ? null : openConnection();
 /** Calls the API, over whichever connection is current. */
 export const rpc: RouterClient<AppRouter> = createORPCClient({
   call(path, input, options) {
-    if (!connection) throw new Error("The API is only for the browser");
+    if (!connection) throw new Error("There is no connection to the API");
     return connection.link.call(path, input, options);
   },
 });
@@ -45,6 +45,13 @@ export async function resetRpc() {
   connection?.close();
   connection = openConnection();
   await connection.opened;
+}
+
+/** Closes the connection. Calls fail until resetRpc() is called. */
+export function closeRpc() {
+  connection?.close();
+  connection = null;
+  noteConnection(false);
 }
 
 function openConnection() {

@@ -2,11 +2,12 @@ import {
   askForSessionId,
   authClient,
   getAccountUser,
+  getOtherUser,
   getSessionUser,
 } from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
-import { getKeysOwner } from "src/services/keyring";
-import { cryptoStore, journalStore } from "src/services/localForage";
+import { getKeysOwner, removeAllKeys } from "src/services/keyring";
+import { journalStore } from "src/services/localForage";
 import {
   forgetSignOut,
   isLoggedOut,
@@ -31,6 +32,7 @@ import { onConnectionChange } from "src/services/rpc";
 import { saveTyped } from "src/services/unsaved";
 import { store } from "src/store";
 import {
+  askToDiscard,
   hidePages,
   type LogoutFailure,
   logoutFailed,
@@ -47,6 +49,8 @@ const loadDatabase = () => import("src/services/sync/database");
 const SYNC_TIME = 3000;
 const SIGN_OUT_TIME = 8000;
 const SESSION_TIME = 5000;
+/** Longer than takeOverKeys() takes in another tab, or in this one. */
+const START_TIME = 10_000;
 
 const sleep = (time: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, time));
@@ -67,12 +71,12 @@ export async function hasUnsyncedEntries() {
 }
 
 /** Closes the entries in this tab, and removes every key from this device. */
-async function removeKeys() {
+async function removeKeys(userId: string | undefined) {
   try {
     await closeJournal();
   } finally {
     // Whatever fails, because the keys are what makes the entries readable.
-    await cryptoStore.clear();
+    await removeAllKeys({ userId });
   }
 }
 
@@ -92,7 +96,7 @@ export async function clearLocalData({
   keepEntries = false,
 }: ClearOptions = {}) {
   const user = getAccountUser();
-  await removeKeys();
+  await removeKeys(user?.id);
   if (user && !keepEntries) await removeEntries(user.id);
 }
 
@@ -118,14 +122,26 @@ let told: Pick<Unsynced, "unsaved" | "isTabSilent" | "isPasswordUnknown"> = {
  * removed and the user is told so, until it's known whether it has.
  */
 export function logout({ force = false }: LogoutOptions = {}): Promise<void> {
-  running ??= runLogout(() => tryLogout(force)).finally(
-    () => (running = null)
-  );
+  running ??= startWhenPossible(force).finally(() => (running = null));
   return running;
 }
 
-async function tryLogout(force: boolean) {
+async function startWhenPossible(force: boolean) {
+  if (getOtherUser()) {
+    // This tab's account isn't signed in any more, and the session that would
+    // end is another one's. All that is left here is the text.
+    store.dispatch(askToDiscard(true));
+    return;
+  }
+  // Already now, because it can take a while.
   store.dispatch(startLogout());
+  const hasRun = await runLogout(() => tryLogout(force), {
+    timeout: START_TIME,
+  });
+  if (!hasRun) store.dispatch(logoutFailed("busy"));
+}
+
+async function tryLogout(force: boolean) {
   if (!navigator.onLine) {
     store.dispatch(logoutFailed("offline"));
     return;
@@ -301,7 +317,7 @@ async function clearDevice({
     closeOtherTabs(otherTabs),
   ]);
   // Only now, because the other tabs still encrypt what was typed at last.
-  await removeStoredKeys();
+  await removeStoredKeys(userId);
 
   const areClosed =
     closedHere.status === "fulfilled" &&
@@ -317,8 +333,8 @@ async function clearDevice({
   }
 }
 
-async function removeStoredKeys() {
-  await cryptoStore.clear();
+async function removeStoredKeys(userId: string | undefined | null) {
+  await removeAllKeys({ userId });
   // The encrypted entries that the app kept before it had a database.
   await journalStore.clear();
   noteCleanedUp();
@@ -334,9 +350,9 @@ export async function finishLogout() {
   if (wasPending) await settleSignOut();
   if (!needsCleanup()) return;
   // The next page tries again if it fails.
-  await removeStoredKeys().catch((error) =>
-    console.error("Unable to remove the keys", error?.name)
-  );
+  await getKeysOwner()
+    .then(removeStoredKeys)
+    .catch((error) => console.error("Unable to remove the keys", error?.name));
   // It has loaded as if the user were still signed in.
   if (wasPending && getAccountUser() && !getSessionUser()) leavePage();
 }

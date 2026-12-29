@@ -67,6 +67,24 @@ export function hasUnsaved() {
   return unsaved.size > 0;
 }
 
+/** Whether anything that a user typed isn't saved. */
+export function hasUnsavedOf(userId: string) {
+  return [...unsaved.values()].some((text) => text.userId === userId);
+}
+
+const changeListeners = new Set<() => void>();
+
+/**
+ * Calls the listener each time that a text becomes unsaved, fails to be saved,
+ * or isn't unsaved any more.
+ *
+ * @returns A function that removes the listener.
+ */
+export function onUnsavedChange(listener: () => void) {
+  changeListeners.add(listener);
+  return () => void changeListeners.delete(listener);
+}
+
 export function isUnsaved(text: EntryText) {
   return findUnsaved(text) === text;
 }
@@ -106,6 +124,7 @@ function noteChange() {
   if (texts.every(({ hasFailed }) => hasFailed)) {
     onSettled.splice(0).forEach((resolve) => resolve());
   }
+  changeListeners.forEach((listener) => listener());
 }
 
 /** Notes that a text has changes that aren't saved. */

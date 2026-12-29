@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as keyring from "./keyring";
-import { OtherAccountTextError, takeOverKeys } from "./keysOwner";
+import {
+  isLastTextLeft,
+  OtherAccountTextError,
+  TabBusyError,
+  takeOverKeys,
+} from "./keysOwner";
 import { cryptoItems } from "./sync/memoryStorage";
 
 const mocks = vi.hoisted(() => {
@@ -9,8 +14,12 @@ const mocks = vi.hoisted(() => {
   return {
     done,
     hasLocks: true,
-    /** Another tab has text of the last account that it can't store. */
-    hasTextElsewhere: vi.fn(async (_userId?: string) => false),
+    /** The tabs, this one included, with text of an account. */
+    tabsWithUnsavedText: vi.fn(
+      async (_userId?: string): Promise<string[] | null> => []
+    ),
+    /** This tab has text of an account. */
+    hasUnsavedOf: vi.fn((_userId: string) => false),
     saveInOtherTabs: vi.fn(async (_userId?: string) => {
       done.push("save");
       return { tabs: ["other"], unsavedIds: [] as string[], isComplete: true };
@@ -19,13 +28,20 @@ const mocks = vi.hoisted(() => {
       done.push("close");
       return true;
     }),
-    runLogout: vi.fn((task: () => Promise<void>) => task()),
+    runLogout: vi.fn(async (task: () => Promise<void>) => {
+      await task();
+      return true;
+    }),
     findSamples: vi.fn(async (_salt: string): Promise<unknown[]> => []),
   };
 });
 vi.mock("src/services/localForage", async () => import("./sync/memoryStorage"));
 vi.mock("src/services/logoutTabs", () => mocks);
-vi.mock("src/services/locks", () => ({ hasLocks: () => mocks.hasLocks }));
+vi.mock("src/services/locks", () => ({
+  hasLocks: () => mocks.hasLocks,
+  tabsWithUnsavedText: mocks.tabsWithUnsavedText,
+}));
+vi.mock("src/services/unsaved", () => mocks);
 vi.mock("src/services/sync/account", () => mocks);
 
 const newSalt = () =>
@@ -93,7 +109,12 @@ describe("when another account signs in", () => {
     [
       "with locks",
       true,
-      () => mocks.hasTextElsewhere.mockResolvedValueOnce(true),
+      () => mocks.tabsWithUnsavedText.mockResolvedValueOnce(["other"]),
+    ],
+    [
+      "without locks, because this tab has it",
+      false,
+      () => mocks.hasUnsavedOf.mockImplementationOnce((id) => id === "a"),
     ],
     [
       "without locks, because a tab says so",
@@ -137,14 +158,14 @@ describe("when another account signs in", () => {
       isComplete: true,
     });
     await takeOver();
-    expect(mocks.hasTextElsewhere).toHaveBeenCalledWith("a");
+    expect(mocks.tabsWithUnsavedText).toHaveBeenCalledWith("a");
     expect(names()).toEqual(["owner"]);
   });
 
   it("waits if a logout is under way in another tab", async () => {
-    mocks.runLogout.mockResolvedValueOnce(undefined);
+    mocks.runLogout.mockResolvedValueOnce(false);
     const before = names();
-    await expect(takeOver()).rejects.toThrow();
+    await expect(takeOver()).rejects.toBeInstanceOf(TabBusyError);
     expect(names()).toEqual(before);
   });
 
@@ -154,6 +175,7 @@ describe("when another account signs in", () => {
       await keyring.setKeysOwner("b");
       serverSalt = await storeKey();
       await task();
+      return true;
     });
     await takeOver();
     expect(mocks.done).toEqual([]);
@@ -169,6 +191,24 @@ describe("when another account signs in", () => {
     await takeOver();
     expect(names()).toEqual(["owner"]);
   });
+});
+
+it("tells from the locks alone whether text of the last account is left", async () => {
+  await keyring.setKeysOwner("a");
+  mocks.tabsWithUnsavedText.mockImplementation(async (id) => [`tab of ${id}`]);
+  await expect(isLastTextLeft("b")).resolves.toBe(true);
+  // Another tab has taken over, and the text is the new account's own.
+  await keyring.setKeysOwner("b");
+  await expect(isLastTextLeft("b")).resolves.toBe(false);
+
+  await keyring.setKeysOwner("a");
+  mocks.tabsWithUnsavedText.mockResolvedValue([]);
+  await expect(isLastTextLeft("b")).resolves.toBe(false);
+  // Without locks, only a full try can tell.
+  mocks.tabsWithUnsavedText.mockResolvedValue(null);
+  await expect(isLastTextLeft("b")).resolves.toBe(false);
+  expect(mocks.done).toEqual([]);
+  mocks.tabsWithUnsavedText.mockResolvedValue([]);
 });
 
 it("keeps the keys of the same account, whatever the server's salt is", async () => {

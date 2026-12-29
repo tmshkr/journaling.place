@@ -29,6 +29,7 @@ import { store } from "src/store";
 import {
   hidePages,
   logoutFailed,
+  noteStillSignedIn,
   setRunningElsewhere,
 } from "src/store/logout";
 import { setWaitingForServer } from "src/store/network";
@@ -246,16 +247,32 @@ let isSessionOver = false;
 let hasLeft = false;
 let closing: Promise<boolean> | null = null;
 
+interface RunOptions {
+  /** How many milliseconds to wait if another one is under way. */
+  timeout?: number;
+}
+
 /**
- * Runs a logout in this tab, or what takeOverKeys() does like one. If one is
- * under way in another tab, it does nothing: this tab already waits for that one.
+ * Runs a logout in this tab, or what takeOverKeys() does like one. Only one runs
+ * at a time in all tabs. If the one before it logs the user out, this tab closes
+ * instead.
  *
  * What this tab ignores meanwhile is looked at when it's over. If the user is
  * logged out by then, because another tab found that out, this one closes too.
+ *
+ * @returns False if it didn't run, because another one took longer.
  */
-export async function runLogout(task: () => Promise<void>) {
-  const release = await takeLock(LOGOUT_LOCK, 1000);
-  if (!release) return;
+export async function runLogout(
+  task: () => Promise<void>,
+  { timeout = 1000 }: RunOptions = {}
+) {
+  const release = await takeLock(LOGOUT_LOCK, timeout);
+  if (!release) return false;
+  if (hasLeft || closing || isLoggedOut()) {
+    release();
+    checkLogout();
+    return true;
+  }
   isLoggingOut = true;
   try {
     await task();
@@ -265,6 +282,7 @@ export async function runLogout(task: () => Promise<void>) {
     send({ type: "over" });
     checkAfterLogout();
   }
+  return true;
 }
 
 /**
@@ -399,9 +417,11 @@ async function untilSignOutIsKnown() {
       isUserTold = true;
       store.dispatch(logoutFailed("server"));
     }
-    if (!pendingSignOut()) return;
+    if (!pendingSignOut()) break;
     await waitOrOnline(outcome === "unknown" ? delay : SIGN_OUT_ARRIVES);
   }
+  // Without the note, the server won't do it any more, or it has.
+  if (!isLoggedOut() && getSessionId()) store.dispatch(noteStillSignedIn());
 }
 
 /**

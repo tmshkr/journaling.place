@@ -26,7 +26,9 @@ const mocks = vi.hoisted(() => {
     /** Whose keys are on this device. */
     keysOwner: "me",
     dispatch: vi.fn(),
-    cryptoStore: { clear: step("clear keys") },
+    removeAllKeys: step("clear keys"),
+    /** Who is signed in, if this tab has text of the last account. */
+    otherUser: null as { id: string } | null,
     journalStore: { clear: step("clear old cache") },
     closeJournal: step("close"),
     signOut: step<{ error: unknown }>("sign out", { error: null }),
@@ -43,7 +45,10 @@ const mocks = vi.hoisted(() => {
     closeOtherTabs: step("close other tabs", true),
     hasTextElsewhere: vi.fn(async (_userId?: string) => false),
     noteSessionFound: vi.fn(),
-    runLogout: vi.fn((task: () => Promise<void>) => task()),
+    runLogout: vi.fn(async (task: () => Promise<void>, _options?: object) => {
+      await task();
+      return true;
+    }),
     settleSignOut: step("settle"),
     /** What the server says about the session after a sign-out that failed. */
     askAboutSignOut: vi.fn(async () => "signedIn"),
@@ -63,6 +68,7 @@ vi.mock("src/services/unsaved", () => mocks);
 vi.mock("src/services/crypto", () => mocks);
 vi.mock("src/services/keyring", () => ({
   getKeysOwner: async () => mocks.keysOwner,
+  removeAllKeys: mocks.removeAllKeys,
 }));
 vi.mock("src/services/logoutTabs", () => mocks);
 vi.mock("src/services/logoutMarker", () => ({
@@ -77,6 +83,7 @@ vi.mock("src/services/logoutMarker", () => ({
 vi.mock("src/services/authClient", () => ({
   authClient: { signOut: mocks.signOut },
   getAccountUser: () => ({ id: "me" }),
+  getOtherUser: () => mocks.otherUser,
   askForSessionId: mocks.askForSessionId,
   getSessionUser: () => mocks.session.user,
 }));
@@ -186,7 +193,7 @@ describe("logout", () => {
     expect(mocks.signOut).toHaveBeenCalledOnce();
     expect(mocks.closeJournal).toHaveBeenCalled();
     expect(mocks.closeOtherTabs).toHaveBeenCalledWith(["other"]);
-    expect(mocks.cryptoStore.clear).toHaveBeenCalled();
+    expect(mocks.removeAllKeys).toHaveBeenCalled();
     expect(mocks.journalStore.clear).toHaveBeenCalled();
     expect(mocks.removeDatabase).not.toHaveBeenCalled();
     expect(mocks.leavePage).toHaveBeenCalled();
@@ -292,19 +299,19 @@ describe("logout", () => {
     mocks.askAboutSignOut.mockResolvedValueOnce("loggedOut");
     await logout();
     expect(failure()).toBeUndefined();
-    expect(mocks.cryptoStore.clear).toHaveBeenCalled();
+    expect(mocks.removeAllKeys).toHaveBeenCalled();
   });
 
   it("removes the keys even if the account can't be closed, and keeps the entries", async () => {
     mocks.closeJournal.mockRejectedValueOnce(new Error("Loading chunk failed"));
     await logout();
-    expect(mocks.cryptoStore.clear).toHaveBeenCalled();
+    expect(mocks.removeAllKeys).toHaveBeenCalled();
     expect(mocks.removeDatabase).not.toHaveBeenCalled();
     expect(mocks.leavePage).toHaveBeenCalled();
   });
 
   it("has the next page remove the keys if that fails", async () => {
-    mocks.cryptoStore.clear.mockRejectedValueOnce(new Error("blocked"));
+    mocks.removeAllKeys.mockRejectedValueOnce(new Error("blocked"));
     await logout();
     expect(mocks.noteCleanedUp).not.toHaveBeenCalled();
     expect(mocks.leavePage).toHaveBeenCalled();
@@ -446,6 +453,27 @@ it("asks for the text of the account whose keys it removes", async () => {
   mocks.keysOwner = "me";
 });
 
+describe("logout, while something else is under way", () => {
+  it("says so if it can't start, instead of doing nothing", async () => {
+    mocks.runLogout.mockResolvedValueOnce(false);
+    await logout();
+    expect(actions("startLogout")).toHaveLength(1);
+    expect(failure()).toBe("busy");
+    expect(mocks.runLogout.mock.calls[0][1]).toEqual({ timeout: 10_000 });
+    expectNothingChanged();
+  });
+
+  it("asks about the text of the last account, and leaves the next one's session", async () => {
+    mocks.otherUser = { id: "another" };
+    await logout({ force: true });
+    mocks.otherUser = null;
+    expect(actions("askToDiscard").pop()?.payload).toBe(true);
+    expect(mocks.runLogout).not.toHaveBeenCalled();
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expectNothingChanged();
+  });
+});
+
 describe("logout, around a password change", () => {
   it("is refused while one is under way", async () => {
     mocks.passwordChange = "running";
@@ -473,7 +501,7 @@ describe("finishLogout", () => {
       mocks.isPending = false;
     });
     await finishLogout();
-    expect(mocks.cryptoStore.clear).toHaveBeenCalled();
+    expect(mocks.removeAllKeys).toHaveBeenCalled();
     expect(mocks.leavePage).not.toHaveBeenCalled();
   });
 
@@ -505,7 +533,7 @@ describe("finishLogout", () => {
 
     mocks.needsCleanup = true;
     // Or the entries could never be opened.
-    mocks.cryptoStore.clear.mockRejectedValueOnce(new Error("blocked"));
+    mocks.removeAllKeys.mockRejectedValueOnce(new Error("blocked"));
     await finishLogout();
     expect(mocks.noteCleanedUp).not.toHaveBeenCalled();
 
@@ -522,15 +550,30 @@ describe("clearLocalData", () => {
   it("removes the keys and the entries", async () => {
     await clearLocalData();
     expect(mocks.closeJournal).toHaveBeenCalled();
-    expect(mocks.cryptoStore.clear).toHaveBeenCalled();
+    expect(mocks.removeAllKeys).toHaveBeenCalled();
     expect(mocks.journalStore.clear).toHaveBeenCalled();
     expect(mocks.removeDatabase).toHaveBeenCalledWith("me");
   });
 
   it("can keep the entries, for those that aren't synced", async () => {
     await clearLocalData({ keepEntries: true });
-    expect(mocks.cryptoStore.clear).toHaveBeenCalled();
+    expect(mocks.removeAllKeys).toHaveBeenCalled();
     expect(mocks.removeDatabase).not.toHaveBeenCalled();
+  });
+});
+
+it("says whose keys it removes, because others have to be told of a password change", async () => {
+  await logout();
+  expect(mocks.removeAllKeys).toHaveBeenLastCalledWith({ userId: "me" });
+  await clearLocalData();
+  expect(mocks.removeAllKeys).toHaveBeenLastCalledWith({ userId: "me" });
+  // The next page doesn't know who has logged out, except by the keys.
+  mocks.keysOwner = "the last account";
+  mocks.needsCleanup = true;
+  await finishLogout();
+  mocks.keysOwner = "me";
+  expect(mocks.removeAllKeys).toHaveBeenLastCalledWith({
+    userId: "the last account",
   });
 });
 

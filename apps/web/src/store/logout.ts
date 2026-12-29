@@ -29,6 +29,7 @@ export interface Unsynced {
  * - `late`: the user is still signed in, but the server may still do it.
  * - `signedIn`: the user is still signed in, and that won't change by itself.
  * - `passwordChange`: the password is being changed.
+ * - `busy`: another tab is logging out, or making way for another account.
  */
 export type LogoutFailure =
   | "offline"
@@ -36,7 +37,8 @@ export type LogoutFailure =
   | "server"
   | "late"
   | "signedIn"
-  | "passwordChange";
+  | "passwordChange"
+  | "busy";
 
 export interface LogoutState {
   isRunning: boolean;
@@ -53,6 +55,11 @@ export interface LogoutState {
   unsynced: Unsynced | null;
   /** LogoutWarning is open, over any other dialog. */
   isWarningOpen: boolean;
+  /**
+   * The user is asked whether to give up text that isn't stored, while another
+   * account is signed in.
+   */
+  isAskingToDiscard: boolean;
   /** The user has logged out, and nothing of the entries may be shown. */
   arePagesHidden: boolean;
 }
@@ -64,6 +71,7 @@ const initialState: LogoutState = {
   failure: null,
   unsynced: null,
   isWarningOpen: false,
+  isAskingToDiscard: false,
   arePagesHidden: false,
 };
 
@@ -93,6 +101,14 @@ export const logoutSlice = createSlice({
       state.isRunning = false;
       state.failure = action.payload;
     },
+    /** The server can't carry out an earlier sign-out any more. */
+    noteStillSignedIn: (state) => {
+      const isOutdated = state.failure === "late" || state.failure === "server";
+      if (isOutdated) state.failure = "signedIn";
+    },
+    askToDiscard: (state, action: PayloadAction<boolean>) => {
+      state.isAskingToDiscard = action.payload;
+    },
     dismissLogoutFailure: (state) => {
       state.failure = null;
     },
@@ -103,10 +119,12 @@ export const logoutSlice = createSlice({
 });
 
 export const {
+  askToDiscard,
   closeLogoutWarning,
   dismissLogoutFailure,
   hidePages,
   logoutFailed,
+  noteStillSignedIn,
   setRunningElsewhere,
   setWaitingForOtherTab,
   startLogout,

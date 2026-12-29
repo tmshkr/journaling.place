@@ -15,7 +15,8 @@ import "quill/dist/quill.snow.css";
 
 import { useAppSelector } from "src/store";
 import { setLoading } from "src/store/loading";
-import { selectIsLoggingOut } from "src/store/logout";
+import { selectIsLoggingOut, selectLogout } from "src/store/logout";
+import { useSession } from "src/services/authClient";
 import { type EntryState, openEntry } from "src/services/entryEditing";
 import type { JournalCache } from "src/services/journal";
 import { restoreEntry, trashEntry } from "src/services/sync/entries";
@@ -49,13 +50,24 @@ export default function QuillEditor(props) {
   const editorRef = useRef<HTMLDivElement>(null);
   const promptRef = useRef(prompt);
   const isLoggingOut = useAppSelector(selectIsLoggingOut);
+  const { isWaitingForOtherTab } = useAppSelector(selectLogout);
+  const { status } = useSession();
+  const isReadOnly =
+    // What is typed while the user logs out could come too late to be stored.
+    isLoggingOut ||
+    // Nothing can be stored before the last account's keys are gone, which can
+    // take for ever. SessionNotices says so.
+    isWaitingForOtherTab ||
+    // The page changes to the other account's as soon as the text is stored, and
+    // what is typed at that moment would be lost, or end up in that one's entry.
+    status === "replaced";
   /** What decides whether the user can type. */
-  const editingRef = useRef({ isEditable: false, isLoggingOut: false });
+  const editingRef = useRef({ isEditable: false, isReadOnly: false });
 
   function updateEditing(change: Partial<typeof editingRef.current>) {
     editingRef.current = { ...editingRef.current, ...change };
-    const { isEditable, isLoggingOut } = editingRef.current;
-    quillRef.current.enable(isEditable && !isLoggingOut);
+    const { isEditable, isReadOnly } = editingRef.current;
+    quillRef.current.enable(isEditable && !isReadOnly);
   }
 
   useEffect(() => {
@@ -147,13 +159,12 @@ export default function QuillEditor(props) {
     };
   }, [router]);
 
-  // What is typed while the user logs out could come too late to be stored.
   useEffect(() => {
     // Otherwise a new entry would lose the focus.
-    if (editingRef.current.isLoggingOut !== isLoggingOut) {
-      updateEditing({ isLoggingOut });
+    if (editingRef.current.isReadOnly !== isReadOnly) {
+      updateEditing({ isReadOnly });
     }
-  }, [isLoggingOut]);
+  }, [isReadOnly]);
 
   // The entry may have changed on another device or in another tab.
   useEffect(() => {
