@@ -450,11 +450,6 @@ describe("sync.changePassword", () => {
           id: active._id.toString(),
           status: "TRASHED",
         }),
-      () =>
-        legacy.user.updatePassword({
-          salt: Buffer.alloc(16, 3).toJSON(),
-          journals: [],
-        }),
     ]) {
       await expect(write()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     }

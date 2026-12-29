@@ -207,23 +207,6 @@ describe("an entry that older code changed", () => {
     expect(entry.version).toBe(numbered.version! + 2);
   });
 
-  it("gets a new contentId when the password is then changed", async () => {
-    const { client, id, numbered, find } = await changedEntry(newText());
-
-    await client.user.updatePassword({
-      salt: Buffer.from([4]).toJSON(),
-      journals: [
-        {
-          id,
-          ciphertext: Buffer.from("text").toJSON(),
-          iv: Buffer.from("iv").toJSON(),
-        },
-      ],
-    });
-
-    expect((await find()).contentId).not.toBe(numbered.contentId);
-  });
-
   it("gets a trashedAt when its text is then updated", async () => {
     const updatedAt = new Date(2026, 0, 2);
     const { client, id, find } = await changedEntry({

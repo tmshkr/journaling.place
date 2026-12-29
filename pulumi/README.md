@@ -215,6 +215,10 @@ For the first version in which the web app keeps entries on the device
   go on working with the new server until they are reloaded. A new tab can't sync
   with an old server: what is written in it stays on the device until it reaches a
   new one.
+- **The password can't be changed in a tab that was open before the deploy.** It
+  says "Password could not be updated. Please try again.", and then can't open the
+  entries. Nothing has changed on the server: after reloading the page, the entries
+  are there, and the password can be changed.
 - **Let no pod with older code run on**, such as in a second Deployment on the
   same database. While the old pod is being replaced, a password change on it
   leaves an old key check behind, if the account already has one. The clean-up
