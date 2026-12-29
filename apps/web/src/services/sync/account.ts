@@ -333,6 +333,8 @@ async function openAccount(userId: string) {
   let tidying: Promise<void> = Promise.resolve();
   /** What has to happen before the account's missing key check is tried again. */
   let keyCheckWaitsFor: "edits" | "connection" | null = null;
+  /** How many times this tab has heard of changed entries. */
+  let changes = 0;
 
   clearJournals();
   resetSyncStatus();
@@ -342,7 +344,7 @@ async function openAccount(userId: string) {
       connected ? { connected, syncFailed: false } : { connected }
     );
     if (connected) replication?.resync();
-    if (connected && keyCheckWaitsFor === "connection") void addKeyCheck();
+    if (connected && keyCheckWaitsFor) void addKeyCheck();
   });
 
   follow(db.refused, signal, (rows) => {
@@ -369,6 +371,7 @@ async function openAccount(userId: string) {
     store.dispatch(setVersions(versions));
   });
   follow(db.entries, signal, (rows) => {
+    changes++;
     updateSet(dirty, rows, (entry) => entry.dirty);
     updateSyncStatus({ unsynced: dirty.size });
     tidyOnceSynced();
@@ -429,11 +432,14 @@ async function openAccount(userId: string) {
   /** Tries it now, and again later if that turns out to be too early. */
   async function addKeyCheck() {
     keyCheckWaitsFor = null;
+    const changesBefore = changes;
     try {
       const hasToWait = await addMissingKeyCheck({ db, signal });
-      if (hasToWait) keyCheckWaitsFor = "edits";
-      // They may have been synced just now.
-      addKeyCheckOnceSynced();
+      if (!hasToWait) return;
+      keyCheckWaitsFor = "edits";
+      // They may have been synced meanwhile. Otherwise this tab will hear of it,
+      // and asking again before that would only find the same edits.
+      if (changes !== changesBefore) addKeyCheckOnceSynced();
     } catch (error) {
       if (signal.aborted) return;
       console.error("Unable to add a key check", (error as Error)?.name);

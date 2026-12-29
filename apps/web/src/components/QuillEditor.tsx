@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import QuillMarkdown from "quilljs-markdown";
 import { useQuery } from "react-query";
 import {
@@ -17,6 +17,7 @@ import { useSession } from "src/services/authClient";
 import { type EntryState, openEntry } from "src/services/entryEditing";
 import type { JournalCache } from "src/services/journal";
 import { restoreEntry, trashEntry } from "src/services/sync/entries";
+import { canStore, onReadyChange } from "src/services/sync/ready";
 import dayjs from "src/lib/dayjs";
 import Quill from "src/lib/quill";
 
@@ -42,12 +43,19 @@ export default function QuillEditor(props) {
   const isLoggingOut = useAppSelector(selectIsLoggingOut);
   const { isWaitingForOtherTab } = useAppSelector(selectLogout);
   const { status } = useSession();
+  const isJournalOpen = useSyncExternalStore(
+    onReadyChange,
+    canStore,
+    () => false,
+  );
   const isReadOnly =
     // What is typed while the user logs out could come too late to be stored.
     isLoggingOut ||
     // Nothing can be stored before the last account's keys are gone, which can
     // take for ever. SessionNotices says so.
     isWaitingForOtherTab ||
+    // Nor without the journal, which now only opens after signing in again.
+    (status === "expired" && !isJournalOpen) ||
     // The page changes to the other account's as soon as the text is stored, and
     // what is typed at that moment would be lost, or end up in that one's entry.
     status === "replaced";

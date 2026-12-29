@@ -15,6 +15,25 @@ let waiting: {
   reject(error: Error): void;
 }[] = [];
 
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((listener) => listener());
+
+/**
+ * Whether what is typed can be stored now, or only once the entries are open
+ * and there is a key. After the session has expired, that takes a new sign-in.
+ */
+export const canStore = () => !!opened && !failure && !!currentSalt();
+
+/**
+ * Calls the listener when the entries are opened or closed, or can't be opened.
+ *
+ * @returns A function that removes the listener.
+ */
+export function onReadyChange(listener: () => void) {
+  listeners.add(listener);
+  return () => void listeners.delete(listener);
+}
+
 const otherAccountError = () => new Error("Another account is open");
 
 /**
@@ -44,6 +63,7 @@ export function setReady(account: OpenAccount) {
     if (userId && userId !== account.userId) reject(otherAccountError());
     else resolve(account.db);
   }
+  notify();
 }
 
 function failWaiting(error: Error) {
@@ -55,10 +75,12 @@ export function setNotReady() {
   opened = null;
   failure = null;
   failWaiting(new Error("The account isn't open"));
+  notify();
 }
 
 /** Fails every write until setReady(), because the entries can't be opened. */
 export function setOpenFailed(error: Error) {
   failure = error;
   failWaiting(error);
+  notify();
 }

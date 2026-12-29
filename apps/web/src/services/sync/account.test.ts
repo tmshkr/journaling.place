@@ -540,6 +540,21 @@ describe("the key check of an account from before there were any", () => {
     await untilAdded();
   });
 
+  it("doesn't ask on and on about an edit that this tab never hears of", async () => {
+    attempts.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      return true;
+    });
+    await startAccount(userId);
+    await untilTried();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(attempts).toHaveBeenCalledOnce();
+
+    setConnected(false);
+    setConnected(true);
+    expect(attempts).toHaveBeenCalledTimes(2);
+  });
+
   it("stays the one that is there", async () => {
     const other = await deriveKey("another password", key.saltBytes);
     const first = await createKeyCheck(other);

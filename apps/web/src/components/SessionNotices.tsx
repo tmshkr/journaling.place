@@ -1,6 +1,8 @@
+import { useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { useSession } from "src/services/authClient";
+import { canStore, onReadyChange } from "src/services/sync/ready";
 import { useAppDispatch, useAppSelector } from "src/store";
 import { dismissLogoutFailure, selectLogout } from "src/store/logout";
 import { logoutFailures } from "./logoutFailures";
@@ -18,15 +20,19 @@ export function SessionNotices() {
   const { asPath } = useRouter();
   const { status } = useSession();
   const { failure, isWaitingForOtherTab } = useAppSelector(selectLogout);
+  const isJournalOpen = useSyncExternalStore(
+    onReadyChange,
+    canStore,
+    () => false,
+  );
 
   return (
     <>
       {status === "expired" && (
         <p role="alert" data-test="session-expired" className={noticeStyle}>
-          {/* Without its key, the journal was never opened. */}
-          {isWaitingForOtherTab
-            ? "Your session has expired before your journal could be opened. You can write here once you "
-            : "Your session has expired. What you write is saved on this device, and syncs once you "}
+          {isJournalOpen
+            ? "Your session has expired. What you write is saved on this device, and syncs once you "
+            : "Your session has expired before your journal could be opened. You can write here once you "}
           <Link
             href={{ pathname: "/signin", query: { callbackURL: asPath } }}
             className={linkStyle}

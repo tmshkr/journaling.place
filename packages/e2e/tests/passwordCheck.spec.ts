@@ -200,6 +200,41 @@ test("the confirming step ends if the password is changed elsewhere", async ({
   await expectOnlyRightPasswordOpens(page);
 });
 
+test("a session that ends before the password is confirmed says that nothing can be written", async ({
+  browser,
+}) => {
+  const { page: first, email } = await openNewAccount(browser);
+  await enterJournalPassword(first, { saveSession: false });
+  await isOpen(first);
+  const { _id } = (await users().findOne({ email }))!;
+  await users().updateOne({ _id }, { $unset: { keyCheck: "" } });
+  const page = await openSecondDevice(browser, first);
+  await first.context().close();
+  await submitPassword(page, "testpassword");
+  await page.locator("#confirm_password").waitFor();
+
+  // The connection keeps the session that it was opened with.
+  await mongoClient.db().collection("Session").deleteMany({ userId: _id });
+  await confirmPassword(page, "testpassword");
+  const notice = page.locator('[data-test="session-expired"]');
+  await expect(notice).toContainText("before your journal could be opened");
+  await navigate(page, "/new");
+  await page.waitForURL("**/new");
+  await expect(page.locator(".ql-editor")).toHaveAttribute(
+    "contenteditable",
+    "false"
+  );
+
+  // The password was right, and is known here now.
+  await page.goto(await requestMailedLink(page, email));
+  await isOpen(page);
+  await expect(passwordInput(page)).toHaveCount(0);
+  await navigate(page, "/new");
+  await page.waitForURL("**/new");
+  await typeInEditor(page, "after signing in again");
+  await expect.poll(() => journals().countDocuments({ authorId: _id })).toBe(1);
+});
+
 for (const looksAgain of [false, true]) {
   const when = looksAgain ? " and is looked at again" : "";
   test(`a device that is still creating a password${when} hears of another's`, async ({
