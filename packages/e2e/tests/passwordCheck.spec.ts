@@ -1,6 +1,7 @@
 import { env } from "@repo/env";
 import { test, expect, Browser, BrowserContext, Page } from "@playwright/test";
 import { MongoClient } from "mongodb";
+import { changePassword } from "../utils/changePassword";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { navigate } from "../utils/navigate";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
@@ -70,8 +71,28 @@ async function openSecondDevice(browser: Browser, first: Page) {
   return page;
 }
 
+/**
+ * Has the page load the session again, as it does when the user comes back to
+ * it, unless it has just done that.
+ */
+const lookAt = (page: Page) =>
+  expect(async () => {
+    const reloaded = page.waitForResponse("**/api/auth/get-session", {
+      timeout: 1000,
+    });
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange"))
+    );
+    await reloaded;
+  }).toPass({ timeout: 15_000 });
+
 async function submitPassword(page: Page, password: string) {
   await passwordInput(page).fill(password);
+  await page.locator("#password_submit").click();
+}
+
+async function confirmPassword(page: Page, password: string) {
+  await page.locator("#confirm_password").fill(password);
   await page.locator("#password_submit").click();
 }
 
@@ -117,6 +138,89 @@ test("an account without a check gets one, and then refuses a wrong password aft
   await expectOnlyRightPasswordOpens(await openSecondDevice(browser, page));
 });
 
+test("a password that nothing can check has to be entered twice", async ({
+  browser,
+}) => {
+  const { page: first, email } = await openNewAccount(browser);
+  await enterJournalPassword(first, { saveSession: false });
+  await isOpen(first);
+  // As if it was made by a version of the app without checks.
+  await users().updateOne({ email }, { $unset: { keyCheck: "" } });
+  const page = await openSecondDevice(browser, first);
+  // Or it could give the account a check.
+  await first.context().close();
+  const hasCheck = async () => !!(await users().findOne({ email }))!.keyCheck;
+
+  await submitPassword(page, "a typo");
+  await expect(page.getByText("no entries yet to check")).toBeVisible();
+  await expect(page.locator("#confirm_password")).toBeFocused();
+  await confirmPassword(page, "testpassword");
+  await expect(page.getByText("Passwords do not match.")).toBeVisible();
+  expect(await hasCheck()).toBe(false);
+  // Nothing is stored here either, or it would open.
+  await page.reload();
+  await passwordInput(page).waitFor();
+
+  await submitPassword(page, "testpassword");
+  await confirmPassword(page, "a typo");
+  await page.getByRole("button", { name: "Try Again" }).click();
+  await submitPassword(page, "testpassword");
+  await confirmPassword(page, "testpassword");
+  await expect(page.locator("#confirm_password")).toHaveCount(0);
+  await isOpen(page);
+  expect(await hasCheck()).toBe(true);
+
+  const third = await openSecondDevice(browser, page);
+  await submitPassword(third, "a typo");
+  await expect(third.getByText("Incorrect password.")).toBeVisible();
+  await submitPassword(third, "testpassword");
+  await expect(passwordInput(third)).toHaveCount(0);
+  await isOpen(third);
+});
+
+test("the confirming step ends if the password is changed elsewhere", async ({
+  browser,
+}) => {
+  const { page: first, email } = await openNewAccount(browser);
+  await enterJournalPassword(first, { saveSession: false });
+  await isOpen(first);
+  const { salt, keyCheck } = (await users().findOne({ email }))!;
+  await users().updateOne({ email }, { $unset: { keyCheck: "" } });
+  const page = await openSecondDevice(browser, first);
+  await submitPassword(page, "a typo");
+  await page.locator("#confirm_password").waitFor();
+
+  await users().updateOne({ email }, { $set: { keyCheck } });
+  await first.goto("/settings");
+  await isOpen(first);
+  await changePassword(first);
+  expect((await users().findOne({ email }))!.salt).not.toEqual(salt);
+  await lookAt(page);
+  await expect(passwordInput(page)).toHaveValue("");
+  await expectOnlyRightPasswordOpens(page);
+});
+
+for (const looksAgain of [false, true]) {
+  const when = looksAgain ? " and is looked at again" : "";
+  test(`a device that is still creating a password${when} hears of another's`, async ({
+    browser,
+  }) => {
+    const { page } = await openNewAccount(browser);
+    const second = await openSecondDevice(browser, page);
+    await enterJournalPassword(page, { saveSession: false });
+    await isOpen(page);
+    if (looksAgain) {
+      await lookAt(second);
+    }
+    await submitPassword(second, "another password");
+    await confirmPassword(second, "another password");
+    await expect(
+      second.getByText("Your account already has another password.")
+    ).toBeVisible();
+    await expectOnlyRightPasswordOpens(second);
+  });
+}
+
 test("two devices that create a password at once end up with one", async ({
   browser,
 }) => {
@@ -149,12 +253,11 @@ test("a password that wrote entries still opens them after a logout, though the 
   const page = await openSecondDevice(browser, first);
   await first.context().close();
   await submitPassword(page, "mistyped");
+  await confirmPassword(page, "mistyped");
   await expect(passwordInput(page)).toHaveCount(0);
   await isOpen(page);
   // This device gives the account a check too, but the first one was first.
-  await expect
-    .poll(async () => (await users().findOne({ _id }))!.keyCheck)
-    .toBeTruthy();
+  expect((await users().findOne({ _id }))!.keyCheck).toBeTruthy();
   await users().updateOne({ _id }, { $set: { keyCheck } });
 
   await navigate(page, "/new");

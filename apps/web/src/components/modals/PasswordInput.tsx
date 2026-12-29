@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Dialog } from "@headlessui/react";
 import { getSessionUser, useSession } from "src/services/authClient";
 import { createKey, unlockAgain } from "src/services/crypto";
+import { saltText } from "src/services/serverSalt";
 import { useForm } from "react-hook-form";
 import { useAppSelector } from "src/store";
 import { selectIsLoggingOut } from "src/store/logout";
@@ -11,6 +12,8 @@ enum PasswordInputState {
   CreatePassword,
   ConfirmPassword,
   EnterPassword,
+  /** The account has a password, but nothing to check the entered one with. */
+  ConfirmUnchecked,
 }
 
 export function PasswordInput() {
@@ -31,8 +34,14 @@ export function PasswordInput() {
     reset,
   } = useForm();
   const { errors }: { errors: any } = formState;
+  const isConfirmingUnchecked =
+    passwordInputState === PasswordInputState.ConfirmUnchecked;
   const isConfirming =
-    passwordInputState === PasswordInputState.ConfirmPassword;
+    passwordInputState === PasswordInputState.ConfirmPassword ||
+    isConfirmingUnchecked;
+  /** The account's salt when the password was to be confirmed. */
+  const [uncheckedSalt, setUncheckedSalt] = useState<string>();
+  const salt = user && saltText(user);
   const hasErrors = Object.keys(errors).length > 0;
 
   function showError(error: Error) {
@@ -68,16 +77,33 @@ export function PasswordInput() {
     }
   }
 
+  function askToConfirm(state: PasswordInputState) {
+    setPasswordInputState(state);
+    setValue("confirm_password", "");
+  }
+
+  async function openWith(password: string) {
+    try {
+      const unchecked = await createKey(password, {
+        confirmedSalt: isConfirmingUnchecked ? uncheckedSalt : undefined,
+      });
+      if (!unchecked) return;
+      setUncheckedSalt(unchecked);
+      askToConfirm(PasswordInputState.ConfirmUnchecked);
+    } catch (error) {
+      showError(error as Error);
+    }
+  }
+
   const onSubmit = async (values) => {
     const { password, confirm_password } = values;
 
     switch (passwordInputState) {
       case PasswordInputState.CreatePassword:
-        setPasswordInputState(PasswordInputState.ConfirmPassword);
-        setValue("confirm_password", "");
-        setFocus("confirm_password");
+        askToConfirm(PasswordInputState.ConfirmPassword);
         return;
       case PasswordInputState.ConfirmPassword:
+      case PasswordInputState.ConfirmUnchecked:
         if (password !== confirm_password) {
           setError("confirm_password", {
             message: "Passwords do not match.",
@@ -85,24 +111,33 @@ export function PasswordInput() {
           setFocus("confirm_password");
           return;
         }
-        await createKey(password).catch(showError);
+        await openWith(password);
         break;
       case PasswordInputState.EnterPassword:
-        await createKey(password).catch(showError);
+        await openWith(password);
         break;
       default:
         throw new Error("Invalid password input state.");
     }
   };
 
+  // Once the field is there, which it isn't yet when the step is changed.
   useEffect(() => {
-    setFocus("password");
-  }, []);
+    setFocus(isConfirming ? "confirm_password" : "password");
+  }, [isConfirming]);
+
+  useEffect(() => {
+    if (!isConfirmingUnchecked || salt === uncheckedSalt) return;
+    // The password was changed elsewhere, so this one is no longer about it.
+    setPasswordInputState(PasswordInputState.EnterPassword);
+    reset();
+  }, [salt, uncheckedSalt, isConfirmingUnchecked]);
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-5">
       <Dialog.Title as="h3" className="font-print text-[30px] leading-8">
-        {passwordInputState === PasswordInputState.EnterPassword
+        {passwordInputState === PasswordInputState.EnterPassword ||
+        isConfirmingUnchecked
           ? "Journal Password"
           : "Create Password"}
       </Dialog.Title>
@@ -183,6 +218,17 @@ function InputDescription({ passwordInputState, errors, hasErrors }) {
           Please confirm your password.
         </Dialog.Description>
       );
+    case PasswordInputState.ConfirmUnchecked:
+      return (
+        <Dialog.Description className="text-sm leading-[21px] text-ink-muted">
+          You have no entries yet to check your password with, so please enter
+          it again.
+          <br />
+          <strong className="font-semibold text-ink">
+            From now on, your journal only opens with this password.
+          </strong>
+        </Dialog.Description>
+      );
     case PasswordInputState.EnterPassword:
       return (
         <Dialog.Description className="text-sm leading-[21px] text-ink-muted">
@@ -215,12 +261,17 @@ function SubmitButton({
         </button>
       );
     case PasswordInputState.ConfirmPassword:
+    case PasswordInputState.ConfirmUnchecked:
       return hasErrors ? (
         <button
           id="password_submit"
           onClick={(e) => {
             e.preventDefault();
-            setPasswordInputState(PasswordInputState.CreatePassword);
+            setPasswordInputState(
+              passwordInputState === PasswordInputState.ConfirmUnchecked
+                ? PasswordInputState.EnterPassword
+                : PasswordInputState.CreatePassword,
+            );
             reset();
           }}
           disabled={isLoggingOut}

@@ -331,6 +331,8 @@ async function openAccount(userId: string) {
   /** Entries that aren't synced yet may still need an earlier key. */
   let isUntidy = false;
   let tidying: Promise<void> = Promise.resolve();
+  /** What has to happen before the account's missing key check is tried again. */
+  let keyCheckWaitsFor: "edits" | "connection" | null = null;
 
   clearJournals();
   resetSyncStatus();
@@ -340,6 +342,7 @@ async function openAccount(userId: string) {
       connected ? { connected, syncFailed: false } : { connected }
     );
     if (connected) replication?.resync();
+    if (connected && keyCheckWaitsFor === "connection") void addKeyCheck();
   });
 
   follow(db.refused, signal, (rows) => {
@@ -369,6 +372,7 @@ async function openAccount(userId: string) {
     updateSet(dirty, rows, (entry) => entry.dirty);
     updateSyncStatus({ unsynced: dirty.size });
     tidyOnceSynced();
+    addKeyCheckOnceSynced();
     if (rows.some(({ id }) => discarded.has(id))) forget();
     // First, so that the lists know that the key is being looked for.
     findMissingKey(rows);
@@ -404,7 +408,7 @@ async function openAccount(userId: string) {
     // Also if some entries aren't synced, because one that is refused never
     // is. It keeps the keys that they need.
     tidy();
-    addKeyCheck();
+    void addKeyCheck();
     isUntidy = dirty.size > 0;
   }
 
@@ -412,7 +416,6 @@ async function openAccount(userId: string) {
     if (!isUntidy || dirty.size || signal.aborted) return;
     isUntidy = false;
     tidy();
-    addKeyCheck();
   }
 
   function tidy() {
@@ -423,11 +426,24 @@ async function openAccount(userId: string) {
       );
   }
 
-  function addKeyCheck() {
-    addMissingKeyCheck({ db, signal }).catch((error) => {
+  /** Tries it now, and again later if that turns out to be too early. */
+  async function addKeyCheck() {
+    keyCheckWaitsFor = null;
+    try {
+      const hasToWait = await addMissingKeyCheck({ db, signal });
+      if (hasToWait) keyCheckWaitsFor = "edits";
+      // They may have been synced just now.
+      addKeyCheckOnceSynced();
+    } catch (error) {
       if (signal.aborted) return;
       console.error("Unable to add a key check", (error as Error)?.name);
-    });
+      keyCheckWaitsFor = "connection";
+    }
+  }
+
+  function addKeyCheckOnceSynced() {
+    if (keyCheckWaitsFor !== "edits" || dirty.size || signal.aborted) return;
+    void addKeyCheck();
   }
 
   /** If another tab is the one that syncs, this one has nothing to wait for. */

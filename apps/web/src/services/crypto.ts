@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/client";
 import { store } from "src/store";
 import { closeLogoutWarning, setWaitingForOtherTab } from "src/store/logout";
 import { setModal } from "src/store/modal";
@@ -344,29 +345,48 @@ const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 /** Text encrypted with some key, in base64. */
 type Encrypted = { ciphertext: string; iv: string };
 
+/** `unknown` means that the account has nothing to check a password with. */
+type Verdict = "right" | "wrong" | "unknown";
+
 /**
  * Whether a password's key opens the account.
  *
  * @throws If that can't be told, which doesn't mean that the password is wrong.
  */
-async function isRightKey(key: CryptoKey, salt: string) {
+async function checkKey(key: CryptoKey, salt: string): Promise<Verdict> {
   // Always from the server, with the salt that it's for, because the session
   // can be older than a password change.
   const current = await rpc.sync.getKeyCheck();
   if (current.salt !== salt) throw new Error("The salt has changed");
   const { keyCheck } = current;
-  if (keyCheck && (await canDecrypt(key, keyCheck))) return true;
+  if (keyCheck && (await canDecrypt(key, keyCheck))) return "right";
 
   // The key can still have written some of the entries. Before there were key
   // checks, an account without entries accepted any password, so a device can
   // have got a mistyped one, and what it wrote can only be read with that. With
   // a check, no new password gets in this way.
   const found = await tryEntries(key, salt);
-  // Without a check, nothing says that the key is wrong if there are no entries.
-  // That can't be removed: an account from before there were checks only gets
-  // one from a device that can read every entry (`addMissingKeyCheck`).
-  if (found === "no entries") return !keyCheck;
-  return found === "decrypted";
+  // An account from before there were checks only gets one from a device that
+  // can read every entry (`addMissingKeyCheck`), so this can't be removed.
+  if (found === "no entries") return keyCheck ? "wrong" : "unknown";
+  return found === "decrypted" ? "right" : "wrong";
+}
+
+/**
+ * Does the same as checkKey(), also on a connection that the server refuses to
+ * send entries on, because it's from before the user had this salt.
+ */
+async function checkKeyOnAnyConnection(key: CryptoKey, salt: string) {
+  try {
+    return await checkKey(key, salt);
+  } catch (error) {
+    if (!(error instanceof ORPCError && error.code === "UNAUTHORIZED")) {
+      throw error;
+    }
+    await resetRpc();
+    // All of it, because the new connection can be another account's.
+    return checkKey(key, salt);
+  }
 }
 
 /**
@@ -399,20 +419,40 @@ const textOf = ({ data }: { data: number[] }) => toBase64(new Uint8Array(data));
 
 type NewKey = { key: CryptoKey; salt: Uint8Array };
 
+interface ExistingPassword {
+  password: string;
+  salt: NonNullable<SessionUser["salt"]>;
+  confirmedSalt?: string;
+}
+
 /**
  * Derives the key for the password of an account that has one.
  *
+ * @returns Null if there is nothing to check the password with, and it wasn't
+ *   confirmed.
  * @throws "Decryption failed" if it's the wrong password.
  */
-async function deriveRightKey(
-  password: string,
-  salt: NonNullable<SessionUser["salt"]>
-): Promise<NewKey> {
+async function deriveRightKey({
+  password,
+  salt,
+  confirmedSalt,
+}: ExistingPassword): Promise<NewKey | null> {
   const saltBytes = new Uint8Array(salt.data);
+  const saltText = toBase64(saltBytes);
   const key = await cipher.deriveKey(password, saltBytes);
-  if (!(await isRightKey(key, toBase64(saltBytes)))) {
-    throw new Error("Decryption failed");
+  let verdict = await checkKeyOnAnyConnection(key, saltText);
+  if (verdict === "unknown") {
+    if (confirmedSalt !== saltText) return null;
+    // At once, so that no other password is accepted from here on. Another
+    // device's can be stored already, and then that one decides.
+    const { keyCheck } = await rpc.sync.addKeyCheck({
+      salt: saltText,
+      keyCheck: await createKeyCheck(key),
+    });
+    const isOurs = !!keyCheck && (await canDecrypt(key, keyCheck));
+    verdict = isOurs ? "right" : "wrong";
   }
+  if (verdict === "wrong") throw new Error("Decryption failed");
   return { key, salt: saltBytes };
 }
 
@@ -427,31 +467,54 @@ async function createFirstKey(password: string): Promise<NewKey> {
   return { key, salt };
 }
 
+interface CreateKeyOptions {
+  /** What this returned before the user entered the same password again. */
+  confirmedSalt?: string;
+}
+
 /**
  * Makes the password's key the current one and opens the entries. A new account
  * gets this password, unless another device has created one meanwhile.
  *
+ * @returns Null once that is done. If the account has a password, but nothing to
+ *   check this one with, nothing is stored, and this returns the account's salt
+ *   in base64. The user then has to enter the password again, because every
+ *   other one is refused from then on.
  * @throws "Decryption failed" if the account has another password. After any
  *   other error, it isn't known whether the password is right.
  */
-export async function createKey(password: string) {
+export async function createKey(
+  password: string,
+  { confirmedSalt }: CreateKeyOptions = {}
+): Promise<string | null> {
   const user = getSessionUser();
   if (!user) {
     throw new Error("No user session available");
   }
 
-  const { key, salt } = user.salt
-    ? await deriveRightKey(password, user.salt)
-    : await createFirstKey(password).catch(async (error) => {
-        // Another device may have been first, or only the answer was lost. Then
-        // the account has a salt, and this password has to be the one for it.
-        await refreshServerSalt();
-        const current = getSessionUser();
-        if (current?.id !== user.id || !current.salt) throw error;
-        // The server refuses to send entries on a connection from before that.
-        await resetRpc();
-        return deriveRightKey(password, current.salt);
-      });
+  let accountSalt = user.salt;
+  let newKey: NewKey | null = null;
+  if (!accountSalt) {
+    try {
+      newKey = await createFirstKey(password);
+    } catch (error) {
+      // Another device may have been first, or only the answer was lost. Then
+      // the account has a salt, and this password has to be the one for it.
+      await refreshServerSalt();
+      const current = getSessionUser();
+      if (current?.id !== user.id || !current.salt) throw error;
+      accountSalt = current.salt;
+    }
+  }
+  if (accountSalt) {
+    newKey = await deriveRightKey({
+      password,
+      salt: accountSalt,
+      confirmedSalt,
+    });
+    if (!newKey) return toBase64(new Uint8Array(accountSalt.data));
+  }
+  const { key, salt } = newKey!;
 
   // Persist key and salt to IndexedDB. The server has the salt by now, so if
   // this is interrupted, the same password is asked for again.
@@ -464,6 +527,7 @@ export async function createKey(password: string) {
   await setKey();
   // Or they would go on asking for the password.
   tellOtherTabs();
+  return null;
 }
 
 async function updateSession() {

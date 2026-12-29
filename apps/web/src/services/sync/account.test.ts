@@ -505,6 +505,41 @@ describe("the key check of an account from before there were any", () => {
     await untilAdded();
   });
 
+  it("waits for an edit that is made just before it looks for some", async () => {
+    const [asking, pushing] = [gate(), gate()];
+    const { getKeyCheck } = mocks.rpc.sync as any;
+    (mocks.rpc.sync as any).getKeyCheck = async (...args) => {
+      await asking.wait();
+      return getKeyCheck(...args);
+    };
+    connection.beforePushReply = () => pushing.wait();
+    await startAccount(userId);
+    await asking.reached;
+    // The account has seen by now that nothing was waiting to be synced.
+    await until(() => expect(status()).toBe("succeeded"));
+    await write("not synced yet");
+    await pushing.reached;
+    asking.open();
+    await untilTried();
+    expect(server.keyCheck).toBeNull();
+    pushing.open();
+    await untilAdded();
+  });
+
+  it("is tried again when the connection is back", async () => {
+    const { addKeyCheck } = mocks.rpc.sync as any;
+    (mocks.rpc.sync as any).addKeyCheck = async () => {
+      throw new Error("connection lost");
+    };
+    await startAccount(userId);
+    await untilTried();
+    expect(server.keyCheck).toBeNull();
+    (mocks.rpc.sync as any).addKeyCheck = addKeyCheck;
+    setConnected(false);
+    setConnected(true);
+    await untilAdded();
+  });
+
   it("stays the one that is there", async () => {
     const other = await deriveKey("another password", key.saltBytes);
     const first = await createKeyCheck(other);

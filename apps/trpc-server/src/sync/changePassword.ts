@@ -9,8 +9,9 @@ import { userWrite } from "./userWrite.ts";
 
 /**
  * Replaces the user's salt, the check of their key and the text of every entry,
- * encrypted with the new key, in one transaction. Each entry keeps its contentId, because its text is
- * the same. Returns the checkpoint that includes the new versions.
+ * encrypted with the new key, in one transaction. Each entry keeps its
+ * contentId, because its text is the same. Returns the checkpoint that includes
+ * the new versions.
  */
 export const changePassword = sessionProcedure
   .input(changePasswordSchema)

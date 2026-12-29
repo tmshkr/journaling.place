@@ -19,23 +19,28 @@ interface AddOptions {
  * everything is synced, because the server may have another text for an entry
  * that was edited here.
  *
- * @throws If the server can't be reached or refuses it. The next page that
- *   opens the account tries again.
+ * @returns Whether it has to be called again once every edit is synced.
+ * @throws If the server can't be reached or refuses it. It can be called again
+ *   when the connection is back.
  */
-export async function addMissingKeyCheck({ db, signal }: AddOptions) {
+export async function addMissingKeyCheck({
+  db,
+  signal,
+}: AddOptions): Promise<boolean> {
   const current = getCurrentKey();
-  if (!current) return;
+  if (!current) return false;
   const { key, salt } = current;
   const stored = await rpc.sync.getKeyCheck(undefined, { signal });
-  if (stored.salt !== salt || stored.keyCheck) return;
-  if ((await findDirty(db)).length) return;
+  if (stored.salt !== salt || stored.keyCheck) return false;
+  if ((await findDirty(db)).length) return true;
   for (const sample of await findSamplesIn(db, salt)) {
-    if (!(await canDecrypt(key, sample))) return;
+    if (!(await canDecrypt(key, sample))) return false;
   }
   const keyCheck = await createKeyCheck(key);
   // Another device may be first, and then that one's check stays. If another
   // account has signed in, the server refuses this one's salt.
   await rpc.sync.addKeyCheck({ salt, keyCheck }, { signal });
+  return false;
 }
 
 /** The entries with changes that the server hasn't confirmed. */

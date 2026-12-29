@@ -100,12 +100,16 @@ Three stacked PRs, each planned separately when the one before it is settled.
 **Checking a password**
 - The account has a key check: a fixed text, encrypted with the user's key, and the salt of that key.
   A password is right if its key decrypts it, so an account without entries doesn't accept any password
-  on a second device. One that fails is still accepted if it decrypts a recent entry, or one on the
-  device: earlier, a mistyped password could be used, and what it wrote can only be read with it. It's saved in the same write as the salt, and doesn't
-  count if its salt isn't the current one, as after older code changes the password.
+  on a second device. The check is saved in the same write as the salt, and doesn't count if its salt
+  isn't the current one, as after older code changes the password.
+- A password that fails the check is still accepted if it decrypts a recent entry, or one on the
+  device: earlier, a mistyped password could be used, and what it wrote can only be read with it.
 - Accounts from before this get one from a device that has every entry synced and can read them all.
   One with an unreadable entry never does, because it may have two passwords in use. For those, a
-  password is still right if it decrypts a recent entry, or if there are none.
+  password is right if it decrypts a recent entry.
+- If there is neither a check nor an entry, nothing can tell a typo. The user then has to enter the
+  password twice, as for a new one, and its check is saved before anything else, so from then on every
+  other password is refused.
 
 **Logout**
 - With unsynced edits, logging out warns first. If the user continues, those edits are kept,

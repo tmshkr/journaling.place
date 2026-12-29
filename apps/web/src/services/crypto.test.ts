@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as cipher from "./cipher";
 import {
@@ -9,7 +10,7 @@ import {
   setKey,
   unlockAgain,
 } from "./crypto";
-import { createKeyCheck } from "./keyCheck";
+import { canDecrypt, createKeyCheck } from "./keyCheck";
 import * as keyring from "./keyring";
 import { untilReady } from "./sync/ready";
 
@@ -65,6 +66,7 @@ const mocks = vi.hoisted(() => {
     },
     getTestJournals: vi.fn(async (): Promise<any[]> => []),
     getKeyCheck: vi.fn(),
+    addKeyCheck: vi.fn(),
     setSalt: vi.fn(async (_input: any) => "OK"),
   };
 });
@@ -80,7 +82,7 @@ vi.mock("src/services/authClient", () => ({
 vi.mock("src/services/rpc", () => ({
   rpc: {
     journal: { getTestJournals: mocks.getTestJournals },
-    sync: { getKeyCheck: mocks.getKeyCheck },
+    sync: { getKeyCheck: mocks.getKeyCheck, addKeyCheck: mocks.addKeyCheck },
     user: { setSalt: mocks.setSalt },
   },
   resetRpc: mocks.resetRpc,
@@ -150,6 +152,7 @@ beforeEach(async () => {
     salt: base64(session.user.salt.data),
     keyCheck: null,
   }));
+  mocks.addKeyCheck.mockImplementation(async (input) => input);
   keyring.forgetKeys();
   cryptoStore.items.clear();
   // Its entries were the last ones opened, whatever the test before did.
@@ -424,7 +427,7 @@ it("copes with a password change whose key a logout has removed", async () => {
   session.user = userWithSalt(new Uint8Array(Buffer.from(salt, "base64")));
   await setKey();
   expect(passwordIsAskedFor()).toBe(true);
-  await createKey("password");
+  await createKey("password", { confirmedSalt: salt });
   expect(keyring.currentSalt()).toBe(salt);
   expect(await keyring.listChanges("user")).toHaveLength(1);
 });
@@ -436,7 +439,9 @@ it("doesn't store a key once another account has taken over in another tab", asy
   vi.resetModules();
   const otherTab = await import("./keyring");
   await otherTab.setKeysOwner("another");
-  await expect(createKey("password")).rejects.toThrow();
+  await expect(
+    createKey("password", { confirmedSalt: base64(salt) })
+  ).rejects.toThrow();
   expect([...cryptoStore.items.keys()]).toEqual(["owner"]);
 });
 
@@ -640,6 +645,14 @@ describe("createKey, for a new account", () => {
     const key = await cipher.deriveKey(password, salt);
     saved = { salt: base64(salt), keyCheck: await createKeyCheck(key) };
   }
+  /** The server refuses to send entries on a connection from before the salt. */
+  function refuseUntilReconnected() {
+    mocks.getTestJournals.mockImplementation(async () => {
+      if (!mocks.resetRpc.mock.calls.length)
+        throw new ORPCError("UNAUTHORIZED");
+      return [];
+    });
+  }
   beforeEach(() => {
     saved = null;
     session.user = { id: "user", salt: null };
@@ -678,17 +691,41 @@ describe("createKey, for a new account", () => {
 
   it("asks for the password that another device has just created", async () => {
     await createElsewhere("theirs");
-    // The server refuses this on a connection from before there was a salt.
-    mocks.getTestJournals.mockImplementation(async () => {
-      if (!mocks.resetRpc.mock.calls.length) throw new Error("Bad salt");
-      return [];
-    });
+    refuseUntilReconnected();
     await expect(createKey("mine")).rejects.toThrow("Decryption failed");
     expect(cryptoStore.items.size).toBe(0);
     expect(isKeySet()).toBe(false);
 
     await createKey("theirs");
     expect(keyring.currentSalt()).toBe(saved!.salt);
+  });
+
+  // Such as because the user has looked at this tab again.
+  it("asks for it too if the session has its salt by now", async () => {
+    await createElsewhere("theirs");
+    await mocks.refreshSession();
+    refuseUntilReconnected();
+    await expect(createKey("mine")).rejects.toThrow("Decryption failed");
+    expect(mocks.setSalt).not.toHaveBeenCalled();
+  });
+
+  it("goes by the account that the new connection is for", async () => {
+    await createElsewhere("theirs");
+    await mocks.refreshSession();
+    refuseUntilReconnected();
+    mocks.resetRpc.mockImplementationOnce(async () => {
+      await createElsewhere("another account's");
+    });
+    const error = await createKey("mine").catch((error) => error);
+    expect(error.message).toBe("The salt has changed");
+  });
+
+  it("asks to confirm a password for the salt of an older app elsewhere", async () => {
+    await createElsewhere("theirs");
+    saved!.keyCheck = null;
+    expect(await createKey("mine")).toBe(saved!.salt);
+    expect(mocks.addKeyCheck).not.toHaveBeenCalled();
+    expect(cryptoStore.items.size).toBe(0);
   });
 
   it("accepts the same password from both devices, with one salt", async () => {
@@ -759,11 +796,74 @@ describe("createKey, without a key check", () => {
     expect(isKeySet()).toBe(true);
   });
 
-  it("accepts any for an account without entries anywhere", async () => {
-    mocks.account.findSamples.mockResolvedValue([]);
-    mocks.getTestJournals.mockResolvedValue([]);
-    await createKey("anything");
-    expect(isKeySet()).toBe(true);
+  describe("or entries anywhere", () => {
+    let keyCheck: any;
+    beforeEach(() => {
+      keyCheck = null;
+      mocks.account.findSamples.mockResolvedValue([]);
+      mocks.getKeyCheck.mockImplementation(async () => ({
+        salt: base64(salt),
+        keyCheck,
+      }));
+      mocks.addKeyCheck.mockImplementation(async (input) => {
+        keyCheck ??= input.keyCheck;
+        return { salt: base64(salt), keyCheck };
+      });
+    });
+    const confirm = (password: string) =>
+      createKey(password, { confirmedSalt: base64(salt) });
+
+    it("stores nothing before the password is entered again", async () => {
+      expect(await createKey("mistyped")).toBe(base64(salt));
+      expect(cryptoStore.items.size).toBe(0);
+      expect(isKeySet()).toBe(false);
+      expect(keyCheck).toBeNull();
+    });
+
+    it("then stores its check before anything else, which refuses others", async () => {
+      startAccount.mockImplementationOnce(async () => {
+        const key = await cipher.deriveKey("password", salt);
+        expect(await canDecrypt(key, keyCheck)).toBe(true);
+      });
+      expect(await confirm("password")).toBeNull();
+      expect(startAccount).toHaveBeenCalledOnce();
+      expect(isKeySet()).toBe(true);
+      await expect(createKey("mistyped")).rejects.toThrow("Decryption failed");
+    });
+
+    it("goes by a check or an entry that came meanwhile", async () => {
+      mocks.getTestJournals.mockResolvedValue([await onServer("password")]);
+      await expect(confirm("mistyped")).rejects.toThrow("Decryption failed");
+      mocks.getTestJournals.mockResolvedValue([]);
+      const key = await cipher.deriveKey("password", salt);
+      keyCheck = await createKeyCheck(key);
+      await expect(confirm("mistyped")).rejects.toThrow("Decryption failed");
+      expect(mocks.addKeyCheck).not.toHaveBeenCalled();
+    });
+
+    it("goes by another device's check that is stored first", async () => {
+      const key = await cipher.deriveKey("password", salt);
+      const first = await createKeyCheck(key);
+      mocks.addKeyCheck.mockResolvedValue({
+        salt: base64(salt),
+        keyCheck: first,
+      });
+      await expect(confirm("mistyped")).rejects.toThrow("Decryption failed");
+      expect(cryptoStore.items.size).toBe(0);
+      expect(await confirm("password")).toBeNull();
+    });
+
+    it("opens nothing if the check can't be stored", async () => {
+      mocks.addKeyCheck.mockRejectedValue(new Error("offline"));
+      await expect(confirm("password")).rejects.toThrow("offline");
+      expect(cryptoStore.items.size).toBe(0);
+    });
+
+    it("asks again if the password was confirmed for another salt", async () => {
+      const confirmedSalt = base64(newSalt());
+      expect(await createKey("password", { confirmedSalt })).toBe(base64(salt));
+      expect(mocks.addKeyCheck).not.toHaveBeenCalled();
+    });
   });
 });
 
