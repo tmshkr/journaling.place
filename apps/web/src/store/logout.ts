@@ -17,7 +17,7 @@ export interface Unsynced {
   isCertain: boolean;
   /** Another tab doesn't answer, and may have text that isn't stored. */
   isTabSilent: boolean;
-  /** A password change may still go through. */
+  /** A password change may still go through, or that can't be told. */
   isPasswordUnknown: boolean;
 }
 
@@ -25,7 +25,8 @@ export interface Unsynced {
  * Why logging out failed:
  * - `offline`: there is no connection.
  * - `notAsked`: the server couldn't be reached to ask for it.
- * - `server`: the server was asked, and doesn't say whether it has done it.
+ * - `server`: the server may have been asked, and it isn't known whether it has
+ *   done it.
  * - `late`: the user is still signed in, but the server may still do it.
  * - `signedIn`: the user is still signed in, and that won't change by itself.
  * - `passwordChange`: the password is being changed.

@@ -28,6 +28,8 @@ const mocks = vi.hoisted(() => {
     passwordChange: "none",
     /** Whose keys are on this device. */
     keysOwner: "me",
+    /** What the browser fails to read from the key store. */
+    unreadable: new Set<"password changes" | "keys' owner">(),
     dispatch: vi.fn(),
     removeAllKeys: step("clear keys"),
     /** Who is signed in, if this tab has text of the last account. */
@@ -77,7 +79,10 @@ vi.mock("src/services/localForage", () => mocks);
 vi.mock("src/services/unsaved", () => mocks);
 vi.mock("src/services/crypto", () => mocks);
 vi.mock("src/services/keyring", () => ({
-  getKeysOwner: async () => mocks.keysOwner,
+  async getKeysOwner() {
+    if (mocks.unreadable.has("keys' owner")) throw new Error("Lost");
+    return mocks.keysOwner;
+  },
   removeAllKeys: mocks.removeAllKeys,
 }));
 vi.mock("src/services/logoutTabs", () => mocks);
@@ -100,7 +105,10 @@ vi.mock("src/services/authClient", () => ({
   getSessionUser: () => mocks.session.user,
 }));
 vi.mock("src/services/passwordChangeRecords", () => ({
-  passwordChangeState: async () => mocks.passwordChange,
+  async passwordChangeState() {
+    if (mocks.unreadable.has("password changes")) throw new Error("Lost");
+    return mocks.passwordChange;
+  },
 }));
 vi.mock("src/services/rpc", () => ({
   onConnectionChange(listener: (connected: boolean) => void) {
@@ -141,6 +149,7 @@ beforeEach(() => {
   mocks.needsCleanup = false;
   mocks.isPending = false;
   mocks.passwordChange = "none";
+  mocks.unreadable.clear();
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("navigator", { onLine: true });
 });
@@ -557,6 +566,66 @@ describe("logout, around a password change", () => {
     expect(warning()).toMatchObject({ edits: 0, isPasswordUnknown: true });
     expectNothingChanged();
     await logout({ force: true });
+    expect(mocks.leavePage).toHaveBeenCalled();
+  });
+});
+
+describe("logout, when the browser's storage fails", () => {
+  it.each(["password changes", "keys' owner"] as const)(
+    "warns that it can't tell if the %s can't be read, and then logs out anyway",
+    async (what) => {
+      mocks.unreadable.add(what);
+      await logout();
+      expect(warning()).toMatchObject({ isCertain: false });
+      expect(failure()).toBeUndefined();
+      expect(mocks.signOut).not.toHaveBeenCalled();
+      expectNothingChanged();
+
+      // It still can't be read.
+      await logout({ force: true });
+      expect(mocks.signOut).toHaveBeenCalledOnce();
+      expect(mocks.removeAllKeys).toHaveBeenCalled();
+      expect(mocks.leavePage).toHaveBeenCalled();
+    }
+  );
+
+  it("logs out anyway with nothing readable, and keeps the database", async () => {
+    mocks.unreadable.add("password changes").add("keys' owner");
+    const count = mocks.countUnsynced.getMockImplementation()!;
+    mocks.countUnsynced.mockRejectedValue(new Error("Lost"));
+    mocks.removeAllKeys.mockRejectedValueOnce(new Error("Lost"));
+    await logout();
+    await logout({ force: true });
+    mocks.countUnsynced.mockImplementation(count);
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+    // The next page removes the keys.
+    expect(mocks.noteLogout).toHaveBeenCalled();
+    expect(mocks.noteCleanedUp).not.toHaveBeenCalled();
+    expect(mocks.removeDatabase).not.toHaveBeenCalled();
+    expect(mocks.leavePage).toHaveBeenCalled();
+  });
+
+  it("warns again if only the second try can't read about password changes", async () => {
+    mocks.countUnsynced.mockResolvedValueOnce({ edits: 1, setAside: 0 });
+    await logout();
+    expect(warning()).toMatchObject({ isPasswordUnknown: false });
+    mocks.unreadable.add("password changes");
+    await logout({ force: true });
+    expect(warning()).toMatchObject({ isPasswordUnknown: true });
+    expectNothingChanged();
+  });
+
+  it("says that it failed after any other error, without its message", async () => {
+    mocks.saveInOtherTabs.mockRejectedValueOnce(new TypeError("a secret"));
+    await logout();
+    expect(failure()).toBe("server");
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain(
+      "secret"
+    );
+    expectNothingChanged();
+
+    // The user can try again.
+    await logout();
     expect(mocks.leavePage).toHaveBeenCalled();
   });
 });

@@ -7,7 +7,7 @@ const SAME_ACCOUNT = "when you log in here again with the same account";
  * may be lost, and what stays on this device.
  */
 export function logoutWarningText(unsynced: Unsynced) {
-  const { unsaved, isTabSilent, isPasswordUnknown } = unsynced;
+  const { unsaved, isCertain, isTabSilent, isPasswordUnknown } = unsynced;
   const lost: string[] = [];
   if (unsaved) {
     lost.push(
@@ -25,8 +25,12 @@ export function logoutWarningText(unsynced: Unsynced) {
     ...keptVersions(unsynced),
   ];
   if (isPasswordUnknown) {
+    // If the app couldn't read about it, there may have been none.
+    const change = isCertain
+      ? "Your last password change"
+      : "If you've just changed your password, that";
     kept.push(
-      "Your last password change may still go through. Remember both the old and the new password, because this notice is gone once you log out."
+      `${change} may still go through. Remember both the old and the new password, because this notice is gone once you log out.`
     );
   }
   return { title: titleOf(unsynced), lost, kept };

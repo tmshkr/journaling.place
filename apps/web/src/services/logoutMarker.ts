@@ -23,6 +23,14 @@ function setItem(name: string, value: string) {
   }
 }
 
+function removeItem(name: string) {
+  try {
+    localStorage.removeItem(name);
+  } catch (error) {
+    console.error("Unable to remove a note", (error as Error)?.name);
+  }
+}
+
 /** The last logout that this page knew of when it was loaded. */
 let logoutBefore = getItem(LAST_LOGOUT);
 
@@ -54,7 +62,7 @@ export function pendingSignOut(): PendingSignOut | null {
 
 /** Notes that the server hasn't carried it out, and won't any more. */
 export function forgetSignOut() {
-  localStorage.removeItem(PENDING_SIGN_OUT);
+  removeItem(PENDING_SIGN_OUT);
 }
 
 interface LogoutOptions {
@@ -93,5 +101,5 @@ export function loggedOutUserId() {
 
 /** Notes that the keys are removed. */
 export function noteCleanedUp() {
-  localStorage.removeItem(NEEDS_CLEANUP);
+  removeItem(NEEDS_CLEANUP);
 }

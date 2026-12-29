@@ -140,10 +140,16 @@ async function startWhenPossible(force: boolean) {
   // another account has signed in, whose session mustn't be ended.
   const userId = getAccountUser()?.id;
   store.dispatch(startLogout());
-  const hasRun = await runLogout(() => tryLogout({ userId, force }), {
-    timeout: START_TIME,
-  });
-  if (!hasRun) store.dispatch(logoutFailed("busy"));
+  try {
+    const hasRun = await runLogout(() => tryLogout({ userId, force }), {
+      timeout: START_TIME,
+    });
+    if (!hasRun) store.dispatch(logoutFailed("busy"));
+  } catch (error) {
+    // Nothing was removed, but it isn't known here whether the server was asked.
+    console.error("Unable to log out", (error as Error)?.name);
+    store.dispatch(logoutFailed("server"));
+  }
 }
 
 interface LogoutAttempt {
@@ -157,14 +163,24 @@ async function tryLogout({ userId, force }: LogoutAttempt) {
     store.dispatch(logoutFailed("offline"));
     return;
   }
-  const passwordChange = await passwordChangeState();
+  let canReadKeys = true;
+  // Whatever is wrong with the storage, the user has to be able to log out.
+  const passwordChange = await passwordChangeState().catch((error) => {
+    console.error("Unable to read the password changes", error?.name);
+    canReadKeys = false;
+    return "unknown" as const;
+  });
   if (passwordChange === "running") {
     store.dispatch(logoutFailed("passwordChange"));
     return;
   }
 
   const { otherTabs, ...found } = await findUnsynced({ waitForSync: !force });
-  const unsynced = { ...found, isPasswordUnknown: passwordChange === "unknown" };
+  const unsynced = {
+    ...found,
+    isCertain: found.isCertain && canReadKeys,
+    isPasswordUnknown: passwordChange === "unknown",
+  };
   if (hasToWarn({ unsynced, force })) {
     told = unsynced;
     store.dispatch(warnBeforeLogout(unsynced));
@@ -235,10 +251,16 @@ async function findUnsynced({
 }): Promise<
   Omit<Unsynced, "isPasswordUnknown"> & { otherTabs: string[] }
 > {
+  let isOwnerKnown = true;
+  const keysOwner = getKeysOwner().catch((error) => {
+    console.error("Unable to read whose the keys are", error?.name);
+    isOwnerKnown = false;
+    return null;
+  });
   const [here, others] = await Promise.all([
     saveTyped(),
     // The last account's, if it still has text in a tab (keysOwner.ts).
-    getKeysOwner().then((userId) =>
+    keysOwner.then((userId) =>
       saveInOtherTabs(userId ?? getAccountUser()?.id)
     ),
   ]);
@@ -246,7 +268,7 @@ async function findUnsynced({
   const found = {
     unsaved: unsavedIds.length,
     otherTabs: others.tabs,
-    isCertain: others.isComplete,
+    isCertain: others.isComplete && isOwnerKnown,
     isTabSilent: !others.isComplete,
   };
   try {

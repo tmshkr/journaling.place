@@ -138,4 +138,9 @@ it("says which passwords to remember", () => {
     title: "1 entry hasn't synced yet",
     kept: [expect.stringContaining("it stays"), password],
   });
+  // There may have been no change.
+  const { kept } = textFor({ isPasswordUnknown: true, isCertain: false });
+  expect(kept).toContainEqual(
+    expect.stringMatching(/^If you've just changed your password, that may/)
+  );
 });
