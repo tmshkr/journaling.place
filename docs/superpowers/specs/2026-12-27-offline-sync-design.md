@@ -88,6 +88,8 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - The exception is an entry that changes elsewhere while it's open in the editor with unsaved typing.
   The typing stays in the editor and is saved, and the *other* version is kept for review, because
   keeping the server's in place would swap the text under the user's cursor.
+- The user reviews the versions that were kept, one at a time beside the entry's text, and uses one,
+  saves it as a new entry, or discards it. Nothing is removed before its text is stored or discarded.
 - Permanent deletion always wins. Only a `TRASHED` entry can be deleted, so an offline trash and
   delete must reach the server as two ordered transitions even if they collapse into one document.
 - Only `DELETED` maps to RxDB's `_deleted`; `TRASHED` is an ordinary, restorable state.
@@ -113,6 +115,13 @@ Three stacked PRs, each planned separately when the one before it is settled.
 **Logout**
 - With unsynced edits, logging out warns first. If the user continues, those edits are kept,
   encrypted, for that account only, and the key is removed.
+- Only the server can end the session. Until it's known that it has, nothing is removed.
+
+**Accounts**
+- One account at a time per browser profile. A sign-in link for another account is refused while
+  someone is signed in. If another one does sign in, such as after the session expired, the last
+  account's keys are removed, but only once its typed text is stored.
+- An expired session isn't a logout. The entries stay open, and writing goes on.
 
 ### 3. Opening offline
 
