@@ -95,7 +95,10 @@ OtherAccountPage.hidesPasswordDialogs = true;
 
 export const getServerSideProps: GetServerSideProps<
   OtherAccountProps
-> = async ({ query }) => {
+> = async ({ query, res }) => {
+  // This page's address has the token of a link that still works. Without this,
+  // every request that the page makes would send it along, for proxies to log.
+  res.setHeader("Referrer-Policy", "strict-origin");
   const { token } = query;
   if (typeof token !== "string") return { props: { linkEmail: null } };
   // Next.js loads pages during the build, which has no settings for the database.

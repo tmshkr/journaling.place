@@ -5,6 +5,7 @@ import {
   Browser,
   BrowserContext,
   Page,
+  Request,
 } from "@playwright/test";
 import { MongoClient, ObjectId } from "mongodb";
 import {
@@ -440,11 +441,20 @@ test("a link for another account is refused while signed in, and works after log
   const email = `second-${Date.now()}@example.com`;
   const link = await requestMailedLink(await openSignedOut(browser), email);
 
+  const requests: Request[] = [];
+  page.on("request", (request) => requests.push(request));
   await page.goto(link);
   const message = modal(page, "other-account");
   const both = `You're signed in as ${TEST_USER_EMAIL}. Log out to sign in as ${email}.`;
   await expect(message).toContainText(both);
   expect(decodeURIComponent(page.url())).not.toContain("@");
+  // The page's address has the link's token, which a proxy could log.
+  const loaded = requests.filter((request) => !request.isNavigationRequest());
+  expect(loaded).not.toHaveLength(0);
+  for (const request of loaded) {
+    const { referer } = await request.allHeaders();
+    expect(referer ?? "").not.toContain("token");
+  }
   await page.reload();
   await expect(message).toContainText(both);
   expect(await tokenOf(page)).toBe(token);
