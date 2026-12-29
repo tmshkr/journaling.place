@@ -4,7 +4,7 @@ import "fake-indexeddb/auto";
 import { ORPCError } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createObjectId } from "../utils/objectId";
-import { closeJournal, unlockAgain } from "./crypto";
+import * as journal from "./crypto";
 import { getJournalCache } from "./journal";
 import {
   dismissNotice,
@@ -14,12 +14,12 @@ import {
 import { saltText } from "./serverSalt";
 import * as keyring from "./keyring";
 import passwordChange, { passwordNotices } from "../store/passwordChange";
-import { changePassword } from "./passwordChange";
+import { changePassword, UntoldRefusalError } from "./passwordChange";
 import { startAccount } from "./sync/account";
 import * as database from "./sync/database";
 import { saveEntry } from "./sync/entries";
 import type { Connection } from "./sync/fakeServer";
-import { cryptoItems } from "./sync/memoryStorage";
+import { cryptoItems, cryptoStore } from "./sync/memoryStorage";
 import { setAside } from "./sync/setAside";
 import {
   changePasswordElsewhere,
@@ -83,6 +83,8 @@ vi.mock("quill", () => ({
     }
   },
 }));
+
+const { closeJournal, unlockAgain } = journal;
 
 let connection: Connection;
 let db: database.JournalDatabase;
@@ -237,7 +239,7 @@ describe("changePassword", () => {
   it("tells how far it is, and that the password was changed", async () => {
     await open("text");
     await change();
-    expect(steps()).toEqual(["checking", "syncing", "encrypting", "sending"]);
+    expect(steps()).toEqual(["checking", "syncing", "encrypting", "sending", "confirmed"]);
     expect(step()).toBeUndefined();
     expect(told()).toEqual(["changed"]);
   });
@@ -285,6 +287,96 @@ describe("changePassword", () => {
     await expect(change()).rejects.toThrow();
     expect(mocks.refreshSession).toHaveBeenCalled();
     expect(told()).toEqual(["unchanged"]);
+  });
+
+  it("forgets how an earlier one failed when another is made", async () => {
+    await open("text");
+    mocks.isTooLarge = () => true;
+    await expect(change()).rejects.toThrow("Delete entries");
+    const [earlier] = records();
+    await expect(change()).rejects.toThrow("Delete entries");
+    expect(records()).toHaveLength(1);
+    expect(records()[0].salt).not.toBe(earlier.salt);
+  });
+
+  it("says so itself if a refusal can't be stored", async () => {
+    await open("text");
+    vi.spyOn(cryptoStore, "setItem").mockImplementation(async (name) => {
+      if (name.startsWith("change:")) throw new Error("QuotaExceededError");
+    });
+    const error = await change().catch((error) => error);
+    expect(error).toBeInstanceOf(UntoldRefusalError);
+    expect(error.message).toBe(
+      "Your password wasn't changed. Something went wrong. Try again."
+    );
+    expect(told()).toEqual([]);
+    expect(changes).toEqual([]);
+    expectUnchanged(key.salt);
+  });
+
+  it("says so itself if a refusal can only be stored in part", async () => {
+    await open("text");
+    connection.beforeChange = () => {
+      vi.spyOn(cryptoStore, "setItem").mockRejectedValue(new Error("full"));
+      throw new ORPCError("BAD_REQUEST");
+    };
+    await expect(change()).rejects.toBeInstanceOf(UntoldRefusalError);
+    // Or it would say that the change may still go through.
+    expect(told()).toEqual([]);
+    expectUnchanged(key.salt);
+  });
+
+  it("says so itself if the session has another salt by then", async () => {
+    await open("text");
+    mocks.isTooLarge = () => {
+      server.salt = Buffer.alloc(16, 5).toString("base64");
+      const salt = Buffer.alloc(16, 5).toJSON();
+      mocks.session.user = { ...mocks.session.user, salt };
+      return true;
+    };
+    const error = await change().catch((error) => error);
+    expect(error).toBeInstanceOf(UntoldRefusalError);
+    expect(error.message).toContain("Delete entries");
+    expect(told()).toEqual([]);
+  });
+
+  it("isn't refused because the key can't be looked for afterwards", async () => {
+    await open("text");
+    vi.spyOn(journal, "unlockAgain").mockRejectedValueOnce(new Error("broken"));
+    await change();
+    expect(told()).toEqual(["changed"]);
+    expect(records()).toMatchObject([{ salt: server.salt }]);
+    expect(records()[0].refusal).toBeUndefined();
+  });
+
+  it("isn't refused because the confirmation can't be stored", async () => {
+    await open("text");
+    connection.beforeChangeReply = () => {
+      vi.spyOn(cryptoStore, "setItem").mockRejectedValueOnce(new Error("full"));
+    };
+    await change();
+    expect(told()).toEqual(["changed"]);
+  });
+
+  it("is confirmed, though the connection is lost before the session is loaded", async () => {
+    await open("text");
+    connection.beforeChangeReply = () => {
+      connection.offline = true;
+    };
+    const result = change();
+    await until(() => expect(step()).toBe("confirmed"));
+    setConnected(false);
+    await until(() => expect(told()).toEqual(["changed"]));
+    expect(step()).toBe("confirmed");
+    // Also after a reload, for which nothing is running.
+    expect(records()).toMatchObject([{ isConfirmed: true }]);
+
+    connection.offline = false;
+    setConnected(true);
+    window.dispatchEvent(new Event("online"));
+    await result;
+    expect(told()).toEqual(["changed"]);
+    expect(keyring.currentSalt()).toBe(server.salt);
   });
 
   it("leaves out entries that have no text", async () => {
@@ -491,6 +583,16 @@ describe("when the reply is lost", () => {
     expect(await textOnServer(id)).toBe("text");
   });
 
+  it("doesn't take an internal error for a refusal", async () => {
+    await open("text");
+    connection.beforeChangeReply = () => {
+      throw new ORPCError("INTERNAL_SERVER_ERROR");
+    };
+    await change();
+    expect(told()).toEqual(["changed"]);
+    expect(keyring.currentSalt()).toBe(server.salt);
+  });
+
   it("says that it isn't known until the server answers again", async () => {
     await open("text");
     connection.beforeChangeReply = () => {
@@ -664,6 +766,15 @@ describe("when the reply is lost", () => {
         expect(await textOnServer(id)).toBe("text");
       }
     );
+
+    it("knows which password it is once the server has confirmed another", async () => {
+      await open("text");
+      await giveUp();
+      await change();
+      expect(told()).toEqual(["changed"]);
+      expect(notices()[0].changes).toHaveLength(1);
+      expect(notices()[0].changes[0].isOneOfSeveral).toBe(false);
+    });
 
     it("goes by no clock", async () => {
       await open("text");

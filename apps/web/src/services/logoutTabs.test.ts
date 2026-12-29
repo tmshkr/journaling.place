@@ -306,6 +306,23 @@ it("leaves the tab in which the user logs out alone", async () => {
   expect(tab.done).toEqual(["forget unsaved", "leave"]);
 });
 
+it("isn't closed after a logout that failed, if a session was found meanwhile", async () => {
+  server.sessionId = null;
+  const tab = await openTab();
+  storedSalt = null;
+  await tab.runLogout(async () => {
+    await tab.checkForLogout();
+    // The user has signed in again in another tab. The next answer can't be
+    // read, so this tab goes on knowing of none.
+    tab.noteSessionFound();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(tab.done).toEqual([]);
+
+  await tab.runLogout(() => tab.checkForLogout());
+  await vi.waitFor(() => expect(tab.done).toContain("leave"));
+});
+
 describe("a tab that doesn't answer", () => {
   it("counts if it has text that isn't stored", async () => {
     const tab = await openTab();

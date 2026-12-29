@@ -11,6 +11,7 @@ import {
   ChangedElsewhereError,
   changePassword,
   OldPasswordError,
+  UntoldRefusalError,
 } from "src/services/passwordChange";
 import { useAppSelector } from "src/store";
 import {
@@ -23,6 +24,7 @@ const progressLabels: Partial<Record<ChangeStep, string>> = {
   encrypting: "Encrypting your entries with the new password…",
   sending: "Waiting for the server to save them…",
   unanswered: "The connection was lost. Waiting for the server…",
+  confirmed: "Opening your journal with the new password…",
 };
 
 const labelClasses = (error?: unknown) =>
@@ -64,7 +66,10 @@ export default function SettingsPage() {
         setFocus("current_password");
         return;
       }
-      if (error instanceof ChangedElsewhereError) {
+      if (
+        error instanceof ChangedElsewhereError ||
+        error instanceof UntoldRefusalError
+      ) {
         setError("new_password", { message: error.message });
         return;
       }

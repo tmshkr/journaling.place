@@ -21,6 +21,7 @@ import {
   closeOtherTabs,
   hasTextElsewhere,
   leavePage,
+  noteSessionFound,
   runLogout,
   saveInOtherTabs,
   settleSignOut,
@@ -31,6 +32,7 @@ import { saveTyped } from "src/services/unsaved";
 import { store } from "src/store";
 import {
   hidePages,
+  type LogoutFailure,
   logoutFailed,
   startLogout,
   type Unsynced,
@@ -247,19 +249,18 @@ async function waitUntilSynced() {
  * @returns `loggedOut` if it has ended, and `settled` if another tab knew that
  *   before this one. Otherwise why it failed.
  */
-async function endSession(): Promise<
-  "loggedOut" | "settled" | "signedIn" | "server"
-> {
+async function endSession(): Promise<"loggedOut" | "settled" | LogoutFailure> {
   let isRefused = false;
   try {
     // The one that the server will end. This tab may know an older one, or none
     // if it has expired and the user has signed in again in another tab.
     const sessionId = await askForSessionId({ timeout: SESSION_TIME });
+    if (sessionId) noteSessionFound();
     // Before the server has done it, because this tab can be closed any time.
     noteSignOut(sessionId);
   } catch {
-    // It hasn't been asked to end anything.
-    return "server";
+    // It hasn't been asked to end anything, unless an earlier try did.
+    return pendingSignOut() ? "server" : "notAsked";
   }
   try {
     const { error } = await authClient.signOut({
@@ -278,7 +279,7 @@ async function endSession(): Promise<
       return outcome;
     case "signedIn":
       if (isRefused) forgetSignOut();
-      return "signedIn";
+      return pendingSignOut() ? "late" : "signedIn";
     case "replaced":
       // The next page would take it for a logout, and remove the keys.
       forgetSignOut();

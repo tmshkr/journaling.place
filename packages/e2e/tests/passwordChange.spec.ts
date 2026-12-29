@@ -68,6 +68,33 @@ async function expectReadableOnNewDevice(browser: Browser, texts: string[]) {
   await expect(listed(page, "Unable to decrypt this entry")).toHaveCount(0);
 }
 
+/** Lets the page store nothing more about keys, as when the disk is full. */
+const fillKeyStorage = (page: Page) =>
+  page.evaluate(() => {
+    const put = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "crypto") {
+        throw new DOMException("Full", "QuotaExceededError");
+      }
+      return put.apply(this, args);
+    };
+  });
+
+test("says in the form that the password wasn't changed if that can't be stored", async ({
+  browser,
+}) => {
+  const page = await openDevice(browser);
+  await expect(status(page, "succeeded")).toBeVisible();
+  await goToSettings(page);
+  await fillKeyStorage(page);
+  await submitPasswordChange(page);
+  await expect(
+    page.getByText("Your password wasn't changed. Something went wrong.")
+  ).toBeVisible({ timeout: 15_000 });
+  await page.reload();
+  await expect(status(page, "succeeded")).toBeVisible();
+});
+
 /**
  * Holds back the reply to the page's first pull until the page asks the server
  * to change the password.

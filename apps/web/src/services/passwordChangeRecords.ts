@@ -13,7 +13,11 @@ import {
 import { holdLock, isLockHeld } from "src/services/locks";
 import { getServerSalt } from "src/services/serverSalt";
 import { store } from "src/store";
-import { type PasswordNotice, setChanges } from "src/store/passwordChange";
+import {
+  type PasswordNotice,
+  replacedSalts,
+  setChanges,
+} from "src/store/passwordChange";
 
 let channel: BroadcastChannel | null = null;
 let latestLoad = 0;
@@ -146,8 +150,10 @@ export async function passwordChangeState() {
   const userId = getSessionUser()?.id;
   const changes = userId ? await listChanges(userId) : [];
   const serverSalt = getServerSalt();
+  const replaced = replacedSalts(changes);
   const mayStillHappen = changes.some(
-    ({ from, refusal }) => !refusal && from === serverSalt
+    ({ from, refusal }) =>
+      !refusal && from === serverSalt && !replaced.has(from)
   );
   return mayStillHappen ? "unknown" : "none";
 }

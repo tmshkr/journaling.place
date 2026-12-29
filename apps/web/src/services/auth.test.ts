@@ -42,6 +42,7 @@ const mocks = vi.hoisted(() => {
     }),
     closeOtherTabs: step("close other tabs", true),
     hasTextElsewhere: vi.fn(async (_userId?: string) => false),
+    noteSessionFound: vi.fn(),
     runLogout: vi.fn((task: () => Promise<void>) => task()),
     settleSignOut: step("settle"),
     /** What the server says about the session after a sign-out that failed. */
@@ -334,9 +335,10 @@ describe("logout, while its end isn't known", () => {
     // The server may still do it.
     mocks.forgetSignOut.mockClear();
     for (const [outcome, told] of [
-      ["signedIn", "signedIn"],
+      ["signedIn", "late"],
       ["unknown", "server"],
     ]) {
+      mocks.isPending = true;
       mocks.signOut.mockResolvedValueOnce({ error: { status: 0 } });
       mocks.askAboutSignOut.mockResolvedValueOnce(outcome);
       await logout();
@@ -381,13 +383,27 @@ describe("logout, by what the server says afterwards", () => {
   it("notes the session that the server knows, not this tab's", async () => {
     mocks.askForSessionId.mockResolvedValueOnce("a newer one");
     await logout();
+    expect(mocks.noteSessionFound).toHaveBeenCalled();
     expect(mocks.noteSignOut).toHaveBeenCalledWith("a newer one");
+  });
+
+  it("doesn't take having no session for one", async () => {
+    mocks.askForSessionId.mockResolvedValueOnce(null);
+    await logout();
+    expect(mocks.noteSessionFound).not.toHaveBeenCalled();
+  });
+
+  it("isn't sure if an earlier sign-out may still be carried out", async () => {
+    mocks.isPending = true;
+    mocks.askForSessionId.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await logout();
+    expect(failure()).toBe("server");
   });
 
   it("doesn't ask for a sign-out if the server can't be reached before", async () => {
     mocks.askForSessionId.mockRejectedValueOnce(new Error("Failed to fetch"));
     await logout();
-    expect(failure()).toBe("server");
+    expect(failure()).toBe("notAsked");
     expect(mocks.signOut).not.toHaveBeenCalled();
     expect(mocks.noteSignOut).not.toHaveBeenCalled();
     expectNothingChanged();

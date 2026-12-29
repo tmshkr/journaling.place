@@ -267,6 +267,15 @@ export async function runLogout(task: () => Promise<void>) {
   }
 }
 
+/**
+ * Notes, during a logout, that the server has a session after all, because the
+ * user has signed in again. If it can't be read later on, this tab would
+ * otherwise go by what checkForLogout() found before.
+ */
+export function noteSessionFound() {
+  isSessionOver = false;
+}
+
 function checkAfterLogout() {
   // Unless the user has signed in again.
   const isOver = isSessionOver && !getSessionId();

@@ -67,6 +67,17 @@ export class ChangedElsewhereError extends Error {
   }
 }
 
+/**
+ * The password wasn't changed, and no notice tells why: that couldn't be stored,
+ * or the server's salt isn't the one that the change was based on. The message
+ * tells the user.
+ */
+export class UntoldRefusalError extends Error {
+  constructor(reason: string) {
+    super(`Your password wasn't changed. ${reason}`);
+  }
+}
+
 /** The server may have changed the password, or may still do it. */
 class UncertainError extends Error {
   constructor() {
@@ -86,8 +97,8 @@ class OtherSaltError extends Error {}
  * What becomes of it is stored with keyring.ts, for passwordNotices() to tell
  * in every tab, and the store has how far it is.
  *
- * @throws OldPasswordError or ChangedElsewhereError, whose messages aren't
- *   among those notices, so the caller has to show them.
+ * @throws OldPasswordError, ChangedElsewhereError or UntoldRefusalError, whose
+ *   messages aren't among those notices, so the caller has to show them.
  * @throws Another error if it wasn't changed, or if that isn't certain.
  */
 export async function changePassword(oldPassword: string, newPassword: string) {
@@ -129,8 +140,10 @@ export async function changePassword(oldPassword: string, newPassword: string) {
       ChangedElsewhereError,
       UncertainError,
     ].some((type) => error instanceof type);
-    if (isRefused) await noteRefusal(change, error);
-    throw error;
+    if (!isRefused) throw error;
+    const refusal = refusalFor(error);
+    if (await noteRefusal(change, refusal)) throw error;
+    throw new UntoldRefusalError(refusal.reason);
   } finally {
     stopListening();
     store.dispatch(endRunning(change.salt));
@@ -147,18 +160,50 @@ async function endEarlierNotices({ userId, from }: PasswordChange) {
   }
 }
 
-function noteRefusal(change: PasswordChange, error: unknown) {
-  const isExplained = error instanceof PasswordChangeError;
-  if (!isExplained) {
-    console.error("Unable to change the password", (error as Error)?.name);
+type Refusal = NonNullable<PasswordChange["refusal"]>;
+
+function refusalFor(error: unknown): Refusal {
+  if (error instanceof PasswordChangeError) {
+    return { reason: error.message, entryId: error.entryId };
   }
-  const refusal = isExplained
-    ? { reason: error.message, entryId: error.entryId }
-    : { reason: "Something went wrong. Try again." };
-  return writeChanges(async () => {
-    await saveChange({ ...change, refusal });
-    await discardKey(change.salt);
-  });
+  console.error("Unable to change the password", (error as Error)?.name);
+  return { reason: "Something went wrong. Try again." };
+}
+
+/** Stores why it didn't happen, and returns whether a notice tells the user. */
+async function noteRefusal(change: PasswordChange, refusal: Refusal) {
+  const { userId, from, salt } = change;
+  try {
+    await writeChanges(async () => {
+      await saveChange({ ...change, refusal });
+      await discardKey(salt);
+    });
+  } catch (error) {
+    console.error("Unable to store the refusal", (error as Error)?.name);
+    // Or what is stored would say that the change may still go through.
+    await writeChanges(async () => {
+      await removeChange(salt);
+      await discardKey(salt);
+    }).catch(() => {});
+    return false;
+  }
+  // It's nothing to tell someone else who has signed in.
+  return !isSignedIn(userId) || getServerSalt() === from;
+}
+
+/**
+ * Notes that the server has the new salt, for as long as the session here is
+ * older. It's the password that the user has just entered, even if one of
+ * several earlier changes could have been carried out.
+ */
+async function noteConfirmation({ change, show }: ReplaceOptions) {
+  show("confirmed");
+  // It has happened, whatever fails here.
+  await writeChanges(() =>
+    updateChange(change.salt, { isConfirmed: true, isOneOfSeveral: false })
+  ).catch((error) =>
+    console.error("Unable to store the confirmation", error?.name)
+  );
 }
 
 interface ReplaceOptions {
@@ -180,6 +225,7 @@ async function syncAndReplace(options: ReplaceOptions) {
   let isKeyStale = true;
   try {
     await replacePassword(options);
+    await noteConfirmation(options);
   } catch (error) {
     isKeyStale = error instanceof ChangedElsewhereError;
     throw error;

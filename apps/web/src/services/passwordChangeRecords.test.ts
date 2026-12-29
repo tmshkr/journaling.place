@@ -11,6 +11,8 @@ const newSalt = () =>
 /** Who is signed in in the browser, and the salt that the server has. */
 let server: { id: string; salt: string };
 let isOffline: boolean;
+/** Runs after the server has read the session, and before a tab has it. */
+let beforeSession: (() => Promise<void>) | null;
 let from: string;
 let salt: string;
 const tabs: { close(): void }[] = [];
@@ -29,7 +31,11 @@ async function openTab() {
     getSessionUser: () => user,
     refreshSession: async () => {
       if (isOffline) return false;
-      if (user) user = load();
+      const loaded = load();
+      const happen = beforeSession;
+      beforeSession = null;
+      await happen?.();
+      if (user) user = loaded;
       return true;
     },
   }));
@@ -59,6 +65,10 @@ async function openTab() {
     refresh: records.refreshServerSalt,
     passwordChangeState: records.passwordChangeState,
     noteRunning: records.noteRunning,
+    beConfirmed: () =>
+      records.writeChanges(() =>
+        keyring.updateChange(salt, { isConfirmed: true })
+      ),
     dismiss: () => records.dismissNotice(notices()[0]),
     /** Stores a change, as the tab that asks the server for it does. */
     askForChange: () =>
@@ -92,6 +102,7 @@ const all = (tabs: { told(): string[] }[], ...expected: string[]) =>
 beforeEach(() => {
   cryptoItems.clear();
   isOffline = false;
+  beforeSession = null;
   from = newSalt();
   salt = newSalt();
   server = { id: "user", salt: from };
@@ -222,6 +233,25 @@ it("keeps a change that is added while an older salt is read", async () => {
   expect(cryptoItems.has(`change:${salt}`)).toBe(true);
 });
 
+it("keeps a change that is added after the server has read an older salt", async () => {
+  const tab = await openTab();
+  const other = await openTab();
+  beforeSession = async () => {
+    from = newSalt();
+    await other.askForChange();
+  };
+  await tab.refresh();
+  expect(cryptoItems.has(`change:${salt}`)).toBe(true);
+});
+
+it("keeps a change if someone else turns out to be signed in", async () => {
+  const tab = await openTab();
+  await tab.askForChange();
+  server = { id: "another", salt: newSalt() };
+  await tab.refresh();
+  expect(cryptoItems.has(`change:${salt}`)).toBe(true);
+});
+
 it("tells another account nothing, and keeps the change", async () => {
   await (await openTab()).askForChange();
   server = { id: "another", salt: newSalt() };
@@ -287,6 +317,16 @@ describe("what a logout has to know about a password change", () => {
       expect(await two.passwordChangeState()).toBe("none")
     );
     vi.unstubAllGlobals();
+  });
+
+  it("isn't affected by one that the server has confirmed", async () => {
+    const tab = await openTab();
+    await tab.askForChange();
+    salt = newSalt();
+    await tab.askForChange();
+    isOffline = true;
+    await tab.beConfirmed();
+    expect(await tab.passwordChangeState()).toBe("none");
   });
 
   it("is whether one may still go through, though the user has dismissed that", async () => {

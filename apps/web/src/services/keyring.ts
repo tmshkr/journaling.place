@@ -85,6 +85,8 @@ export interface PasswordChange {
   };
   /** What the user was told and has dismissed. */
   dismissed?: "unknown" | "changed";
+  /** The server has said that it's done. The session here can be older. */
+  isConfirmed?: boolean;
   /** Another change from the same salt may have been carried out instead. */
   isOneOfSeveral?: boolean;
 }

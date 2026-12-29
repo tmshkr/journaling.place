@@ -9,7 +9,9 @@ export type ChangeStep =
   | "encrypting"
   | "sending"
   // It was sent, and the connection was lost before the reply.
-  | "unanswered";
+  | "unanswered"
+  // The server has said that it's done, and the new key is being looked for.
+  | "confirmed";
 
 interface RunningChange {
   userId: string;
@@ -55,6 +57,15 @@ export interface PasswordNotice {
   changes: PasswordChange[];
 }
 
+/**
+ * The salts that the server has certainly replaced, whatever the session here
+ * says. It can't carry out any other change from them.
+ */
+export const replacedSalts = (changes: PasswordChange[]) =>
+  new Set(
+    changes.filter((change) => change.isConfirmed).map(({ from }) => from)
+  );
+
 interface NoticeOptions extends PasswordChangeState {
   userId: string;
   /** From the same session as the user's id, or it could be someone else's. */
@@ -63,7 +74,8 @@ interface NoticeOptions extends PasswordChangeState {
 
 /**
  * What to tell the user about their password. It follows from the salt that the
- * server has now, so that no tab goes on saying what is no longer true.
+ * server has now, so that no tab goes on saying what is no longer true. Until
+ * the session has been reloaded, it follows from what the server confirmed.
  */
 export function passwordNotices({
   changes,
@@ -71,11 +83,13 @@ export function passwordNotices({
   userId,
   serverSalt,
 }: NoticeOptions): PasswordNotice[] {
-  const isRunning = running?.userId === userId;
+  const isRunning = running?.userId === userId && running.step !== "confirmed";
+  const replaced = replacedSalts(changes);
   const statusOf = (change: PasswordChange) => {
     if (change.salt === serverSalt) return "changed";
+    if (change.isConfirmed && change.from === serverSalt) return "changed";
     // The password was changed elsewhere, whatever became of this change.
-    if (change.from !== serverSalt) return null;
+    if (change.from !== serverSalt || replaced.has(change.from)) return null;
     return change.refusal ? "unchanged" : "unknown";
   };
   const isShown = (change: PasswordChange) =>
