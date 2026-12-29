@@ -186,11 +186,26 @@ export async function openDatabase(userId: string): Promise<JournalDatabase> {
   try {
     await openCollections(db);
   } catch (error) {
-    // Closing fails too, for what couldn't be opened, but the rest is closed.
-    await db.close().catch(() => {});
+    await closeAfterFailure(db);
     throw error;
   }
   return db;
+}
+
+/**
+ * Closes a database of which a part couldn't be opened. RxDB's `close` fails at
+ * that part. It has begun to close the other collections by then, but leaves
+ * its own connection (`internalStore`) open. RxDB would use that one again for
+ * every later opening, also once the browser has closed it, and they would all
+ * fail until the page is reloaded.
+ */
+async function closeAfterFailure(db: JournalDatabase) {
+  try {
+    await db.close();
+  } catch {
+    // This fails too if it's the part that couldn't be opened.
+    await db.internalStore.close().catch(() => {});
+  }
 }
 
 async function openCollections(db: JournalDatabase) {
