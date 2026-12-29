@@ -5,6 +5,7 @@ import {
   decryptEntry,
   encryptEntry,
   keepKeyStored,
+  typedTime,
 } from "src/services/keyring";
 import { type LocalEntry, read } from "./database";
 import { untilReady } from "./ready";
@@ -26,9 +27,6 @@ class NewerTextError extends Error {
   name = "NewerTextError";
 }
 
-/** A text is saved a second after it's typed, unless something goes wrong. */
-const LATE_SAVE = 3000;
-
 /** Fails for a deleted entry. Its row can still be there, or be removed. */
 function refuseDeleted({ status, _deleted }: Stored) {
   if (_deleted || status === "DELETED") throw new EntryDeletedError();
@@ -45,15 +43,17 @@ interface SaveOptions {
   userId?: string;
   /** When the text was typed, if that isn't now. */
   typedAt?: string;
-  /** Saving the same text failed before. */
-  isRetry?: boolean;
+  /**
+   * Whether a text that was typed later than this one stays in place, and this
+   * one is set aside. Asked when the text is written.
+   */
+  yieldsToNewer?(): boolean;
 }
 
 /**
  * Saves an entry's text on this device, creating the entry if it's new. If the
  * stored text isn't the version the editor started from, that text is set aside
- * first. A save that comes late is the exception: if the stored text is newer,
- * such as from another tab, that one stays, and this one is set aside.
+ * first, or this one is, with `yieldsToNewer`.
  *
  * @returns The `contentId` of the saved version, or `baseContentId` if the
  *   text was set aside.
@@ -66,12 +66,11 @@ export async function saveEntry({
   baseContentId,
   userId,
   typedAt = new Date().toISOString(),
-  isRetry = false,
+  yieldsToNewer = () => false,
 }: SaveOptions): Promise<{ contentId: string | null }> {
   const db = await untilReady(userId);
-  const text = await encryptEntry(plaintext);
+  const text = await encryptEntry(plaintext, { typedAt });
   const { contentId, salt } = text;
-  const isLate = isRetry || Date.now() - Date.parse(typedAt) > LATE_SAVE;
   // The time of typing, so that a late save doesn't look newer than it is.
   const changes = { ...text, updatedAt: typedAt, dirty: true };
   const newEntry: LocalEntry = {
@@ -99,7 +98,8 @@ export async function saveEntry({
       // Compared here and not before, because a pull can store another
       // device's text at any moment until this is written.
       if (stored.contentId !== baseContentId) {
-        if (isLate && stored.updatedAt > typedAt) throw new NewerTextError();
+        const isNewer = typedTime(stored) > Date.parse(typedAt);
+        if (isNewer && yieldsToNewer()) throw new NewerTextError();
         await setAside(db, stored, "edited");
       }
       return { ...stored, ...changes };

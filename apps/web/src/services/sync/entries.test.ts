@@ -224,17 +224,53 @@ describe("on this device", () => {
     expect(await textOf(id)).toBe("typed early");
   });
 
-  it("sets a late save aside if the stored text was typed after it", async () => {
+  it("can leave a stored text in place that was typed later", async () => {
     const id = createObjectId();
     const { contentId: baseContentId } = await save({ id, plaintext: "base" });
     const newer = await save({ id, plaintext: "newer", baseContentId });
     const minuteAgo = new Date(Date.now() - 60_000).toISOString();
-    const late = { id, plaintext: "older", baseContentId, typedAt: minuteAgo };
+    const late = {
+      id,
+      plaintext: "older",
+      baseContentId,
+      typedAt: minuteAgo,
+      yieldsToNewer: () => true,
+    };
 
-    // The version that the editor has is still the one it started from.
+    // The version that the save has is still the one it started from.
     expect(await save(late)).toEqual({ contentId: baseContentId });
     expect((await tab.find(id))!.contentId).toBe(newer.contentId);
     expect(await setAsideTexts(tab.db)).toEqual(["older"]);
+  });
+
+  it("compares when the texts were typed, and not when the entry changed", async () => {
+    const minutesAgo = (minutes: number) =>
+      new Date(Date.now() - minutes * 60_000).toISOString();
+    const id = createObjectId();
+    const { contentId: baseContentId } = await save({ id, plaintext: "base" });
+    const older = { id, plaintext: "older", typedAt: minutesAgo(2) };
+    await save({ ...older, baseContentId });
+    await trashEntry(id);
+
+    await save({
+      id,
+      plaintext: "newer",
+      baseContentId,
+      typedAt: minutesAgo(1),
+      yieldsToNewer: () => true,
+    });
+    expect(await textOf(id)).toBe("newer");
+    expect(await setAsideTexts(tab.db)).toEqual(["older"]);
+  });
+
+  it("replaces a newer text, setting it aside, unless it's told otherwise", async () => {
+    const id = createObjectId();
+    const { contentId: baseContentId } = await save({ id, plaintext: "base" });
+    await save({ id, plaintext: "newer", baseContentId });
+    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+    await save({ id, plaintext: "older", baseContentId, typedAt: minuteAgo });
+    expect(await textOf(id)).toBe("older");
+    expect(await setAsideTexts(tab.db)).toEqual(["newer"]);
   });
 
   it("doesn't save in another account than the one it's for", async () => {

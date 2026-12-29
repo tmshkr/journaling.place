@@ -61,7 +61,7 @@ export async function writtenElsewhere(
   const now = new Date().toISOString();
   return {
     id: newId(),
-    contentId: crypto.randomUUID(),
+    contentId: `${Date.now()}-${crypto.randomUUID()}`,
     status: "ACTIVE",
     ciphertext: base64(ciphertext),
     iv: base64(iv),

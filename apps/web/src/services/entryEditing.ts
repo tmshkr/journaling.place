@@ -28,7 +28,9 @@ const RETRY_DELAY = 1000;
 /**
  * Connects an editor to one entry: saves what is typed, and shows what another
  * device or tab changes, unless something is typed that isn't saved yet. That
- * typing stays, and saving it sets the other version aside.
+ * typing stays on screen, and saving it sets the other version aside, however
+ * late the save is. Only the text of an editor that was closed can be set aside
+ * itself, if its save is late and the stored text was typed after it.
  *
  * It saves a second after the last edit. A save that fails is tried again until
  * it succeeds, even after the user has left the entry (`autosave.ts`). Opening

@@ -388,7 +388,7 @@ describe("an entry that is left with a failed save, and opened again", () => {
     expect(await setAsideTexts(tab.db)).toEqual(["older"]);
   });
 
-  it("keeps both texts if another device's version arrives meanwhile", async () => {
+  it("stays on screen though another device's newer version arrives meanwhile", async () => {
     let isBlocked = false;
     const { saveEntry } = entries;
     vi.spyOn(entries, "saveEntry").mockImplementation(async (options) => {
@@ -406,9 +406,10 @@ describe("an entry that is left with a failed save, and opened again", () => {
     isBlocked = false;
     await closed;
     await expectAllSaved();
-    await until(() => expect(editor.text()).toBe("theirs, newer"));
-    expect(await textOf(id)).toBe("theirs, newer");
-    expect(await setAsideTexts(tab.db)).toEqual(["mine, older"]);
+    await editor.refresh();
+    expect(editor.text()).toBe("mine, older");
+    expect(await textOf(id)).toBe("mine, older");
+    expect(await setAsideTexts(tab.db)).toEqual(["theirs, newer"]);
   });
 
   it("stays deleted if it's deleted for ever meanwhile", async () => {

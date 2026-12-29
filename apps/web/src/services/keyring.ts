@@ -297,10 +297,37 @@ async function encryptWithCurrentKey(plaintext: string) {
   return { ciphertext: toBase64(ciphertext), iv: toBase64(iv), salt };
 }
 
-/** Encrypts a new version of an entry's text, with a new `contentId`. */
-export async function encryptEntry(plaintext: string) {
+/**
+ * Encrypts a new version of an entry's text, with a new `contentId`.
+ *
+ * @param plaintext The text.
+ * @param options.typedAt When it was typed, if that isn't now.
+ */
+export async function encryptEntry(
+  plaintext: string,
+  { typedAt = new Date().toISOString() } = {}
+) {
   const encrypted = await encryptWithCurrentKey(plaintext);
-  return { ...encrypted, contentId: crypto.randomUUID() };
+  return { ...encrypted, contentId: createContentId(typedAt) };
+}
+
+/**
+ * Makes an id for a version of a text: the time of typing in milliseconds, and
+ * then a random part. An entry's `updatedAt` also changes with its status, but
+ * the `contentId` stays with the text, on every device.
+ */
+const createContentId = (typedAt: string) =>
+  `${Date.parse(typedAt)}-${crypto.randomUUID()}`;
+
+/**
+ * When the text of an entry was typed. For one from an older version of the
+ * app, that is when the entry last changed.
+ *
+ * @returns The time in milliseconds.
+ */
+export function typedTime(entry: { contentId: string; updatedAt: string }) {
+  const [, time] = entry.contentId.match(/^(\d{13})-/) ?? [];
+  return time ? Number(time) : Date.parse(entry.updatedAt);
 }
 
 /**

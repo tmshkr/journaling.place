@@ -9,6 +9,8 @@ import {
 } from "src/services/unsaved";
 
 const RETRY_DELAY = 1000;
+/** A text is saved a second after it's typed, unless something goes wrong. */
+const LATE_SAVE = 3000;
 /** A save waits for the account to open. The user is told if it's this long. */
 const SLOW_SAVE = 3000;
 
@@ -50,6 +52,7 @@ interface SaveAttempt {
 async function trySaving({ text, contents, isRetry }: SaveAttempt) {
   const { id, userId, baseContentId } = text;
   const { plaintext, prompt, typedAt, edit } = contents;
+  const isLate = isRetry || Date.now() - Date.parse(typedAt) > LATE_SAVE;
   const slow = setTimeout(() => noteFailed(text), SLOW_SAVE);
   let isDeleted = false;
   try {
@@ -60,7 +63,8 @@ async function trySaving({ text, contents, isRetry }: SaveAttempt) {
       baseContentId,
       userId,
       typedAt,
-      isRetry,
+      // What an open editor shows is always what is stored in the end.
+      yieldsToNewer: () => isLate && !text.editor,
     });
     text.baseContentId = saved.contentId;
   } catch (error) {
