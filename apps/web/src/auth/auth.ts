@@ -4,6 +4,7 @@ import { sharedAuthOptions } from "common/auth/options";
 import { sendWelcomeEmail } from "mailer";
 import { prisma } from "src/lib/prisma";
 import { SessionUser } from "src/types";
+import { magicLinkStorage, refuseOtherAccount } from "./otherAccount";
 import { rateLimit } from "./rateLimit";
 import { sendMagicLink } from "./sendMagicLink";
 
@@ -23,6 +24,7 @@ export const auth = betterAuth({
       ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
     },
   },
+  hooks: { before: refuseOtherAccount },
   databaseHooks: {
     user: {
       create: {
@@ -36,7 +38,7 @@ export const auth = betterAuth({
     magicLink({
       sendMagicLink,
       expiresIn: DAY,
-      storeToken: "hashed",
+      ...magicLinkStorage,
       rateLimit: { window: 60, max: 20 },
     }),
     // Adds the fields Better Auth doesn't know about. They are read from the

@@ -25,6 +25,7 @@ import { finishLogout } from "src/services/auth";
 import { hidePasswordPrompt, setKey } from "src/services/crypto";
 import { checkForLogout, watchLogouts } from "src/services/logoutTabs";
 import { watchTheme } from "src/services/theme";
+import { getPathRoot } from "src/utils/path";
 
 import { Modal } from "src/components/modals/ModalWrapper";
 
@@ -106,9 +107,9 @@ function PageAuth({ Component, pageProps }) {
     );
   }
 
-  // The sign-in page is also for a user whose session has expired.
+  // The sign-in pages are also for a user whose session has expired.
   const isSigningInAgain =
-    status === "expired" && router.pathname === "/signin";
+    status === "expired" && getPathRoot(router.pathname) === "/signin";
   if (user && !isSigningInAgain) {
     return (
       <>
@@ -116,7 +117,7 @@ function PageAuth({ Component, pageProps }) {
         {/* Nothing of one account stays on the page of another. */}
         <AppShell key={user.id}>
           <Component {...pageProps} />
-          <Modal />
+          <Modal arePasswordsHidden={Component.hidesPasswordDialogs} />
         </AppShell>
       </>
     );

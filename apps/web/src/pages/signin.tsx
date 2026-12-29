@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import { useForm } from "react-hook-form";
-import { ClosedNotebook } from "src/components/ClosedNotebook";
+import { SignInCard } from "src/components/SignInCard";
 import { authClient, useSession } from "src/services/authClient";
 
 export default function SignInPage() {
@@ -102,18 +102,5 @@ export default function SignInPage() {
         </button>
       </form>
     </SignInCard>
-  );
-}
-
-function SignInCard({ title, children }) {
-  return (
-    <main>
-      <ClosedNotebook>
-        <h1 className="mb-[22px] font-print text-[32px] leading-[34px]">
-          {title}
-        </h1>
-        {children}
-      </ClosedNotebook>
-    </main>
   );
 }

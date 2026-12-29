@@ -23,9 +23,16 @@ const modals = {
   UndecryptableJournals,
 };
 
-export function Modal() {
+interface ModalProps {
+  /** Leaves out the dialogs that ask for a password and can't be closed. */
+  arePasswordsHidden?: boolean;
+}
+
+export function Modal({ arePasswordsHidden = false }: ModalProps) {
   const dispatch = useAppDispatch();
-  const modal = useAppSelector(selectModal);
+  const selected = useAppSelector(selectModal);
+  const isHidden = arePasswordsHidden && selected.keepOpen;
+  const modal = isHidden ? { ...selected, isVisible: false } : selected;
   // A dialog stays the same while it fades out.
   const shownName = useRef(modal.name);
   if (modal.isVisible) shownName.current = modal.name;

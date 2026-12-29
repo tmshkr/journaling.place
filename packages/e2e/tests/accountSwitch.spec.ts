@@ -32,6 +32,7 @@ test.beforeAll(async () => {
 
 test.beforeEach(() => {
   test.setTimeout(90 * 1000);
+  testCount++;
 });
 
 test.afterEach(async () => {
@@ -40,21 +41,20 @@ test.afterEach(async () => {
 
 test.afterAll(() => mongoClient?.close());
 
-/** An address that is reserved for documentation (RFC 5737). */
-const OWN_ADDRESS = "192.0.2.1";
+let testCount = 0;
 
 /**
  * The server allows 20 sign-ins a minute from one address, and only starts to
- * count again after a minute without any. These tests need most of them, so
- * they come from an address of their own, to leave enough for the other files.
- * That only works on the Docker test stack, the one with a Mailpit: a deployed
- * app gets this header from Cloudflare.
+ * count again after a minute without any. These tests need more, so each one
+ * comes from an address of its own, out of those that are reserved for
+ * documentation (RFC 5737). That only works on the Docker test stack, the one
+ * with a Mailpit: a deployed app gets this header from Cloudflare.
  */
 async function useOwnAddress(context: BrowserContext) {
   if (!MAILPIT_URL) return;
   await context.route("**", (route) =>
     route.fallback({
-      headers: { ...route.request().headers(), "cf-connecting-ip": OWN_ADDRESS },
+      headers: { ...route.request().headers(), "cf-connecting-ip": `192.0.2.${testCount}` },
     })
   );
 }
@@ -140,6 +140,14 @@ const isOnServer = async (id: ObjectId) =>
   (await journals().countDocuments({ _id: id })) === 1;
 const waitUntilOnServer = (id: ObjectId) =>
   expect.poll(() => isOnServer(id), { timeout: 15_000 }).toBe(true);
+
+/** Opens a page in another browser, where nobody is signed in. */
+async function openSignedOut(browser: Browser) {
+  const context = await newSignedOutContext(browser);
+  contexts.push(context);
+  await useOwnAddress(context);
+  return context.newPage();
+}
 
 /** Signs an account in that no test has used, and creates its password. */
 async function signInAsSomeoneElse(page: Page) {
@@ -421,6 +429,57 @@ test("closing the tab while logging out still removes the keys, if the session e
   await lastTab.goto("/");
   await expect(signedOutPage(lastTab)).toBeVisible();
   await expect.poll(() => storedKeys(lastTab)).toEqual([]);
+});
+
+test("a link for another account is refused while signed in, and works after logging out", async ({
+  browser,
+}) => {
+  skipWithoutMailpit();
+  const page = await openDevice(browser);
+  const token = await tokenOf(page);
+  const email = `second-${Date.now()}@example.com`;
+  const link = await requestMailedLink(await openSignedOut(browser), email);
+
+  await page.goto(link);
+  const message = modal(page, "other-account");
+  const both = `You're signed in as ${TEST_USER_EMAIL}. Log out to sign in as ${email}.`;
+  await expect(message).toContainText(both);
+  expect(decodeURIComponent(page.url())).not.toContain("@");
+  await page.reload();
+  await expect(message).toContainText(both);
+  expect(await tokenOf(page)).toBe(token);
+  expect(await sessions().countDocuments({ token })).toBe(1);
+  expect(await users().countDocuments({ email })).toBe(0);
+  await page.getByRole("link", { name: "Back to my journal" }).click();
+  await page.waitForURL("**/journal");
+  await expect(status(page, "succeeded")).toBeVisible();
+  await expect(passwordInput(page)).toHaveCount(0);
+
+  await page.goto(link);
+  const refusedUrl = page.url();
+  await message.getByRole("button", { name: "Log out" }).click();
+  await expect(signedOutPage(page)).toBeVisible({ timeout: 15_000 });
+  await page.goto(refusedUrl);
+  await expect(message).toContainText(`To sign in as ${email}, open the link`);
+
+  await page.goto(link);
+  await enterJournalPassword(page, { saveSession: false });
+  expect(await users().countDocuments({ email })).toBe(1);
+  await page.goto(refusedUrl);
+  await expect(message).toContainText("This sign-in link is no longer valid");
+});
+
+test("a link for the same account still works", async ({ browser }) => {
+  const page = await openDevice(browser);
+  const keys = await storedKeys(page);
+  const token = await tokenOf(page);
+  await page.goto(
+    await requestMagicLink(await openSignedOut(browser), mongoClient)
+  );
+  await expect(status(page, "succeeded")).toBeVisible();
+  expect(await tokenOf(page)).not.toBe(token);
+  await expect(passwordInput(page)).toHaveCount(0);
+  expect(await storedKeys(page)).toEqual(keys);
 });
 
 test("the dialog that asks for the password has a way out", async ({
