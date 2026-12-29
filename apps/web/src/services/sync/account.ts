@@ -30,11 +30,11 @@ import {
   openDatabase,
   read,
   type RefusedEntry,
-  type SetAsideEntry,
+  type SetAsideReason,
 } from "./database";
 import { setNotReady, setReady } from "./ready";
 import { type Replication, startReplication } from "./replication";
-import { findSetAside, isLocked, setAside } from "./setAside";
+import { findSetAside, forgetDiscarded, isLocked, setAside } from "./setAside";
 import { resetSyncStatus, updateSyncStatus } from "./status";
 import { tidyKeys } from "./tidyKeys";
 
@@ -127,7 +127,7 @@ export interface UnsyncedCount {
   /** Versions that were set aside, which the server is never sent. */
   setAside: number;
   /** How many of them for each reason. */
-  setAsideBecause: Record<SetAsideEntry["reason"], number>;
+  setAsideBecause: Record<SetAsideReason, number>;
 }
 
 /**
@@ -217,15 +217,21 @@ async function countIn(
   // In this order, because an edit that is set aside moves the same way.
   const dirty = (await findDirty(db)).map((doc) => doc.toMutableJSON());
   const setAside = await read(db.setAside.find());
+  // Also those that the user has discarded, which aren't sent.
   const isCounted = new Set(await findSetAside(db, dirty));
   const edits = dirty.filter((entry) => !isCounted.has(entry));
   const refused = await findRefused(db, edits);
   const setAsideBecause = { edited: 0, deleted: 0, locked: 0 };
-  for (const { reason } of setAside) setAsideBecause[reason]++;
+  let kept = 0;
+  for (const { reason } of setAside) {
+    if (reason === "discarded") continue;
+    setAsideBecause[reason]++;
+    kept++;
+  }
   return {
     edits: new Set([...edits.map(({ id }) => id), ...unsavedIds]).size,
     refused: refused.length,
-    setAside: setAside.length,
+    setAside: kept,
     setAsideBecause,
   };
 }
@@ -329,6 +335,8 @@ async function openAccount(userId: string) {
   const dirty = new Set<string>();
   const refused = new Set<string>();
   const setAsideVersions = new Map<string, SetAsideVersion>();
+  /** Entries with a version that is noted as discarded. */
+  const discarded = new Set<string>();
   /** Entries that aren't synced yet may still need an earlier key. */
   let isUntidy = false;
   let tidying: Promise<void> = Promise.resolve();
@@ -337,7 +345,9 @@ async function openAccount(userId: string) {
   resetSyncStatus();
   const stopListening = onConnectionChange((connected) => {
     // Errors from before are about the lost connection.
-    updateSyncStatus(connected ? { connected, syncFailed: false } : { connected });
+    updateSyncStatus(
+      connected ? { connected, syncFailed: false } : { connected }
+    );
     if (connected) replication?.resync();
   });
 
@@ -351,9 +361,12 @@ async function openAccount(userId: string) {
   });
   follow(db.setAside, signal, (rows) => {
     for (const { id, entryId, reason, createdAt, _deleted } of rows) {
-      if (_deleted) setAsideVersions.delete(id);
+      if (_deleted || reason === "discarded") setAsideVersions.delete(id);
       else setAsideVersions.set(id, { id, entryId, reason, createdAt });
+      if (_deleted) discarded.delete(entryId);
+      else if (reason === "discarded") discarded.add(entryId);
     }
+    if (rows.some(({ entryId }) => discarded.has(entryId))) forget();
     const placeOf = (version: SetAsideVersion) =>
       `${version.entryId} ${version.createdAt}`;
     const versions = [...setAsideVersions.values()].sort((a, b) =>
@@ -365,6 +378,7 @@ async function openAccount(userId: string) {
     updateSet(dirty, rows, (entry) => entry.dirty);
     updateSyncStatus({ unsynced: dirty.size });
     tidyOnceSynced();
+    if (rows.some(({ id }) => discarded.has(id))) forget();
     // First, so that the lists know that the key is being looked for.
     findMissingKey(rows);
     applyEntries(rows.map(({ _meta, _rev, _attachments, ...entry }) => entry));
@@ -380,6 +394,13 @@ async function openAccount(userId: string) {
   function stopChecking() {
     isChecking = false;
     updateSyncStatus({ isChecking });
+  }
+
+  function forget() {
+    forgetDiscarded(db).catch((error) => {
+      if (signal.aborted) return;
+      console.error("Unable to forget a version", (error as Error)?.name);
+    });
   }
 
   /** What is on the server is now on this device. */
@@ -462,9 +483,7 @@ async function openAccount(userId: string) {
     const refusals = await read(
       db.refused.find({ selector: { reason: "UNKNOWN_KEY" } })
     );
-    const docs = await read(
-      db.entries.findByIds(refusals.map(({ id }) => id))
-    );
+    const docs = await read(db.entries.findByIds(refusals.map(({ id }) => id)));
     const locked: LocalEntry[] = [];
     for (const doc of docs.values()) {
       const entry = doc.toMutableJSON();

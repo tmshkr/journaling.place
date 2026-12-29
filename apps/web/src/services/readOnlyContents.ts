@@ -3,8 +3,17 @@ interface Op {
   attributes?: Record<string, unknown>;
 }
 
-const isPicture = (insert: unknown) =>
-  typeof insert === "object" && insert !== null && "image" in insert;
+/**
+ * What may be shown of something inserted. Quill goes by the first name in an
+ * object, so only the picture is passed on, and not the object itself.
+ */
+function shownInsert(insert: unknown) {
+  if (typeof insert === "string") return insert;
+  const image = (insert as { image?: unknown } | null | undefined)?.image;
+  // Also one from another site, as in the editor: the user has to see what
+  // they choose between.
+  return typeof image === "string" ? { image } : "[…]";
+}
 
 function parseOps(text: string): Op[] {
   try {
@@ -24,11 +33,10 @@ function parseOps(text: string): Op[] {
  * @param text A Quill Delta as JSON, or plain text.
  */
 export function readOnlyContents(text: string) {
-  const ops = parseOps(text).map((op) =>
-    typeof op.insert === "string" || isPicture(op.insert)
-      ? op
-      : { insert: "[…]" }
-  );
+  const ops = parseOps(text).map((op) => ({
+    ...op,
+    insert: shownInsert(op?.insert),
+  }));
   const isEmpty = ops.every(
     ({ insert }) => typeof insert === "string" && !insert.trim()
   );

@@ -1,13 +1,13 @@
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { useSelector } from "react-redux";
-import type { SetAsideEntry } from "src/services/sync/database";
+import type { SetAsideEntry, SetAsideReason } from "src/services/sync/database";
 import type { AppState } from "./index";
 
 /** A version of an entry for the user to review, without its text. */
 export type SetAsideVersion = Pick<
   SetAsideEntry,
-  "id" | "entryId" | "reason" | "createdAt"
->;
+  "id" | "entryId" | "createdAt"
+> & { reason: SetAsideReason };
 
 const initialState: { versions: SetAsideVersion[] } = { versions: [] };
 

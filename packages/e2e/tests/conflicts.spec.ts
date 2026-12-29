@@ -1,11 +1,7 @@
 import { env } from "@repo/env";
-import { test, expect, Page } from "@playwright/test";
+import { test, expect, Browser, Page } from "@playwright/test";
 import { MongoClient, ObjectId } from "mongodb";
-import {
-  blockSync,
-  makeSyncBlockable,
-  unblockSync,
-} from "../utils/blockSync";
+import { blockSync, makeSyncBlockable, unblockSync } from "../utils/blockSync";
 import { changePassword } from "../utils/changePassword";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { navigate } from "../utils/navigate";
@@ -64,6 +60,7 @@ const entryNow = (page: Page) => page.locator('[data-test="review-entry"]');
 const button = (page: Page, name: string) =>
   dialog(page).getByRole("button", { name, exact: true });
 const journals = () => mongoClient.db().collection("Journal");
+const sessions = () => mongoClient.db().collection("Session");
 const findJournal = (id: string) =>
   journals().findOne({ _id: new ObjectId(id) });
 
@@ -86,27 +83,73 @@ async function openEntry(page: Page, id: string, text: string) {
   }).toPass();
 }
 
-/** Has both devices edit an entry offline. `one` syncs first, and wins. */
-async function makeConflict(text = `entry ${Date.now()}`) {
+/** Has two devices edit an entry offline. `one` syncs first, and wins. */
+async function makeConflict(text = `entry ${Date.now()}`, loser = other) {
   const id = await writeEntry(one, text);
-  for (const page of [one, other]) await openEntry(page, id, text);
-  for (const page of [one, other]) await page.context().setOffline(true);
+  for (const page of [one, loser]) await openEntry(page, id, text);
+  for (const page of [one, loser]) await page.context().setOffline(true);
   await typeInEditor(one, "THEIRS ");
-  await typeInEditor(other, "MINE ");
-  for (const page of [one, other]) {
+  await typeInEditor(loser, "MINE ");
+  for (const page of [one, loser]) {
     await expect(status(page, "saved")).toBeVisible();
   }
   await one.context().setOffline(false);
   await expect(status(one, "succeeded")).toBeVisible();
-  await other.context().setOffline(false);
-  await expect(notice(other)).toBeVisible({ timeout: 15_000 });
-  await expect(editor(other)).toContainText("THEIRS");
+  await loser.context().setOffline(false);
+  await expect(notice(loser)).toBeVisible({ timeout: 15_000 });
+  await expect(editor(loser)).toContainText("THEIRS");
   return id;
 }
 
 async function review(page: Page) {
   await notice(page).getByRole("button", { name: "Review" }).click();
   await expect(version(page)).toBeVisible();
+}
+
+/** Puts the version that is shown in place of the entry's text. */
+async function replaceText(page: Page) {
+  await button(page, "Use this version").click();
+  await button(page, "Replace the text").click();
+  await expect(dialog(page)).toContainText("The entry has this version now.");
+}
+
+/** Discards the version that is shown. */
+async function discardVersion(page: Page) {
+  await button(page, "Discard").click();
+  await button(page, "Discard for good").click();
+  await expect(dialog(page)).toContainText("The version was discarded.");
+}
+
+/** A new device that signs in, so that its session can end. */
+async function openOwnDevice(browser: Browser) {
+  const context = await newSignedOutContext(browser);
+  await makeSyncBlockable(context);
+  const page = await context.newPage();
+  await signIn(page, mongoClient);
+  await enterJournalPassword(page, { saveSession: false });
+  await expect(status(page, "succeeded")).toBeVisible();
+  return page;
+}
+
+/**
+ * Logs a device out while it has something that isn't synced, and signs it in
+ * again after the password was changed elsewhere, which it then asks about.
+ */
+async function changePasswordMeanwhile(page: Page) {
+  await page.getByRole("link", { name: "Log Out" }).click();
+  await page.getByRole("button", { name: "Log out anyway" }).click();
+  await expect(page.locator('[data-test="sign-in-button"]')).toBeVisible({
+    timeout: 15_000,
+  });
+  await unblockSync(page);
+
+  await navigate(one, "/settings");
+  await one.waitForURL("**/settings");
+  await changePassword(one);
+  await enterJournalPassword(other, { saveSession: false });
+
+  await signIn(page, mongoClient);
+  await enterJournalPassword(page, { saveSession: false });
 }
 
 test("two devices edit one entry offline: both texts can be read, and either can be kept", async () => {
@@ -120,8 +163,7 @@ test("two devices edit one entry offline: both texts can be read, and either can
   await review(other);
   await expect(version(other)).toContainText("MINE");
   await expect(entryNow(other)).toContainText("THEIRS");
-  await button(other, "Use this version").click();
-  await expect(dialog(other)).toContainText("The entry has this version now.");
+  await replaceText(other);
   await button(other, "Done").click();
   await expect(dialog(other)).toHaveCount(0);
   await expect(notice(other)).toHaveCount(0);
@@ -165,6 +207,7 @@ test("discarding asks once more, which a double click or a held key doesn't answ
     [1280, 720],
   ]) {
     await other.setViewportSize({ width, height });
+    await discard.scrollIntoViewIfNeeded();
     for (const name of ["Use this version", "Save as a new entry", "Discard"]) {
       await expect(button(other, name)).toBeInViewport({ ratio: 1 });
     }
@@ -210,8 +253,13 @@ test("several versions are gone through with the keyboard", async () => {
   await expect(dialog(other)).toContainText("2 of 2");
   await expect(version(other)).toContainText("MINE");
 
-  // The next version must not be used by the same key.
   await button(other, "Use this version").focus();
+  for (let i = 0; i < 5; i++) await other.keyboard.down("Enter");
+  await other.keyboard.up("Enter");
+  await expect(button(other, "Keep the text")).toBeFocused();
+  await expect(entryNow(other)).toContainText("THEIRS");
+  // The next version must not be used by the same key.
+  await button(other, "Replace the text").focus();
   for (let i = 0; i < 5; i++) await other.keyboard.down("Enter");
   await other.keyboard.up("Enter");
   await expect(dialog(other)).toContainText("The entry has this version now.");
@@ -221,21 +269,200 @@ test("several versions are gone through with the keyboard", async () => {
   await button(other, "Next version").click();
   await expect(version(other)).toContainText("MINE");
   await button(other, "Use this version").dblclick();
+  await expect(button(other, "Keep the text")).toBeFocused();
+  await button(other, "Replace the text").click();
   await expect(dialog(other)).toContainText("The entry has this version now.");
   await button(other, "Done").click();
   await expect(notice(other)).toHaveCount(0);
 });
 
-test("a choice isn't carried out if the entry changed since, or in another tab", async () => {
+test("both texts are in view on a small phone, before anything can be chosen", async () => {
+  await makeConflict(`long ${Date.now()} ${"many words ".repeat(150)}`);
+  for (const [width, height] of [
+    [320, 568],
+    [375, 667],
+  ]) {
+    await other.setViewportSize({ width, height });
+    await review(other);
+    for (const name of ["The other version", "The entry now"]) {
+      await expect(dialog(other).getByRole("heading", { name })).toBeInViewport(
+        { ratio: 1 }
+      );
+    }
+    // Two lines of text are 64 pixels high.
+    for (const panel of [version(other), entryNow(other)]) {
+      const { height: panelHeight } = (await panel.boundingBox())!;
+      await expect(panel).toBeInViewport({ ratio: (64 + 13) / panelHeight });
+    }
+    const use = button(other, "Use this version");
+    await expect(use).not.toBeInViewport();
+    const more = dialog(other).getByText("Scroll down to choose");
+    await expect(more).toBeVisible();
+
+    await use.scrollIntoViewIfNeeded();
+    const place = await use.boundingBox();
+    await use.dblclick();
+    const keep = button(other, "Keep the text");
+    await expect(keep).toBeFocused();
+    expect(await keep.boundingBox()).toEqual(place);
+    await expect(dialog(other)).toContainText("can't be brought back");
+    await expect(button(other, "Replace the text")).toBeInViewport();
+    await keep.click();
+    await expect(use).toBeFocused();
+    await expect(entryNow(other)).toContainText("THEIRS");
+    await button(other, "Discard").scrollIntoViewIfNeeded();
+    await expect(more).toBeHidden();
+    await other.keyboard.press("Escape");
+    await expect(dialog(other)).toHaveCount(0);
+  }
+  // Or the next test would be shown this one's.
+  await review(other);
+  await discardVersion(other);
+});
+
+test("a choice that fails can be made again with the keyboard", async () => {
   await makeConflict();
+  await review(other);
+  await other.evaluate(() => {
+    const { prototype } = IDBObjectStore;
+    const { add, put } = prototype;
+    const fail = () => {
+      throw new DOMException("full", "QuotaExceededError");
+    };
+    Object.assign(prototype, { add: fail, put: fail });
+    Object.assign(window, {
+      freeSpace: () => Object.assign(prototype, { add, put }),
+    });
+  });
+  const save = button(other, "Save as a new entry");
+  await save.focus();
+  await other.keyboard.press("Enter");
+  await expect(dialog(other)).toContainText("That didn't work");
+  await expect(save).toBeFocused();
+  await other.evaluate(() => (window as any).freeSpace());
+  await other.keyboard.press("Enter");
+  await expect(dialog(other)).toContainText("an entry of its own now");
+});
+
+test("the dialog's code is there before it's needed, but not on the sign-in page", async ({
+  browser,
+}) => {
+  const tab = await other.context().newPage();
+  const hasLoadedCode = (page: Page) =>
+    page.evaluate(async () => {
+      const scripts = performance
+        .getEntriesByType("resource")
+        .map(({ name }) => name)
+        .filter((name) => name.includes("/_next/static/chunks/"));
+      const texts = await Promise.all(
+        scripts.map(async (name) => (await fetch(name)).text())
+      );
+      return texts.some((text) => text.includes("entry-in-dialog"));
+    });
+  // This page has no editor, which would load some of the same code.
+  await tab.goto("/settings");
+  await expect(status(tab, "succeeded")).toBeVisible();
+  await expect.poll(() => hasLoadedCode(tab)).toBe(true);
+  await tab.route("**/_next/static/chunks/**", (route) => route.abort());
+  await makeConflict();
+  await review(tab);
+  await expect(version(tab)).toContainText("MINE");
+  // Or the next test would be shown this one.
+  await discardVersion(tab);
+  await tab.close();
+
+  const context = await newSignedOutContext(browser);
+  const signedOut = await context.newPage();
+  await signedOut.goto("/signin");
+  await expect(signedOut.getByLabel("Email")).toBeVisible();
+  await signedOut.waitForLoadState("networkidle");
+  expect(await hasLoadedCode(signedOut)).toBe(false);
+  await context.close();
+});
+
+test("versions can be reviewed after the session has expired", async ({
+  browser,
+}) => {
+  test.setTimeout(90 * 1000);
+  const page = await openOwnDevice(browser);
+  const text = `expired ${Date.now()}`;
+  const id = await makeConflict(text, page);
+  const cookies = await page.context().cookies();
+  const cookie = cookies.find(({ name }) => name.endsWith("session_token"))!;
+  const [token] = decodeURIComponent(cookie.value).split(".");
+  await sessions().deleteMany({ token });
+  // The connection keeps the session that it was opened with.
+  await blockSync(page);
+  await unblockSync(page);
+  await expect(page.locator('[data-test="session-expired"]')).toBeVisible({
+    timeout: 15_000,
+  });
+
+  await review(page);
+  await expect(version(page)).toContainText("MINE");
+  await expect(entryNow(page)).toContainText("THEIRS");
+  await replaceText(page);
+  await button(page, "Done").click();
+  await expect(editor(page)).toContainText("MINE");
+
+  const contentId = (await findJournal(id))!.contentId;
+  await signIn(page, mongoClient);
+  await expect
+    .poll(async () => (await findJournal(id))!.contentId, { timeout: 15_000 })
+    .not.toBe(contentId);
+  await expect(page.locator("#password")).toHaveCount(0);
+  await openEntry(one, id, "MINE");
+  await page.context().close();
+});
+
+test("discarding an edit with an earlier password brings back the entry as it synced", async ({
+  browser,
+}) => {
+  test.setTimeout(90 * 1000);
+  const page = await openOwnDevice(browser);
+  const text = `synced ${Date.now()}`;
+  const id = await writeEntry(page, text);
+  await openEntry(page, id, text);
+  await blockSync(page);
+  await typeInEditor(page, "MINE ");
+  await expect(status(page, "saved")).toBeVisible();
+  await changePasswordMeanwhile(page);
+
+  // It hasn't been given to the server when it's discarded.
+  const skip = page.getByRole("button", { name: "Skip for now" });
+  await expect(skip).toBeVisible();
+  await blockSync(page);
+  await skip.click();
+  await review(page);
+  await discardVersion(page);
+  await button(page, "Done").click();
+  await expect(notice(page)).toHaveCount(0);
+
+  await unblockSync(page);
+  await navigate(page, "/journal");
+  await expect(listed(page, text)).toHaveCount(1, { timeout: 15_000 });
+  await expect(listed(page, text)).not.toContainText("MINE");
+  await expect(status(page, "succeeded")).toBeVisible();
+  await expect(skip).toHaveCount(0);
+  await expect(notice(page)).toHaveCount(0);
+  await openEntry(one, id, text);
+  await expect(editor(one)).not.toContainText("MINE");
+  await page.context().close();
+});
+
+test("a choice isn't carried out if the entry changed since, or in another tab", async () => {
+  const text = `entry ${Date.now()}`;
+  await makeConflict(text);
   await review(other);
   const tab = await other.context().newPage();
   await tab.goto("/journal");
   await expect(notice(tab)).toBeVisible();
 
-  await typeInEditor(one, "NEWER ");
-  await expect(listed(tab, "NEWER")).toHaveCount(1);
+  // It changes while the user is asked.
   await button(other, "Use this version").click();
+  await typeInEditor(one, "NEWER ");
+  await expect(listed(tab, text)).toContainText("NEWER");
+  await button(other, "Replace the text").click();
   await expect(dialog(other)).toContainText("so nothing was done");
   await expect(entryNow(other)).toContainText("NEWER");
   await expect(version(other)).toContainText("MINE");
@@ -248,7 +475,7 @@ test("a choice isn't carried out if the entry changed since, or in another tab",
   await expect(dialog(other)).toContainText("isn't here any more");
   await button(other, "Done").click();
   await navigate(other, "/journal");
-  await expect(listed(other, "NEWER")).toHaveCount(1);
+  await expect(listed(other, text).filter({ hasText: "NEWER" })).toHaveCount(1);
 });
 
 test("the line above the page never moves what is being typed, or takes the focus", async () => {
@@ -282,10 +509,13 @@ test("the line above the page never moves what is being typed, or takes the focu
             const names = [...db.objectStoreNames].filter((n) => n === "docs");
             for (const store of names) {
               const count = await new Promise<number>((counted) => {
-                const request = db.transaction(store).objectStore(store).count();
+                const request = db
+                  .transaction(store)
+                  .objectStore(store)
+                  .count();
                 request.onsuccess = () => counted(request.result);
               });
-              if (count) return db.close(), resolve(true);
+              if (count) return (db.close(), resolve(true));
             }
             db.close();
           }
@@ -352,13 +582,8 @@ test("a version with an earlier password can still be read after it was skipped"
   browser,
 }) => {
   test.setTimeout(90 * 1000);
-  const context = await newSignedOutContext(browser);
-  await makeSyncBlockable(context);
-  const page = await context.newPage();
+  const page = await openOwnDevice(browser);
   try {
-    await signIn(page, mongoClient);
-    await enterJournalPassword(page, { saveSession: false });
-    await expect(status(page, "succeeded")).toBeVisible();
     await blockSync(page);
     const text = `with the earlier password ${Date.now()}`;
     await navigate(page, "/new");
@@ -366,23 +591,13 @@ test("a version with an earlier password can still be read after it was skipped"
     await typeInEditor(page, text);
     await navigate(page, "/journal");
     await expect(listed(page, text)).toHaveCount(1);
-    await page.getByRole("link", { name: "Log Out" }).click();
-    await page.getByRole("button", { name: "Log out anyway" }).click();
-    await expect(page.locator('[data-test="sign-in-button"]')).toBeVisible({
-      timeout: 15_000,
-    });
-    await unblockSync(page);
-
-    await navigate(one, "/settings");
-    await one.waitForURL("**/settings");
-    await changePassword(one);
-
-    await signIn(page, mongoClient);
-    await enterJournalPassword(page, { saveSession: false });
+    await changePasswordMeanwhile(page);
     await page.getByRole("button", { name: "Skip for now" }).click();
     await expect(notice(page)).toBeVisible({ timeout: 15_000 });
     await review(page);
-    await expect(dialog(page)).toContainText("before your password was changed");
+    await expect(dialog(page)).toContainText(
+      "before your password was changed"
+    );
     await expect(dialog(page)).not.toContainText(text);
     await expect(button(page, "Save as a new entry")).toHaveCount(0);
 
@@ -398,6 +613,6 @@ test("a version with an earlier password can still be read after it was skipped"
     await navigate(one, "/journal");
     await expect(listed(one, text)).toHaveCount(1);
   } finally {
-    await context.close();
+    await page.context().close();
   }
 });

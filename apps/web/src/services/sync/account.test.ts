@@ -19,10 +19,15 @@ import {
   stopAccount,
   unlockEdits,
   unlockVersions,
+  discardVersion,
+  loadVersion,
+  saveAsNewEntry,
+  useThisVersion as putInPlace,
 } from "./account";
 import * as database from "./database";
 import { createObjectId } from "../../utils/objectId";
 import { closeModal } from "../../store/modal";
+import type { ReviewChoice } from "./review";
 import { deleteEntryForever, saveEntry, trashEntry } from "./entries";
 import { type Connection, FakeServer } from "./fakeServer";
 import { cryptoItems } from "./memoryStorage";
@@ -129,8 +134,10 @@ beforeEach(() => {
   mocks.resetRpc.mockClear();
   connection = {};
   reached = server;
-  const call = (name: string) => (...args) =>
-    reached.connect(connection)[name](...args);
+  const call =
+    (name: string) =>
+    (...args) =>
+      reached.connect(connection)[name](...args);
   mocks.rpc.sync = {
     pull: call("pull"),
     push: call("push"),
@@ -175,7 +182,10 @@ describe("an open account", () => {
     await untilLoaded();
     await until(() => expect(mocks.journalStore.clear).toHaveBeenCalled());
     await stopAccount();
-    expect(getJournalCache()).toMatchObject({ loaded: false, journalsById: {} });
+    expect(getJournalCache()).toMatchObject({
+      loaded: false,
+      journalsById: {},
+    });
 
     connection.offline = true;
     await startAccount(userId);
@@ -246,7 +256,10 @@ describe("closing an account", () => {
     await stopping;
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(getJournalCache()).toMatchObject({ loaded: false, journalsById: {} });
+    expect(getJournalCache()).toMatchObject({
+      loaded: false,
+      journalsById: {},
+    });
     expect(status()).toBe("idle");
     expect(mocks.listeners.size).toBe(0);
   });
@@ -765,7 +778,9 @@ describe("edits that need an earlier password", () => {
     await trashEntry(edited);
     await loseKeysAndChangePassword("new password");
     await startAccount(userId);
-    await until(() => expect(server.entries.get(edited)!.status).toBe("TRASHED"));
+    await until(() =>
+      expect(server.entries.get(edited)!.status).toBe("TRASHED")
+    );
     await until(async () => expect(await dirty()).toBe(0));
     expect(lockedEdits()).toBe(0);
   });
@@ -826,7 +841,9 @@ describe("edits that need an earlier password", () => {
     await editElsewhere(edited, "theirs");
     const [other] = await onServer("pulled after that");
     server.signal();
-    await until(() => expect(getJournalCache().journalsById[other]).toBeDefined());
+    await until(() =>
+      expect(getJournalCache().journalsById[other]).toBeDefined()
+    );
     expect(await dirty()).toBe(2);
     expect(lockedEdits()).toBe(2);
 
@@ -912,7 +929,9 @@ describe("edits that need an earlier password", () => {
       const other = await write("not locked");
       await setAsideLockedEdits();
       expect(lockedEdits()).toBe(0);
-      await until(async () => expect(await textOnServer(other)).toBe("not locked"));
+      await until(async () =>
+        expect(await textOnServer(other)).toBe("not locked")
+      );
       await deleteElsewhere(other);
       await expectSetAside();
       expect(missing).toEqual([]);
@@ -958,6 +977,231 @@ describe("edits that need an earlier password", () => {
       await setAsideLockedEdits();
       await until(() => expect(texts()).toEqual(["theirs"]));
       expect(await countUnsynced()).toMatchObject({ edits: 0, setAside: 2 });
+    });
+
+    describe("and then reviewed", () => {
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+      const listedIds = () =>
+        mocks.dispatch.mock.calls
+          .map(([action]) => action)
+          .filter(({ type }) => type === "setAside/setVersions")
+          .pop()
+          ?.payload.map(({ id }) => id);
+      const versionIdOf = (entryId: string) =>
+        lockedVersions.find((version) => version.startsWith(entryId))!;
+      const load = async (entryId: string) =>
+        (await loadVersion(versionIdOf(entryId)))!;
+      async function choose(
+        carryOut: (choice: ReviewChoice) => Promise<unknown>,
+        entryId: string
+      ) {
+        const { id, entry } = await load(entryId);
+        return carryOut({ id, shown: entry });
+      }
+      const rows = async () =>
+        (await db.setAside.find().exec()).map(({ id }) => id);
+      async function reconnect() {
+        connection.offline = false;
+        // Or it waits before it tries again.
+        await pauseSyncing();
+        await startAccount(userId);
+        await until(async () =>
+          expect(
+            await db.entries.find({ selector: { dirty: true } }).exec()
+          ).toEqual([])
+        );
+      }
+
+      describe("before the server's version is in place", () => {
+        beforeEach(async () => {
+          connection.offline = true;
+          await setAsideLockedEdits();
+          mocks.dispatch.mockClear();
+        });
+
+        /** The server's version wins, and nothing is asked or listed again. */
+        async function expectDiscarded() {
+          await reconnect();
+          await until(() => expect(texts()).toContain("original"));
+          expect(texts()).not.toContain("locked edit");
+          expect(await textOnServer(edited)).toBe("original");
+          expect(lockedEdits()).toBe(0);
+          await until(async () =>
+            expect(await rows()).not.toContain(versionIdOf(edited))
+          );
+        }
+
+        it("one can be discarded without its password", async () => {
+          expect(await load(edited)).toMatchObject({
+            text: null,
+            canUse: false,
+            entry: { isPending: true },
+          });
+          await choose(discardVersion, edited);
+          await until(() => expect(listedIds()).toEqual([versionIdOf(added)]));
+          expect(await loadVersion(versionIdOf(edited))).toBeNull();
+          // The user wouldn't lose it, and it isn't sent.
+          expect(await countUnsynced()).toMatchObject({
+            edits: 0,
+            setAside: 1,
+          });
+          await expectDiscarded();
+        });
+
+        it("one that never synced is gone once it's discarded", async () => {
+          await choose(discardVersion, added);
+          await reconnect();
+          await until(() => expect(texts()).toEqual(["original"]));
+          expect(server.entries.has(added)).toBe(false);
+          await until(async () =>
+            expect(await rows()).toEqual([versionIdOf(edited)])
+          );
+        });
+
+        it("one stays discarded after its password is entered for another", async () => {
+          await choose(discardVersion, edited);
+          expect(await unlockVersions("password")).toBe(true);
+          await expectDiscarded();
+          expect(await textOnServer(added)).toBe("locked entry");
+        });
+
+        it("one can be discarded once it has been read", async () => {
+          expect(await unlockVersions("password")).toBe(true);
+          expect(await load(edited)).toMatchObject({
+            text: "locked edit",
+            canUse: false,
+            entry: { isPending: true },
+          });
+          await choose(discardVersion, edited);
+          await expectDiscarded();
+        });
+
+        // Calls made without a connection wait for it.
+        it("a discarded text isn't sent by a call that was waiting", async () => {
+          let connect = () => {};
+          const connected = new Promise<void>((resolve) => (connect = resolve));
+          const sync = mocks.rpc.sync as any;
+          const { push } = sync;
+          const waiting = vi.fn();
+          sync.push = async (input: any, options: { signal: AbortSignal }) => {
+            if (input.rows.some(({ entry }) => entry.ciphertext)) waiting();
+            await connected;
+            options.signal.throwIfAborted();
+            return push(input, options);
+          };
+          connection.offline = false;
+          expect(await unlockVersions("password")).toBe(true);
+          await until(() => expect(waiting).toHaveBeenCalled());
+          await choose(discardVersion, edited);
+          await pause();
+          connect();
+          await until(async () =>
+            expect(await rows()).not.toContain(versionIdOf(edited))
+          );
+          expect(await textOnServer(edited)).toBe("original");
+        });
+
+        it("one can become an entry of its own, and the entry gets the server's text", async () => {
+          await expect(choose(saveAsNewEntry, edited)).rejects.toThrow();
+          await unlockVersions("password");
+          const { id } = (await choose(saveAsNewEntry, edited)) as {
+            id: string;
+          };
+          await reconnect();
+          await until(() =>
+            expect(texts()).toEqual(["locked edit", "locked entry", "original"])
+          );
+          expect(await textOnServer(edited)).toBe("original");
+          await until(async () =>
+            expect(await rows()).not.toContain(versionIdOf(edited))
+          );
+          expect(await textOnServer(id)).toBe("locked edit");
+        });
+
+        it("one stays discarded after a restart, and nothing keeps its text", async () => {
+          await choose(discardVersion, edited);
+          const row = await db.setAside.findOne(versionIdOf(edited)).exec();
+          expect(row!.toMutableJSON().entry.ciphertext).toBeNull();
+          await stopAccount();
+          mocks.dispatch.mockClear();
+          await startAccount(userId);
+          await until(() => expect(listedIds()).toEqual([versionIdOf(added)]));
+          expect(lockedEdits()).toBe(0);
+          await expectDiscarded();
+        });
+
+        it("what is typed in the entry after that is synced", async () => {
+          await unlockVersions("password");
+          await choose(discardVersion, edited);
+          await saveEntry({
+            id: edited,
+            plaintext: "typed again",
+            prompt: null,
+            baseContentId: versionIdOf(edited).split(":")[1],
+          });
+          expect(await countUnsynced()).toMatchObject({ edits: 1 });
+          await reconnect();
+          expect(await textOnServer(edited)).toBe("typed again");
+          await until(async () =>
+            expect(await rows()).not.toContain(versionIdOf(edited))
+          );
+        });
+
+        it("the entry can still be deleted after that", async () => {
+          await choose(discardVersion, edited);
+          await trashEntry(edited);
+          await deleteEntryForever(edited);
+          await reconnect();
+          expect(server.entries.get(edited)!.status).toBe("DELETED");
+        });
+
+        it("nothing is discarded if the text has synced since it was shown", async () => {
+          await unlockVersions("password");
+          const { id, entry } = await load(edited);
+          await reconnect();
+          await expect(discardVersion({ id, shown: entry })).rejects.toThrow(
+            "changed"
+          );
+          expect(await load(edited)).toMatchObject({
+            isSameText: true,
+            entry: { isPending: false },
+          });
+          await choose(discardVersion, edited);
+          expect(await textOnServer(edited)).toBe("locked edit");
+          expect(await rows()).not.toContain(versionIdOf(edited));
+        });
+      });
+
+      describe("after the server's version is in place", () => {
+        beforeEach(async () => {
+          await setAsideLockedEdits();
+          await until(() => expect(texts()).toEqual(["original"]));
+        });
+
+        it("one can be discarded without its password", async () => {
+          await choose(discardVersion, edited);
+          expect(await rows()).toEqual([versionIdOf(added)]);
+          expect(await textOnServer(edited)).toBe("original");
+        });
+
+        it("one can be used or become a new entry with its password only", async () => {
+          for (const carryOut of [putInPlace, saveAsNewEntry]) {
+            await expect(choose(carryOut, edited)).rejects.toThrow();
+          }
+          await unlockVersions("password");
+          await choose(putInPlace, edited);
+          const { id } = (await choose(saveAsNewEntry, added)) as {
+            id: string;
+          };
+          await until(async () =>
+            expect(await textOnServer(edited)).toBe("locked edit")
+          );
+          await until(async () =>
+            expect(await textOnServer(id)).toBe("locked entry")
+          );
+          expect(await rows()).toEqual([]);
+        });
+      });
     });
 
     // The disk is full, or the tab is closed, at each write one after another.

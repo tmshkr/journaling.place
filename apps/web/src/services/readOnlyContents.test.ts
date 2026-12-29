@@ -48,3 +48,12 @@ it("knows when there is nothing to read", () => {
       .isEmpty
   ).toBe(false);
 });
+
+it("shows only the picture of what is a picture and something else too", () => {
+  const image = "https://example.com/a.png";
+  const video = "https://example.com/tracker";
+  const { ops } = contentsOf({
+    ops: [{ insert: { video, image } }, { insert: { image: { video } } }],
+  });
+  expect(ops).toEqual([{ insert: { image } }, { insert: "[…]" }]);
+});

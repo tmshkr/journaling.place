@@ -1,10 +1,11 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PushRow } from "common/sync/schemas.ts";
 import { createObjectId } from "../../utils/objectId";
 import { openEntry } from "../entryEditing";
 import * as keyring from "../keyring";
 import { forgetUnsaved } from "../unsaved";
-import type { LocalEntry, SetAsideEntry } from "./database";
+import type { LocalEntry, SetAsideReason } from "./database";
 import { deleteEntryForever, saveEntry, trashEntry } from "./entries";
 import { cryptoItems } from "./memoryStorage";
 import { setNotReady, setReady } from "./ready";
@@ -16,7 +17,7 @@ import {
   useThisVersion as putInPlace,
   type VersionToReview,
 } from "./review";
-import { setAside } from "./setAside";
+import { isGivenUp, markDiscarded, setAside } from "./setAside";
 import {
   deleteElsewhere,
   editElsewhere,
@@ -57,7 +58,7 @@ async function setAsideText(
   {
     reason = "edited",
     ...fields
-  }: Partial<LocalEntry> & { reason?: SetAsideEntry["reason"] } = {}
+  }: Partial<LocalEntry> & { reason?: SetAsideReason } = {}
 ) {
   const written = await writtenElsewhere(text, { id: entryId, ...fields });
   await setAside(tab.db, { ...written, dirty: true }, reason);
@@ -136,7 +137,7 @@ describe("a version that was set aside", () => {
       trashedAt: new Date().toISOString(),
     });
 
-    const newId = await saveAsNewEntry((await show(id)).choice);
+    const { id: newId } = await saveAsNewEntry((await show(id)).choice);
 
     expect(newId).toMatch(/^[0-9a-f]{24}$/);
     expect(newId).not.toBe(entryId);
@@ -162,7 +163,7 @@ describe("a version that was set aside", () => {
     await expect(putInPlace(choice)).rejects.toThrow();
     expect(await setAsideTexts(tab.db)).toEqual(["mine"]);
 
-    expect(await textOf(await saveAsNewEntry(choice))).toBe("mine");
+    expect(await textOf((await saveAsNewEntry(choice)).id)).toBe("mine");
     expect(await tab.find(entryId)).toMatchObject({ status: "DELETED" });
   });
 
@@ -261,14 +262,29 @@ describe("a choice that is interrupted or repeated", () => {
     }
   });
 
-  it("leaves a duplicate if the version can't be removed", async () => {
+  it("says so if the text is in place, but the version can't be removed", async () => {
     const entryId = await tab.create("theirs");
     const id = await setAsideText(entryId, "mine");
     const { choice } = await show(id);
     failOnce("bulkWrite", (name) => name === "setAside");
-    await expect(putInPlace(choice)).rejects.toThrow();
+    expect(await putInPlace(choice)).toEqual({ isCleared: false });
     expect(await textOf(entryId)).toBe("mine");
     expect(await setAsideTexts(tab.db)).toEqual(["mine"]);
+
+    // Then there is nothing to choose, and clearing it loses nothing.
+    const again = await show(id);
+    expect(again.version).toMatchObject({ isSameText: true, canUse: false });
+    await discardVersion(again.choice);
+    expect(await textOf(entryId)).toBe("mine");
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+  });
+
+  it("isn't the same text if only the prompt differs", async () => {
+    const id = await setAsideText(await tab.create("same"), "same", { prompt });
+    expect((await show(id)).version).toMatchObject({
+      isSameText: false,
+      canUse: true,
+    });
   });
 
   it("makes one new entry, also when two tabs do it", async () => {
@@ -277,7 +293,7 @@ describe("a choice that is interrupted or repeated", () => {
     const { choice } = await show(id);
 
     failOnce("bulkWrite", (name) => name === "setAside");
-    await expect(saveAsNewEntry(choice)).rejects.toThrow();
+    expect(await saveAsNewEntry(choice)).toMatchObject({ isCleared: false });
     expect(await allEntries()).toHaveLength(2);
 
     await Promise.allSettled([saveAsNewEntry(choice), saveAsNewEntry(choice)]);
@@ -290,11 +306,11 @@ describe("a choice that is interrupted or repeated", () => {
     const id = await setAsideText(entryId, "mine");
     const { choice } = await show(id);
     failOnce("bulkWrite", (name) => name === "setAside");
-    await expect(saveAsNewEntry(choice)).rejects.toThrow();
+    await saveAsNewEntry(choice);
     const [copy] = (await allEntries()).filter((entry) => entry.id !== entryId);
     await tab.edit(copy.id, "changed");
 
-    const newId = await saveAsNewEntry(choice);
+    const { id: newId } = await saveAsNewEntry(choice);
     expect(newId).not.toBe(copy.id);
     expect(await textOf(newId)).toBe("mine");
     expect(await textOf(copy.id)).toBe("changed");
@@ -352,7 +368,10 @@ describe("an entry that is open in an editor", () => {
     editor.edited();
 
     const { version, choice } = await show(id);
-    expect(version).toMatchObject({ canUse: false, entry: { isUnsaved: true } });
+    expect(version).toMatchObject({
+      canUse: false,
+      entry: { isUnsaved: true },
+    });
     await expect(putInPlace(choice)).rejects.toBeInstanceOf(
       ChangedMeanwhileError
     );
@@ -428,7 +447,7 @@ describe("a version that can't be read", () => {
     const { version, choice } = await show(id);
     expect(version).toMatchObject({ text: "mine", canUse: false });
     await expect(putInPlace(choice)).rejects.toThrow();
-    expect(await textOf(await saveAsNewEntry(choice))).toBe("mine");
+    expect(await textOf((await saveAsNewEntry(choice)).id)).toBe("mine");
   });
 });
 
@@ -464,7 +483,9 @@ describe("while syncing", () => {
     const idOf = (entryId: string) =>
       rows.find((row) => row.entryId === entryId)!.id;
     await putInPlace((await show(idOf(ids[0]))).choice);
-    const newId = await saveAsNewEntry((await show(idOf(ids[1]))).choice);
+    const { id: newId } = await saveAsNewEntry(
+      (await show(idOf(ids[1]))).choice
+    );
     await untilClean(tab.db);
     expect(await textOnServer(ids[0])).toBe("mine");
     expect(await textOnServer(ids[1])).toBe("theirs");
@@ -486,4 +507,17 @@ describe("while syncing", () => {
     expect(await setAsideTexts(tab.db)).toEqual(["mine"]);
     expect((await show(id)).version.entry).toBeNull();
   });
+});
+
+it("gives up only a text that the server doesn't have, and never a deletion", async () => {
+  const id = await tab.create("mine");
+  const entry = (await tab.db.entries.findOne(id).exec())!.toMutableJSON();
+  await setAside(tab.db, entry, "locked");
+  await markDiscarded(tab.db, `${id}:${entry.contentId}`);
+
+  expect(await isGivenUp(tab.db, entry, null)).toBe(true);
+  const base = { contentId: entry.contentId } as PushRow["base"];
+  expect(await isGivenUp(tab.db, entry, base)).toBe(false);
+  const deleted = { ...entry, status: "DELETED" as const, ciphertext: null };
+  expect(await isGivenUp(tab.db, deleted, null)).toBe(false);
 });

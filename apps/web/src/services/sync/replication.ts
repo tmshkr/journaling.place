@@ -457,13 +457,13 @@ async function replicate({
     const givenUp: SyncEntry[] = [];
     for (const row of part) {
       const { entry, base } = row;
+      if (await isGivenUp(db, entry, base)) {
+        givenUp.push(await fetchServerVersion(entry, salt));
+        continue;
+      }
       const prepared = await toPushRow(row, salt);
       if (typeof prepared !== "string") rows.push(prepared);
-      else if (prepared === "UNKNOWN_KEY" && (await isGivenUp(db, entry))) {
-        givenUp.push(await fetchServerVersion(entry, salt));
-      } else {
-        await refusals.add({ id: entry.id, reason: prepared, base });
-      }
+      else await refusals.add({ id: entry.id, reason: prepared, base });
     }
 
     await db.sent.bulkUpsert(rows.map(({ entry }) => ({ id: sentId(entry) })));
@@ -557,14 +557,15 @@ async function replicate({
     realMasterState: server,
     assumedMasterState,
   }: RxConflictHandlerInput<LocalEntry>) {
-    // A copy of mine is kept already, and nothing here can read it.
-    if (await isGivenUp(db, mine)) return server;
+    const base = refusals.baseOf(mine.id, assumedMasterState);
+    // A copy of mine is kept already, or the user doesn't want it.
+    if (await isGivenUp(db, mine, base)) return server;
     const versions = await sentVersions(`${server.id}:${server.contentId}`);
     const sentThis = versions.some(({ id }) => id === sentId(server));
     const { entry, setAside } = resolveConflict({
       mine,
       server,
-      base: refusals.baseOf(mine.id, assumedMasterState),
+      base,
       sent: sentThis
         ? "this version"
         : versions.length

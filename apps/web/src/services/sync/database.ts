@@ -19,16 +19,23 @@ import { getRxStorageDexie } from "rxdb/plugins/storage-dexie";
  */
 export type LocalEntry = SyncEntry & { dirty: boolean };
 
+/**
+ * Why a version was set aside: what happened to the entry elsewhere, or
+ * `locked`, if the user doesn't have the earlier password that it needs.
+ */
+export type SetAsideReason = "edited" | "deleted" | "locked";
+
 /** A version of an entry that lost a conflict, kept for the user to review. */
 export interface SetAsideEntry {
   id: string;
   entryId: string;
   entry: LocalEntry;
   /**
-   * What happened to the entry elsewhere, or `locked`: the user doesn't have
-   * the earlier password that this version needs.
+   * `discarded` means that the user doesn't want the version, but that the
+   * entry on this device still has its text, which the server's version is to
+   * replace. The row has no text any more, isn't shown, and goes after that.
    */
-  reason: "edited" | "deleted" | "locked";
+  reason: SetAsideReason | "discarded";
   createdAt: string;
 }
 

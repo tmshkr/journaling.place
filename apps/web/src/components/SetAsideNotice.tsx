@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useSession } from "src/services/authClient";
 import { useAppDispatch } from "src/store";
 import { setModal } from "src/store/modal";
 import { useSetAside } from "src/store/setAside";
@@ -54,12 +55,14 @@ export function SetAsideNotice() {
   const dispatch = useAppDispatch();
   const versions = useWhenNotTyping(useSetAside());
 
+  const isSignedIn = useSession().status === "authenticated";
   const hasVersions = versions.length > 0;
 
-  // The dialog has to open without a connection too. It tries again itself.
+  // The dialog has to open without a connection too, which may be lost before
+  // there is a version to review. If this fails, the dialog tries again.
   useEffect(() => {
-    if (hasVersions) import("./ReadOnlyEntry").catch(() => {});
-  }, [hasVersions]);
+    if (isSignedIn) import("./ReadOnlyEntry").catch(() => {});
+  }, [isSignedIn]);
 
   const review = () =>
     dispatch(
