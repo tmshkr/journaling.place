@@ -35,12 +35,16 @@ export function LogoutWarning() {
           {logoutFailures[failure]}
         </p>
       )}
-      <div className="flex flex-wrap gap-2.5">
+      {/* Two halves, which the buttons never leave: a long name takes two lines.
+          Whatever opens this stays in the left half (LogoutFromDialog.tsx,
+          AppShell.tsx), so a second click there can't land on "Log out
+          anyway". */}
+      <div className="grid grid-cols-2 gap-x-2.5 [text-wrap:balance]">
         {/* First, so that it has the focus when the dialog opens. */}
         <button
           type="button"
           onClick={() => dispatch(closeLogoutWarning())}
-          className="btn-primary"
+          className="btn-primary justify-self-start max-sm:!px-3"
         >
           Stay logged in
         </button>
@@ -48,8 +52,7 @@ export function LogoutWarning() {
           type="button"
           onClick={() => logout({ force: true })}
           disabled={isRunning}
-          // On the right, away from the "Log out" that opened this.
-          className="btn-secondary ml-auto"
+          className="btn-secondary justify-self-end max-sm:!px-3"
         >
           {isRunning ? "Logging out…" : "Log out anyway"}
         </button>

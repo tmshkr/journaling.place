@@ -21,6 +21,7 @@ import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { requestMailedLink } from "../utils/requestMailedLink";
 import { requestMagicLink, signIn } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
+import { setWideText } from "../utils/wideText";
 const { MAILPIT_URL, MONGO_URI, TEST_USER_EMAIL } = env;
 
 let mongoClient: MongoClient;
@@ -763,15 +764,20 @@ test("the dialog that asks for the password has a way out", async ({
 
   // A second click on "Log out", however late, must not log out anyway.
   const anyway = page.getByRole("button", { name: "Log out anyway" });
+  // Whatever opens the warning is in the left half, and that button in the right.
   for (const width of [320, 375, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    const before = (await logOut.boundingBox())!;
-    await logOut.dblclick({ delay: 40 });
-    await expect(stay).toBeFocused();
-    const after = (await anyway.boundingBox())!;
-    expect(after.x).toBeGreaterThanOrEqual(before.x + before.width);
-    await stay.click();
-    await expect(warning).toHaveCount(0);
+    for (const isWide of [true, false]) {
+      await setWideText(page, isWide);
+      const before = (await logOut.boundingBox())!;
+      expect(before.x + before.width).toBeLessThan(width / 2);
+      await logOut.dblclick({ delay: 40 });
+      await expect(stay).toBeFocused();
+      const after = (await anyway.boundingBox())!;
+      expect(after.x).toBeGreaterThan(width / 2);
+      await stay.click();
+      await expect(warning).toHaveCount(0);
+    }
   }
 
   await logOut.click();
@@ -782,6 +788,18 @@ test("the dialog that asks for the password has a way out", async ({
   await signIn(page, mongoClient);
   await enterJournalPassword(page, { saveSession: false });
   await waitUntilOnServer(id);
+
+  // On a phone, the drawer has a "Log Out" that opens the warning too.
+  await page.setViewportSize({ width: 320, height: 568 });
+  await setWideText(page, true);
+  await page.getByRole("button", { name: "Open sidebar" }).click();
+  const link = page.getByRole("link", { name: "Log Out" });
+  await expect
+    .poll(async () => {
+      const { x, width } = (await link.boundingBox())!;
+      return x > 0 && x + width <= 320 / 2;
+    })
+    .toBe(true);
 });
 
 test("a tab that is too busy to answer may have text, which the user is told", async ({

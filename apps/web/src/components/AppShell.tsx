@@ -310,6 +310,9 @@ function Navigation({
           className={clsx(
             "flex h-11 items-center gap-3 rounded-l-md text-[15px] -outline-offset-2 hover:text-cover-ink",
             item.current ? "font-semibold text-cover-ink" : "text-cover-muted",
+            // It stays in the left half of the screen, also in the drawer on a
+            // phone, because "Log out anyway" opens in the right one.
+            !item.href && "max-w-[calc(50vw-20px)]",
           )}
         >
           <item.icon className="h-5 w-5 flex-none" aria-hidden="true" />
