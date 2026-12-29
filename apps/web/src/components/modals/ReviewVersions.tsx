@@ -146,7 +146,7 @@ export function ReviewVersions() {
   return (
     <div
       data-test="ReviewVersions"
-      className="flex max-h-[max(400px,calc(100dvh-88px))] flex-col gap-4"
+      className="flex max-h-[max(400px,calc(100dvh-88px))] flex-col gap-4 sideways:max-h-[calc(100dvh-88px)] sideways:gap-2"
     >
       <div className="flex flex-wrap items-start gap-x-4">
         <Dialog.Title
@@ -162,13 +162,13 @@ export function ReviewVersions() {
           type="button"
           onClick={close}
           onKeyDown={ignoreHeldKey}
-          className="-mr-3 -mt-2 grid h-11 w-11 flex-none place-items-center rounded-md text-ink-muted hover:text-ink"
+          className="-mr-3 -mt-2 grid h-11 w-11 flex-none place-items-center rounded-md text-ink-muted hover:text-ink sideways:order-1"
         >
           <span className="sr-only">Close</span>
           <XMarkIcon className="h-6 w-6" aria-hidden="true" />
         </button>
         {versions.length > 1 && position >= 0 && view.name !== "done" && (
-          <div className="flex basis-full flex-wrap items-center gap-x-5 text-sm max-md:-my-2">
+          <div className="flex basis-full flex-wrap items-center gap-x-5 text-sm max-md:-my-2 sideways:basis-auto">
             <p className="text-ink-muted">
               {position + 1} of {versions.length}
             </p>
@@ -224,6 +224,7 @@ export function ReviewVersions() {
           // Asks again about discarding when another one is shown.
           key={view.version.id}
           {...view}
+          hasMessage={!!message}
           isBusy={isBusy}
           onUse={() =>
             choose(
@@ -305,6 +306,8 @@ function PagerButton({
 interface VersionProps {
   version: VersionToReview;
   ReadOnlyEntry: EntryComponent;
+  /** A message above the version already takes some of a phone's height. */
+  hasMessage: boolean;
   isBusy: boolean;
   onUse: () => Promise<void>;
   onSaveAsNew: () => Promise<void>;
@@ -320,6 +323,7 @@ interface VersionProps {
 function Version({
   version,
   ReadOnlyEntry,
+  hasMessage,
   onUnlocked,
   ...choices
 }: VersionProps) {
@@ -339,7 +343,12 @@ function Version({
         className="-m-1 min-h-0 flex-1 overflow-y-auto p-1 md:flex md:flex-col md:overflow-visible"
       >
         <div className="flex flex-col gap-3 md:-m-1 md:min-h-0 md:flex-1 md:gap-4 md:overflow-y-auto md:p-1">
-          <Dialog.Description className="text-sm leading-[21px] md:text-[15px] md:leading-6">
+          <Dialog.Description
+            className={clsx(
+              "text-sm leading-[21px] md:text-[15px] md:leading-6",
+              hasMessage && "max-md:order-1"
+            )}
+          >
             {description}
           </Dialog.Description>
           {prompt && (
@@ -348,7 +357,12 @@ function Version({
               {prompt.text}
             </p>
           )}
-          <div className={clsx("grid gap-3", isEntryShown && "md:grid-cols-2")}>
+          <div
+            className={clsx(
+              "grid gap-3",
+              isEntryShown && "sideways:grid-cols-2 md:grid-cols-2"
+            )}
+          >
             <ReviewTextPanel
               name="The other version"
               typedAt={version.typedAt}

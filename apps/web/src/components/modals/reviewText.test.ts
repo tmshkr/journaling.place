@@ -97,7 +97,7 @@ it("says what happens to an entry that still has the text of the version", () =>
   );
   for (const text of [hint, discardQuestion]) {
     expect(text).toContain(
-      "the entry gets the text that synced before, or goes if none did"
+      "the entry gets the text that synced before, or goes if none did, unless the server already has this one"
     );
   }
 });

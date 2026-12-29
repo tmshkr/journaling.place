@@ -23,6 +23,8 @@ const tokens = [
   "scrim",
 ];
 
+const plugin = require("tailwindcss/plugin");
+
 /** @type {import('tailwindcss').Config} */
 module.exports = {
   darkMode: "class",
@@ -50,4 +52,14 @@ module.exports = {
       },
     },
   },
+  plugins: [
+    // A small phone that is held sideways. It can't be a screen, because
+    // Tailwind then has no max-md any more.
+    plugin(({ addVariant }) =>
+      addVariant(
+        "sideways",
+        "@media (max-width: 767.98px) and (max-height: 480px)",
+      ),
+    ),
+  ],
 };

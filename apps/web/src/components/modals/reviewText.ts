@@ -5,8 +5,9 @@ type Reviewed = Pick<
   "reason" | "text" | "problem" | "entry" | "isSameText" | "canUse"
 >;
 
+/** The text may have been sent before, with the answer lost. */
 const OUTCOME =
-  "the entry gets the text that synced before, or goes if none did";
+  "the entry gets the text that synced before, or goes if none did, unless the server already has this one";
 
 const MISSING = "The entry itself isn't in your journal any more.";
 

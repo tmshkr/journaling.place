@@ -320,6 +320,55 @@ test("both texts are in view on a small phone, before anything can be chosen", a
   await discardVersion(other);
 });
 
+test("both texts stay in view on a phone among several versions, also after a change or sideways", async () => {
+  /** Two lines of each text, which are 64 pixels high, and the hint. */
+  async function expectTextsInView() {
+    for (const panel of [version(other), entryNow(other)]) {
+      const { height } = (await panel.boundingBox())!;
+      await expect(panel).toBeInViewport({ ratio: (64 + 13) / height });
+    }
+    await expect(
+      dialog(other).getByText("Scroll down to choose")
+    ).toBeInViewport({ ratio: 1 });
+  }
+
+  const words = "many words ".repeat(150);
+  await makeConflict(`long ${Date.now()} ${words}`);
+  await navigate(other, "/new");
+  await makeConflict(`long too ${Date.now()} ${words}`);
+  for (const [width, height] of [
+    [320, 568],
+    [568, 320],
+    [667, 375],
+  ]) {
+    await other.setViewportSize({ width, height });
+    await review(other);
+    // The one that is open in both editors.
+    await button(other, "Next").click();
+    await expect(dialog(other)).toContainText("2 of 2");
+    await expect(version(other)).toBeVisible();
+    await expectTextsInView();
+
+    const edited = `NEWER at ${width}`;
+    await button(other, "Use this version").click();
+    await typeInEditor(one, ` ${edited} `);
+    await expect(editor(other)).toContainText(edited);
+    await button(other, "Replace the text").click();
+    await expect(dialog(other)).toContainText("so nothing was done");
+    await expect(entryNow(other)).toContainText(edited);
+    await expectTextsInView();
+    await other.keyboard.press("Escape");
+    await expect(dialog(other)).toHaveCount(0);
+  }
+  // Or the next test would be shown this one's.
+  await other.setViewportSize({ width: 1280, height: 720 });
+  await review(other);
+  await discardVersion(other);
+  await button(other, "Next version").click();
+  await expect(version(other)).toBeVisible();
+  await discardVersion(other);
+});
+
 test("a choice that fails can be made again with the keyboard", async () => {
   await makeConflict();
   await review(other);
