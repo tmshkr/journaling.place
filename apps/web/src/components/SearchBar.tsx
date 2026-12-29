@@ -14,7 +14,12 @@ export function SearchBar({ search, setSearch, setSearchResults, user }) {
 
   return (
     <>
-      <form className="flex min-w-0 flex-1" action="#" method="GET">
+      <form
+        className="flex min-w-0 flex-1"
+        // Submitting it would put the search, which can be text from an entry,
+        // in the URL and send it to the server.
+        onSubmit={(e) => e.preventDefault()}
+      >
         <label htmlFor="search-field" className="sr-only">
           Search
         </label>
