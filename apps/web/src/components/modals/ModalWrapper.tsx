@@ -40,6 +40,14 @@ export function Modal({ arePasswordsHidden = false }: ModalProps) {
   if (modal.isVisible) shownName.current = modal.name;
   const name = shownName.current;
 
+  // Each time that one opens, it gets a new Transition. If one opened while
+  // Headless UI was still removing the last, it could stay empty, with the page
+  // behind it blocked, or never show.
+  const wasVisible = useRef(false);
+  const openings = useRef(0);
+  if (modal.isVisible && !wasVisible.current) openings.current++;
+  wasVisible.current = modal.isVisible;
+
   // Headless UI only does this when a dialog opens, and not when another one
   // takes its place.
   const panel = useRef<HTMLDivElement>(null);
@@ -60,7 +68,12 @@ export function Modal({ arePasswordsHidden = false }: ModalProps) {
   const isSheet = name === "CreateNewEntryModal";
 
   return (
-    <Transition.Root show={modal.isVisible} as={Fragment}>
+    <Transition.Root
+      key={openings.current}
+      appear
+      show={modal.isVisible}
+      as={Fragment}
+    >
       <Dialog
         as="div"
         className="relative z-50"
