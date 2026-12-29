@@ -192,7 +192,7 @@ export function ReviewVersions() {
   return (
     <div
       data-test="ReviewVersions"
-      className="flex max-h-[max(400px,calc(100dvh-88px))] flex-col gap-4 sideways:max-h-[calc(100dvh-88px)] sideways:gap-2"
+      className="flex max-h-[max(400px,calc(100dvh-88px))] flex-col gap-4 short:gap-3 short:max-h-[max(400px,calc(100dvh-64px))] sideways:max-h-[calc(100dvh-64px)] sideways:gap-2"
     >
       <div className="flex flex-wrap items-start gap-x-4">
         <Dialog.Title
@@ -353,6 +353,8 @@ function Version({
   const hasMore = useHasMoreBelow(scroller);
   // The same text twice would only look like a choice.
   const isEntryShown = !!entry && !isSameText;
+  /** Some of both has to be in view at once, however wide the font is. */
+  const areBothTextsShown = isEntryShown && version.problem !== "locked";
 
   return (
     <>
@@ -365,7 +367,9 @@ function Version({
           <Dialog.Description
             className={clsx(
               "text-sm leading-[21px] md:text-[15px] md:leading-6",
-              hasMessage && "max-md:order-1"
+              // After the texts, like the prompt, where the height is only
+              // enough for them.
+              hasMessage ? "max-md:order-1" : areBothTextsShown && "short:order-1"
             )}
           >
             {description}
@@ -386,7 +390,8 @@ function Version({
               name="The other version"
               typedAt={version.typedAt}
               dataTest="review-version"
-              isLow={isEntryShown && version.problem !== "locked"}
+              isLow={areBothTextsShown}
+              hasMessage={hasMessage}
             >
               {version.text !== null ? (
                 <ReadOnlyEntry text={version.text} />
@@ -405,6 +410,7 @@ function Version({
                 typedAt={entry.typedAt}
                 dataTest="review-entry"
                 isLow
+                hasMessage={hasMessage}
               >
                 {entry.text !== null ? (
                   <ReadOnlyEntry text={entry.text} />

@@ -9,6 +9,8 @@ interface ReviewTextPanelProps {
   dataTest: string;
   /** Another panel has to be in view with this one, so it scrolls by itself. */
   isLow: boolean;
+  /** A message above the texts takes some of the height that they have. */
+  hasMessage: boolean;
   children: ReactNode;
 }
 
@@ -18,6 +20,7 @@ export function ReviewTextPanel({
   typedAt,
   dataTest,
   isLow,
+  hasMessage,
   children,
 }: ReviewTextPanelProps) {
   const headingId = useId();
@@ -44,7 +47,12 @@ export function ReviewTextPanel({
         data-test={dataTest}
         className={clsx(
           "flex-1 overflow-y-auto rounded-md border border-rule px-4 py-3 md:max-h-[45vh]",
-          isLow && "max-h-[max(104px,20vh)]"
+          // At least two lines and a part of the next, which shows that there
+          // is more.
+          isLow &&
+            (hasMessage
+              ? "max-h-[max(90px,16vh)]"
+              : "max-h-[max(116px,22vh)]")
         )}
       >
         {children}

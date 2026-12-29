@@ -53,14 +53,19 @@ module.exports = {
     },
   },
   plugins: [
-    // A small phone that is held sideways. It can't be a screen, because
-    // Tailwind then has no max-md any more. ReviewVersions.tsx has the same
-    // query.
-    plugin(({ addVariant }) =>
+    // They can't be screens, because Tailwind then has no max-md any more.
+    plugin(({ addVariant }) => {
+      // A small phone, held either way.
+      addVariant(
+        "short",
+        "@media (max-width: 767.98px) and (max-height: 600px)",
+      );
+      // Only sideways, and after "short", so that it wins. ReviewVersions.tsx
+      // has the same query.
       addVariant(
         "sideways",
         "@media (max-width: 767.98px) and (max-height: 480px)",
-      ),
-    ),
+      );
+    }),
   ],
 };

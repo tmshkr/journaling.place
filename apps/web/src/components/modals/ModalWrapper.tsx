@@ -107,6 +107,8 @@ export function Modal({ arePasswordsHidden = false }: ModalProps) {
                   isSheet
                     ? "pb-[26px] max-sm:!rounded-[0_18px_0_0] sm:pb-3"
                     : "px-6 py-7",
+                  // Its texts need the height of a small phone.
+                  name === "ReviewVersions" && "short:py-4",
                 )}
               >
                 <ModalContent />
