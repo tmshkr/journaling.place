@@ -23,9 +23,15 @@ export interface Unsynced {
 
 /**
  * Why logging out failed: there is no connection, the server didn't confirm it,
- * the password is being changed, or a dialog needed an answer.
+ * the server says that the user is still signed in, the password is being
+ * changed, or a dialog needed an answer.
  */
-export type LogoutFailure = "offline" | "server" | "passwordChange" | "dialog";
+export type LogoutFailure =
+  | "offline"
+  | "server"
+  | "signedIn"
+  | "passwordChange"
+  | "dialog";
 
 export interface LogoutState {
   isRunning: boolean;

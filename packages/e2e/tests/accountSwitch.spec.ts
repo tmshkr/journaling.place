@@ -475,3 +475,32 @@ test("Back after a logout doesn't lead to a page that it closed", async ({
   await otherTab.goForward();
   await expect(signedOutPage(otherTab)).toBeVisible();
 });
+
+test("a logout whose answer is lost closes its tab, if another tab knew first", async ({
+  browser,
+}) => {
+  const page = await openDevice(browser);
+  const text = `an answer that is lost ${Date.now()}`;
+  await waitUntilOnServer(await writeEntry(page, text));
+  const otherTab = await page.context().newPage();
+  await otherTab.goto("/journal");
+  await expect(listed(otherTab, text)).toHaveCount(1);
+
+  // Better Auth asks for the session when a tab is shown, but not again within
+  // 5 seconds.
+  await otherTab.waitForTimeout(5500);
+
+  await page.route("**/api/auth/sign-out", async (route) => {
+    await route.fetch();
+    await otherTab.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange"))
+    );
+    // It has found that there is none, and leaves.
+    await signedOutPage(otherTab).waitFor();
+    await route.abort();
+  });
+  await clickLogOut(page);
+
+  await expect(signedOutPage(page)).toBeVisible({ timeout: 25_000 });
+  await expect.poll(() => storedKeys(page)).toEqual([]);
+});

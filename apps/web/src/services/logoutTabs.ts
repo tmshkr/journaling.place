@@ -219,6 +219,8 @@ export async function closeOtherTabs(tabs: string[]) {
 
 /** The user logs out in this tab, which `auth.ts` closes. */
 let isLoggingOut = false;
+/** The session was found to be over meanwhile, by checkForLogout(). */
+let isSessionOver = false;
 /** A logout has closed this page, which mustn't be shown again. */
 let hasLeft = false;
 let closing: Promise<boolean> | null = null;
@@ -226,6 +228,9 @@ let closing: Promise<boolean> | null = null;
 /**
  * Runs a logout in this tab. If one is under way in another tab, it does
  * nothing: this tab already waits for that one.
+ *
+ * What this tab ignores meanwhile is looked at when it's over. If the user is
+ * logged out by then, because another tab found that out, this one closes too.
  */
 export async function runLogout(task: () => Promise<void>) {
   const release = await takeLock(LOGOUT_LOCK, 1000);
@@ -237,8 +242,19 @@ export async function runLogout(task: () => Promise<void>) {
     isLoggingOut = false;
     release();
     send({ type: "over" });
-    if (!hasLeft && pendingSignOut()) void followSignOut();
+    checkAfterLogout();
   }
+}
+
+function checkAfterLogout() {
+  // Unless the user has signed in again.
+  const isOver = isSessionOver && !getSessionId();
+  isSessionOver = false;
+  if (isOver && !hasLeft) {
+    void checkForLogout().catch((error) =>
+      console.error("Unable to check for a logout", error?.name)
+    );
+  } else checkLogout();
 }
 
 /** Loads the home page, so that nothing decrypted stays in memory. */
@@ -287,20 +303,32 @@ async function closeAndLeave(loggedOutAt: number) {
 }
 
 /**
- * Asks the server how a sign-out ended.
- *
- * @returns `signedIn` can still change until pendingSignOut() is null, because
- *   the server may get the sign-out later. `unknown` if it doesn't answer.
+ * How a sign-out ended:
+ * - `loggedOut`: nobody is signed in.
+ * - `settled`: another tab has found out that the user is logged out.
+ * - `signedIn`: the session is still there. That can change until
+ *   pendingSignOut() is null, because the server may get the sign-out later.
+ * - `replaced`: that session is gone, and someone has signed in since.
+ * - `unknown`: the server doesn't answer.
  */
-export async function askAboutSignOut() {
+export type SignOutOutcome =
+  | "loggedOut"
+  | "settled"
+  | "signedIn"
+  | "replaced"
+  | "unknown";
+
+/** Asks the server how a sign-out ended. */
+export async function askAboutSignOut(): Promise<SignOutOutcome> {
   const isFresh = await refreshSession({ timeout: SESSION_TIME });
-  const pending = pendingSignOut();
-  // Another tab has found out.
-  if (!pending) return "none";
+  if (isLoggedOut()) return "settled";
   if (!isFresh) return "unknown";
   const sessionId = getSessionId();
-  // Whoever has signed in since has another session.
-  if (!sessionId || sessionId !== pending.sessionId) return "loggedOut";
+  if (!sessionId) return "loggedOut";
+  const pending = pendingSignOut();
+  // Another tab has found that it won't happen any more.
+  if (!pending) return "signedIn";
+  if (sessionId !== pending.sessionId) return "replaced";
   if (Date.now() - pending.at >= SIGN_OUT_ARRIVES) forgetSignOut();
   return "signedIn";
 }
@@ -311,7 +339,8 @@ let isSettling = false;
 
 /**
  * Finds out how a sign-out ended, for a tab with open entries, which it closes
- * if the user is logged out.
+ * if the user is logged out. If someone has signed in since, that is for the
+ * page to settle on which they did, before it uses any key.
  */
 function followSignOut() {
   following ??= untilSignOutIsKnown().finally(() => (following = null));
@@ -324,9 +353,13 @@ async function untilSignOutIsKnown() {
     await untilReleased(LOGOUT_LOCK);
     if (!pendingSignOut()) break;
     const outcome = await askAboutSignOut();
-    // The user tries again, and that decides.
-    while (isLoggingOut) await sleep(1000);
+    if (isLoggingOut) {
+      // The user tries again, and the answer is about the time before.
+      while (isLoggingOut) await sleep(1000);
+      continue;
+    }
     if (hasLeft || closing) return;
+    if (outcome === "settled") return checkLogout();
     if (outcome === "loggedOut" && pendingSignOut()) {
       noteLogout();
       await closeTab(lastLogout());
@@ -353,7 +386,9 @@ export async function settleSignOut() {
     await untilReleased(LOGOUT_LOCK);
     if (!pendingSignOut()) break;
     const outcome = await askAboutSignOut();
-    if (outcome === "loggedOut") noteLogout({ isPageUnaffected: true });
+    const isOver = outcome === "loggedOut" || outcome === "replaced";
+    // Without the note, the session has only expired.
+    if (isOver && pendingSignOut()) noteLogout({ isPageUnaffected: true });
     if (outcome === "signedIn" && pendingSignOut()) void followSignOut();
     if (outcome !== "unknown") break;
     isWaiting = true;
@@ -364,30 +399,33 @@ export async function settleSignOut() {
   if (isWaiting) store.dispatch(setWaitingForServer(false));
 }
 
+/** Closes this tab if the user is logged out, or finds out whether they are. */
+function checkLogout() {
+  // auth.ts closes this tab, or checkAfterLogout() looks again.
+  if (isLoggingOut || hasLeft) return;
+  if (isLoggedOut()) void closeTab(lastLogout());
+  else if (pendingSignOut() && !isSettling) void followSignOut();
+}
+
 /**
  * Closes this tab's entries when the user logs out in another one, also if this
  * one was frozen then.
  */
 export function watchLogouts() {
   sendHello({ isAnswer: false });
-  const check = () => {
-    if (isLoggingOut || hasLeft) return;
-    if (isLoggedOut()) void closeTab(lastLogout());
-    else if (pendingSignOut() && !isSettling) void followSignOut();
-  };
-  window.addEventListener("storage", check);
+  window.addEventListener("storage", checkLogout);
   window.addEventListener("pageshow", ({ persisted }) => {
     // Back has brought back a page that a logout closed, with its memory.
     if (persisted && hasLeft) return window.location.reload();
     if (persisted) sendHello({ isAnswer: false });
     // A page that is loading settles a pending sign-out itself.
-    if (persisted || isLoggedOut()) check();
+    if (persisted || isLoggedOut()) checkLogout();
   });
   window.addEventListener("pagehide", () =>
     send({ type: "bye", tab: thisTab })
   );
-  document.addEventListener("visibilitychange", check);
-  document.addEventListener("resume", check);
+  document.addEventListener("visibilitychange", checkLogout);
+  document.addEventListener("resume", checkLogout);
 }
 
 /**
@@ -395,7 +433,10 @@ export function watchLogouts() {
  * because it has expired.
  */
 export async function checkForLogout() {
-  if (isLoggingOut) return;
+  if (isLoggingOut) {
+    isSessionOver = true;
+    return;
+  }
   if (isLoggedOut()) await closeTab(lastLogout());
   else if (pendingSignOut()) {
     noteLogout();

@@ -7,6 +7,8 @@ export const logoutFailures: Record<LogoutFailure, string> = {
   // The server may have done it, and only its answer is missing.
   server:
     "The server didn't confirm that you're logged out, so you may still be logged in. Nothing was removed from this device. Please try again.",
+  signedIn:
+    "You couldn't be logged out, so you're still logged in. Nothing was removed from this device. Please try again.",
   passwordChange:
     "You weren't logged out, because your password is being changed. Please try again once that's done.",
   dialog:

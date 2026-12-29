@@ -46,6 +46,10 @@ const mocks = vi.hoisted(() => {
     settleSignOut: step("settle"),
     /** What the server says about the session after a sign-out that failed. */
     askAboutSignOut: vi.fn(async () => "signedIn"),
+    /** The session that the server ends. This tab's can be an older one. */
+    askForSessionId: vi.fn(async (): Promise<string | null> => "session"),
+    /** Another tab has found out that the user is logged out. */
+    isLoggedOut: vi.fn(() => false),
     leavePage: vi.fn(() => void done.push("leave")),
     noteSignOut: vi.fn((_sessionId) => void done.push("note sign-out")),
     forgetSignOut: vi.fn(() => void done.push("forget sign-out")),
@@ -59,6 +63,7 @@ vi.mock("src/services/crypto", () => mocks);
 vi.mock("src/services/logoutTabs", () => mocks);
 vi.mock("src/services/logoutMarker", () => ({
   noteLogout: mocks.noteLogout,
+  isLoggedOut: mocks.isLoggedOut,
   noteSignOut: mocks.noteSignOut,
   forgetSignOut: mocks.forgetSignOut,
   pendingSignOut: () => (mocks.isPending ? { sessionId: "it", at: 0 } : null),
@@ -68,7 +73,7 @@ vi.mock("src/services/logoutMarker", () => ({
 vi.mock("src/services/authClient", () => ({
   authClient: { signOut: mocks.signOut },
   getAccountUser: () => ({ id: "me" }),
-  getSessionId: () => "session",
+  askForSessionId: mocks.askForSessionId,
   getSessionUser: () => mocks.session.user,
 }));
 vi.mock("src/services/passwordChangeRecords", () => ({
@@ -277,7 +282,7 @@ describe("logout", () => {
   ])("keeps everything if the server %s", async (_, fail) => {
     fail();
     await logout();
-    expect(failure()).toBe("server");
+    expect(failure()).toBe("signedIn");
     expectNothingChanged();
 
     // The user can try again.
@@ -332,16 +337,63 @@ describe("logout, while its end isn't known", () => {
 
     // The server may still do it.
     mocks.forgetSignOut.mockClear();
-    for (const outcome of ["signedIn", "unknown"]) {
+    for (const [outcome, told] of [
+      ["signedIn", "signedIn"],
+      ["unknown", "server"],
+    ]) {
       mocks.signOut.mockResolvedValueOnce({ error: { status: 0 } });
       mocks.askAboutSignOut.mockResolvedValueOnce(outcome);
       await logout();
-      expect(failure()).toBe("server");
+      expect(failure()).toBe(told);
     }
     // A proxy says so while the app behind it may go on.
     mocks.signOut.mockResolvedValueOnce({ error: { status: 502 } });
     await logout();
     expect(mocks.forgetSignOut).not.toHaveBeenCalled();
+    expectNothingChanged();
+  });
+});
+
+describe("logout, by what the server says afterwards", () => {
+  const failWith = (outcome: string) => {
+    mocks.signOut.mockResolvedValueOnce({ error: { status: 0 } });
+    mocks.askAboutSignOut.mockResolvedValueOnce(outcome);
+  };
+
+  it("fails if anyone is signed in, also with another session", async () => {
+    failWith("replaced");
+    await logout();
+    expect(failure()).toBe("signedIn");
+    // It's about a session that is gone, and says nothing about this one.
+    expect(mocks.forgetSignOut).toHaveBeenCalled();
+    expectNothingChanged();
+  });
+
+  // runLogout() then closes this tab like any other. The keys may be those of
+  // someone who has signed in since.
+  it.each([
+    ["the answer was lost", () => failWith("settled")],
+    ["the answer came", () => mocks.isLoggedOut.mockReturnValueOnce(true)],
+  ])("isn't a failure if another tab knew first and %s", async (_, set) => {
+    set();
+    await logout();
+    expect(mocks.signOut).toHaveBeenCalledOnce();
+    expect(failure()).toBeUndefined();
+    expectNothingChanged();
+  });
+
+  it("notes the session that the server knows, not this tab's", async () => {
+    mocks.askForSessionId.mockResolvedValueOnce("a newer one");
+    await logout();
+    expect(mocks.noteSignOut).toHaveBeenCalledWith("a newer one");
+  });
+
+  it("doesn't ask for a sign-out if the server can't be reached before", async () => {
+    mocks.askForSessionId.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await logout();
+    expect(failure()).toBe("server");
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.noteSignOut).not.toHaveBeenCalled();
     expectNothingChanged();
   });
 });

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  askForSessionId,
   getAccountUser,
   getSessionUser,
   refreshSession,
@@ -14,11 +15,14 @@ const session = vi.hoisted(() => ({
   nextError: null as Error | null,
   /** The server never answers. */
   hangs: false,
+  /** Asks the server, without changing what this tab believes. */
+  ask: vi.fn(),
 }));
 
 vi.mock("better-auth/react", () => ({
   createAuthClient: () => ({
     useSession: () => session,
+    getSession: session.ask,
     $store: {
       atoms: {
         session: {
@@ -55,6 +59,19 @@ describe("refreshSession", () => {
     session.hangs = false;
     await expect(refreshSession({ timeout: 20 })).resolves.toBe(true);
   });
+});
+
+it("asks the server for the session, which can be newer than this tab's", async () => {
+  session.ask.mockResolvedValueOnce({ data: { session: { id: "new" } } });
+  await expect(askForSessionId({ timeout: 20 })).resolves.toBe("new");
+  expect(session.ask).toHaveBeenCalledWith({ fetchOptions: { timeout: 20 } });
+  session.ask.mockResolvedValueOnce({ data: null, error: null });
+  await expect(askForSessionId({ timeout: 20 })).resolves.toBeNull();
+
+  session.ask.mockResolvedValueOnce({ data: null, error: { status: 0 } });
+  await expect(askForSessionId({ timeout: 20 })).rejects.toThrow();
+  session.ask.mockRejectedValueOnce(new Error("Failed to fetch"));
+  await expect(askForSessionId({ timeout: 20 })).rejects.toThrow();
 });
 
 describe("useSession", () => {

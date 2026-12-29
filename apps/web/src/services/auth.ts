@@ -1,13 +1,14 @@
 import {
+  askForSessionId,
   authClient,
   getAccountUser,
-  getSessionId,
   getSessionUser,
 } from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
 import { cryptoStore, journalStore } from "src/services/localForage";
 import {
   forgetSignOut,
+  isLoggedOut,
   needsCleanup,
   noteCleanedUp,
   noteLogout,
@@ -43,6 +44,7 @@ const loadDatabase = () => import("src/services/sync/database");
 /** How long a logout waits for edits that are on their way to the server. */
 const SYNC_TIME = 3000;
 const SIGN_OUT_TIME = 8000;
+const SESSION_TIME = 5000;
 
 const sleep = (time: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, time));
@@ -140,8 +142,12 @@ async function tryLogout(force: boolean) {
   }
 
   const userId = getAccountUser()?.id;
-  if (!(await endSession())) {
-    store.dispatch(logoutFailed("server"));
+  const outcome = await endSession();
+  // runLogout() closes this tab then, as it does the others. The next page
+  // removes the keys, which may be those of someone who has signed in since.
+  if (outcome === "settled") return;
+  if (outcome !== "loggedOut") {
+    store.dispatch(logoutFailed(outcome));
     return;
   }
   noteLogout();
@@ -245,25 +251,51 @@ async function waitUntilSynced() {
   }
 }
 
-/** Returns false if the user is still signed in, or that can't be told. */
-async function endSession() {
-  // Before the server has done it, because this tab can be closed any time.
-  noteSignOut(getSessionId());
+/**
+ * Asks the server to end the session, and finds out what became of it.
+ *
+ * @returns `loggedOut` if it has ended, and `settled` if another tab knew that
+ *   before this one. Otherwise why it failed.
+ */
+async function endSession(): Promise<
+  "loggedOut" | "settled" | "signedIn" | "server"
+> {
   let isRefused = false;
+  try {
+    // The one that the server will end. This tab may know an older one, or none
+    // if it has expired and the user has signed in again in another tab.
+    const sessionId = await askForSessionId({ timeout: SESSION_TIME });
+    // Before the server has done it, because this tab can be closed any time.
+    noteSignOut(sessionId);
+  } catch {
+    // It hasn't been asked to end anything.
+    return "server";
+  }
   try {
     const { error } = await authClient.signOut({
       fetchOptions: { timeout: SIGN_OUT_TIME },
     });
-    if (!error) return true;
+    if (!error) return isLoggedOut() ? "settled" : "loggedOut";
     // After any other error, the server may still do it.
     isRefused = error.status >= 400 && error.status < 500;
   } catch {
-    // Asked for below.
+    // Only the answer may have been lost.
   }
-  // Only the answer may have been lost.
   const outcome = await askAboutSignOut();
-  if (outcome === "signedIn" && isRefused) forgetSignOut();
-  return outcome === "loggedOut";
+  switch (outcome) {
+    case "loggedOut":
+    case "settled":
+      return outcome;
+    case "signedIn":
+      if (isRefused) forgetSignOut();
+      return "signedIn";
+    case "replaced":
+      // The next page would take it for a logout, and remove the keys.
+      forgetSignOut();
+      return "signedIn";
+    case "unknown":
+      return "server";
+  }
 }
 
 async function clearDevice({

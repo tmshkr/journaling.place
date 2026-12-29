@@ -18,7 +18,12 @@ let storedSalt: string | null;
 const channels: BroadcastChannel[] = [];
 let locks: FakeLocks;
 /** The server's session, which a tab only sees by asking. */
-let server: { sessionId: string | null; isReachable: boolean };
+let server: {
+  sessionId: string | null;
+  isReachable: boolean;
+  /** Called while a tab waits for the answer. */
+  onAsked?: () => void;
+};
 
 let areNewTabsSilent = false;
 
@@ -63,6 +68,7 @@ async function openTab({
   vi.doMock("src/services/authClient", () => ({
     getSessionId: () => sessionId,
     async refreshSession() {
+      server.onAsked?.();
       if (server.isReachable) sessionId = server.sessionId;
       return server.isReachable;
     },
@@ -102,6 +108,10 @@ async function openTab({
         () => new Promise(() => {})
       ),
     settleSignOut: () => inTab(tabs.settleSignOut),
+    runLogout: (task: () => Promise<void>) =>
+      inTab(() => tabs.runLogout(task)),
+    /** Knows the server's session, as after a reload of it. */
+    learnSession: () => void (sessionId = server.sessionId),
     checkForLogout: () => inTab(tabs.checkForLogout),
     fire(type: string, fields = {}) {
       const target = type === "resume" ? document : window;
@@ -274,8 +284,10 @@ it("leaves the tab in which the user logs out alone", async () => {
     await tab.closeOtherTabs([]);
     tab.fire("pageshow");
     await tab.checkForLogout();
+    expect(tab.done).toEqual([]);
+    tab.leavePage();
   });
-  expect(tab.done).toEqual([]);
+  expect(tab.done).toEqual(["forget unsaved", "leave"]);
 });
 
 describe("a tab that doesn't answer", () => {
@@ -461,6 +473,136 @@ describe("a sign-out whose end isn't known", () => {
     await other.checkForLogout();
     await vi.waitFor(() => expect(other.done).toContain("leave"));
     expect(other.needsCleanup()).toBe(true);
+  });
+});
+
+describe("what the server says about a sign-out", () => {
+  it.each([
+    ["signedIn", "session"],
+    ["loggedOut", null],
+    ["replaced", "a new session"],
+  ])("is %s if the session is %s", async (outcome, sessionId) => {
+    const tab = await openTab();
+    tab.noteSignOut("session");
+    server.sessionId = sessionId;
+    expect(await tab.askAboutSignOut()).toBe(outcome);
+  });
+
+  it("is unknown if it doesn't answer", async () => {
+    const tab = await openTab();
+    tab.noteSignOut("session");
+    server = { sessionId: null, isReachable: false };
+    expect(await tab.askAboutSignOut()).toBe("unknown");
+  });
+
+  it("is settled if another tab has found out, reachable or not", async () => {
+    const [tab, other] = [await openTab(), await openTab()];
+    tab.noteSignOut("session");
+    server = { sessionId: null, isReachable: false };
+    other.noteLogout();
+    expect(await tab.askAboutSignOut()).toBe("settled");
+    server.isReachable = true;
+    expect(await tab.askAboutSignOut()).toBe("settled");
+  });
+
+  it("still depends on the session if another tab has dropped the note", async () => {
+    const [tab, other] = [await openTab(), await openTab()];
+    tab.noteSignOut("session");
+    other.forgetSignOut();
+    expect(await tab.askAboutSignOut()).toBe("signedIn");
+    server.sessionId = null;
+    expect(await tab.askAboutSignOut()).toBe("loggedOut");
+  });
+
+  it("doesn't make a page log out whose note was dropped meanwhile", async () => {
+    const [tab, later] = [await openTab(), await openTab()];
+    tab.noteSignOut("session");
+    server.sessionId = null;
+    server.onAsked = tab.forgetSignOut;
+    await later.settleSignOut();
+    expect(later.pendingSignOut()).toBeNull();
+    expect(later.needsCleanup()).toBe(false);
+  });
+
+  it("isn't a logout for an open tab if someone has signed in since", async () => {
+    const [tab, other] = [await openTab(), await openTab()];
+    tab.noteSignOut("session");
+    server.sessionId = "a new session";
+    other.fire("storage");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(other.done).toEqual([]);
+    expect(other.needsCleanup()).toBe(false);
+    // The page that they signed in on decides.
+    expect(other.pendingSignOut()).not.toBeNull();
+  });
+});
+
+describe("what happens while the user logs out in this tab", () => {
+  it("closes it afterwards if another tab knew first", async () => {
+    const [tab, other] = [await openTab(), await openTab()];
+    await tab.runLogout(async () => {
+      tab.noteSignOut("session");
+      server.sessionId = null;
+      other.noteLogout();
+      tab.fire("storage");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(tab.done).toEqual([]);
+    });
+    await vi.waitFor(() => expect(tab.done).toContain("leave"));
+  });
+
+  it("is followed up if the end of its own sign-out isn't known", async () => {
+    const tab = await openTab();
+    await tab.runLogout(async () => tab.noteSignOut("session"));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tab.done).toEqual([]);
+
+    server.sessionId = null;
+    tab.fire("online");
+    await vi.waitFor(() => expect(tab.done).toContain("leave"));
+  });
+
+  it("closes it if its session was found to be over, though the server is gone", async () => {
+    const tab = await openTab();
+    await tab.runLogout(async () => {
+      tab.noteSignOut("session");
+      server.sessionId = null;
+      tab.learnSession();
+      await tab.checkForLogout();
+      expect(tab.done).toEqual([]);
+      server.isReachable = false;
+    });
+    await vi.waitFor(() => expect(tab.done).toContain("leave"));
+  });
+
+  it("doesn't close it if the session has only expired", async () => {
+    const tab = await openTab();
+    await tab.runLogout(async () => {
+      server.sessionId = null;
+      tab.learnSession();
+      await tab.checkForLogout();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tab.done).toEqual([]);
+  });
+
+  it("makes an answer from before a new try worthless", async () => {
+    const tab = await openTab();
+    tab.noteSignOut("session");
+    server.sessionId = null;
+    let end = () => {};
+    // This tab has started to ask when the user tries again.
+    tab.fire("storage");
+    const running = tab.runLogout(
+      () => new Promise<void>((resolve) => (end = resolve))
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(tab.done).toEqual([]);
+    server.sessionId = "session";
+    end();
+    await running;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(tab.done).toEqual([]);
   });
 });
 
