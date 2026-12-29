@@ -1234,6 +1234,37 @@ describe("storage that fails", () => {
     await stop();
   });
 
+  it("sends an entry that is trashed and restored after another can't be noted", async () => {
+    const tab = await openTab();
+    const { firstPull, stop } = tab.sync();
+    await firstPull;
+    const undone = await tab.create("trashed and restored");
+    const unnoted = await tab.create("can't be noted");
+    const other = await tab.create("other");
+    await untilClean(tab.db);
+
+    const storage = failToNote(unnoted);
+    const secondPush = gate();
+    let pushes = 0;
+    tab.connection.beforePushReply = async () => {
+      pushes++;
+      // Keeps RxDB busy after the failure.
+      if (pushes === 1) await tab.edit(other, "edited");
+      if (pushes === 2) await secondPush.wait();
+    };
+    await tab.edit(unnoted, "edited");
+    await secondPush.reached;
+    expect(storage.failures).toBeGreaterThan(0);
+    await tab.trash(undone);
+    await tab.restore(undone);
+    storage.isFull = false;
+    secondPush.open();
+
+    await untilClean(tab.db);
+    expect(server.entries.get(undone)!.status).toBe("ACTIVE");
+    await stop();
+  });
+
   it("tries again soon after it's asked to, but not at once", async () => {
     const tab = await openTab();
     failToNote(await tab.create("first"));

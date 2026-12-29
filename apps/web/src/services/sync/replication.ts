@@ -94,6 +94,8 @@ const stored = (entry: SyncEntry): Stored => ({
 });
 const sentId = ({ id, contentId, status }: SyncEntry) =>
   `${id}:${contentId}:${status}`;
+/** Like sentId, but another one for a change that was undone. */
+const writeId = (entry: SyncEntry) => `${sentId(entry)}:${entry.updatedAt}`;
 
 /**
  * Starts syncing the account's entries. If several tabs do this, one of them
@@ -292,7 +294,8 @@ async function replicate({
   // push. Until RxDB has noted the result of a push, that is Infinity.
   let clock = 0;
   const pushedAt = new Map<string, number>();
-  // The version of each entry that the server has taken last.
+  // The write of each entry that the server has taken last. A change that was
+  // undone has to be sent too, or the entry stays dirty.
   const taken = new Map<string, string>();
 
   const untilEnding = <T>(work: () => Promise<T>) =>
@@ -579,7 +582,7 @@ async function replicate({
       }
       pushedAt.set(id, Infinity);
       // RxDB repeats what it couldn't note, along with what comes after it.
-      if (failure && taken.get(id) === sentId(entry)) continue;
+      if (failure && taken.get(id) === writeId(entry)) continue;
       const refusal = refusals.get(id);
       if (refusal?.server && assumedMasterState?.dirty !== false) {
         conflicts.push(refusal.server);
@@ -622,7 +625,7 @@ async function replicate({
         for (const { entry } of rows) {
           // resolve() still needs the base of one that conflicts.
           if (conflicting.has(entry.id)) continue;
-          taken.set(entry.id, sentId(entry));
+          taken.set(entry.id, writeId(entry));
           await refusals.remove(entry.id);
         }
         return [...givenUp, ...conflicts];
