@@ -16,6 +16,7 @@ import { setModal } from "src/store/modal";
 import { useSetAside } from "src/store/setAside";
 import { ignoreHeldKey } from "src/utils/ignoreHeldKey";
 import { useHasMoreBelow } from "src/utils/useHasMoreBelow";
+import { useMediaQuery } from "src/utils/useMediaQuery";
 import { EarlierPassword } from "./EarlierPassword";
 import { ReviewChoices } from "./ReviewChoices";
 import { ReviewTextPanel } from "./ReviewTextPanel";
@@ -25,6 +26,9 @@ import { reviewText } from "./reviewText";
 // need.
 const loadAccount = () => import("src/services/sync/account");
 const loadReadOnlyEntry = () => import("../ReadOnlyEntry");
+
+// The same as the `sideways` variant in tailwind.config.js.
+const SIDEWAYS = "(max-width: 767.98px) and (max-height: 480px)";
 
 const CHANGED =
   "Something changed since this was shown, so nothing was done. This is how it is now.";
@@ -58,6 +62,8 @@ export function ReviewVersions() {
   const [message, setMessage] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const isSideways = useMediaQuery(SIDEWAYS);
   /** Changes when something else is to be shown, or the dialog is closed. */
   const latestRequest = useRef(0);
 
@@ -96,6 +102,9 @@ export function ReviewVersions() {
   useEffect(() => {
     if (document.activeElement === document.body) title.current?.focus();
   }, [view]);
+
+  // The dialog would focus its first button, which can be one of the pager's.
+  useEffect(() => closeButton.current?.focus(), []);
 
   const close = () => dispatch(setModal({ isVisible: false }));
 
@@ -143,6 +152,43 @@ export function ReviewVersions() {
     }
   }
 
+  // The keys keep both, and the focus, when the phone is turned.
+  const closeIcon = (
+    <button
+      key="close"
+      ref={closeButton}
+      type="button"
+      onClick={close}
+      onKeyDown={ignoreHeldKey}
+      className="-mr-3 -mt-2 grid h-11 w-11 flex-none place-items-center rounded-md text-ink-muted hover:text-ink"
+    >
+      <span className="sr-only">Close</span>
+      <XMarkIcon className="h-6 w-6" aria-hidden="true" />
+    </button>
+  );
+  const pager = versions.length > 1 && position >= 0 && view.name !== "done" && (
+    <div
+      key="pager"
+      className="flex basis-full flex-wrap items-center gap-x-5 text-sm max-md:-my-2 sideways:basis-auto"
+    >
+      <p className="text-ink-muted">
+        {position + 1} of {versions.length}
+      </p>
+      <PagerButton
+        onClick={() => show(versions[position - 1].id)}
+        disabled={position === 0 || isBusy}
+      >
+        Previous
+      </PagerButton>
+      <PagerButton
+        onClick={() => show(versions[position + 1].id)}
+        disabled={position === versions.length - 1 || isBusy}
+      >
+        Next
+      </PagerButton>
+    </div>
+  );
+
   return (
     <div
       data-test="ReviewVersions"
@@ -157,35 +203,8 @@ export function ReviewVersions() {
         >
           Another version
         </Dialog.Title>
-        {/* First, so that it has the focus when the dialog opens. */}
-        <button
-          type="button"
-          onClick={close}
-          onKeyDown={ignoreHeldKey}
-          className="-mr-3 -mt-2 grid h-11 w-11 flex-none place-items-center rounded-md text-ink-muted hover:text-ink sideways:order-1"
-        >
-          <span className="sr-only">Close</span>
-          <XMarkIcon className="h-6 w-6" aria-hidden="true" />
-        </button>
-        {versions.length > 1 && position >= 0 && view.name !== "done" && (
-          <div className="flex basis-full flex-wrap items-center gap-x-5 text-sm max-md:-my-2 sideways:basis-auto">
-            <p className="text-ink-muted">
-              {position + 1} of {versions.length}
-            </p>
-            <PagerButton
-              onClick={() => show(versions[position - 1].id)}
-              disabled={position === 0 || isBusy}
-            >
-              Previous
-            </PagerButton>
-            <PagerButton
-              onClick={() => show(versions[position + 1].id)}
-              disabled={position === versions.length - 1 || isBusy}
-            >
-              Next
-            </PagerButton>
-          </div>
-        )}
+        {/* Tab has to reach them in the order in which they're drawn. */}
+        {isSideways ? [pager, closeIcon] : [closeIcon, pager]}
       </div>
 
       {/* Always there, because screen readers only tell of changes in it. */}

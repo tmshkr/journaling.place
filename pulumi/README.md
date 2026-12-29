@@ -223,10 +223,18 @@ For the first version in which the web app keeps entries on the device
 
 ### Rolling back past local-first sync
 
-The version before it reads everything that the new one has saved, and entries
-that it writes are picked up when you go forward again. Three things don't work
+The version before it can read everything that the new one has saved, and entries
+that it writes are picked up when you go forward again. Four things don't work
 by themselves:
 
+- ⚠️ **A device can miss an edit, and then save over it.** The old version keeps
+  entries on the device, and only asks the server for those with an `updatedAt`
+  since it last did. An edit keeps the time at which it was made, so one that was
+  synced later, such as after a while offline, can be older than that. This only
+  concerns devices that still have those entries, because the new version clears
+  them once it has every entry. To get everything again, the user logs out there
+  and signs in, before editing anything. The old version's "Clear Local Data" does
+  the same, but it's only offered when nothing can be decrypted.
 - **Edits that a device hasn't synced yet** stay on it, encrypted, but the old
   version doesn't show them. They sync once the new version is back and the same
   account opens it on that device.

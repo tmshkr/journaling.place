@@ -1235,7 +1235,6 @@ describe("removeDatabase", () => {
   });
 });
 
-/** Everything in every IndexedDB database, as text. */
 /** Everything in the databases, except in those with the given names. */
 async function dumpIndexedDb({ except }: { except: (string | undefined)[] }) {
   const result = <T>(request: IDBRequest<T>) =>

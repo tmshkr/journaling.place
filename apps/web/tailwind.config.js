@@ -54,7 +54,8 @@ module.exports = {
   },
   plugins: [
     // A small phone that is held sideways. It can't be a screen, because
-    // Tailwind then has no max-md any more.
+    // Tailwind then has no max-md any more. ReviewVersions.tsx has the same
+    // query.
     plugin(({ addVariant }) =>
       addVariant(
         "sideways",
