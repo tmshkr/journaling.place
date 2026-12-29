@@ -58,7 +58,10 @@ export interface ReplicationEvents {
 }
 
 export interface Replication {
-  /** Pulls and pushes now. Changes on either side do this by themselves. */
+  /**
+   * Pulls and pushes now, or soon if storing something has just failed. Changes
+   * on either side do this by themselves.
+   */
   resync(): void;
   /**
    * Resolves once everything on the server is on this device. It never does if
@@ -105,11 +108,13 @@ export function startReplication(
   const stopping = new AbortController();
   const { signal } = stopping;
   const resyncs = new Subject<"RESYNC">();
-  const failing = new Set<Part>();
+  const failing = new Map<Part, unknown>();
   let stoppedByCaller = false;
   let keyIsStale = false;
   /** How often in a row RxDB's replication ended because of a failure. */
   let failures = 0;
+  /** Ends the wait after a failure, though not at once. */
+  let tryAgainSoon = () => {};
 
   let finishFirstPull = () => {};
   const firstPull = new Promise<void>((resolve) => (finishFirstPull = resolve));
@@ -121,7 +126,7 @@ export function startReplication(
 
   function reportFailure(part: Part, error: unknown) {
     if (signal.aborted) return;
-    failing.add(part);
+    failing.set(part, error);
     on.error(error);
   }
 
@@ -170,11 +175,17 @@ export function startReplication(
           },
         });
       } catch (error) {
-        reportFailure("storage", storageError(error));
-        await wait(
-          Math.min(retryTime * 2 ** failures++, MAX_RETRY_TIME),
-          signal
-        );
+        if (!failing.has("storage")) {
+          reportFailure("storage", storageError(error));
+        }
+        const time = Math.min(retryTime * 2 ** failures++, MAX_RETRY_TIME);
+        const soonest = performance.now() + retryTime;
+        const asked = new Promise<void>((resolve) => (tryAgainSoon = resolve));
+        await Promise.race([
+          wait(time, signal),
+          // Not at once, as a bad connection can come back again and again.
+          asked.then(() => wait(soonest - performance.now(), signal)),
+        ]);
       }
     }
     await watching;
@@ -193,7 +204,12 @@ export function startReplication(
   });
 
   return {
-    resync: () => resyncs.next("RESYNC"),
+    resync() {
+      // The caller may take the errors from before to be over.
+      if (failing.has("storage")) on.error(failing.get("storage"));
+      tryAgainSoon();
+      resyncs.next("RESYNC");
+    },
     firstPull,
     stop() {
       stoppedByCaller = true;
@@ -276,6 +292,8 @@ async function replicate({
   // push. Until RxDB has noted the result of a push, that is Infinity.
   let clock = 0;
   const pushedAt = new Map<string, number>();
+  // The version of each entry that the server has taken last.
+  const taken = new Map<string, string>();
 
   const untilEnding = <T>(work: () => Promise<T>) =>
     unlessAborted(signal, work);
@@ -412,7 +430,7 @@ async function replicate({
    * what was pushed, and that would be tried again without waiting longer.
    */
   function noteSynced() {
-    if (!hasPulled || !hasSentAll) return;
+    if (failure || !hasPulled || !hasSentAll) return;
     reportSuccess("storage");
     onSynced();
   }
@@ -450,6 +468,8 @@ async function replicate({
     await mayPull;
 
     for (;;) {
+      // RxDB would skip an entry that it couldn't note as pushed.
+      if (failure) return { documents: [], checkpoint };
       const startedAt = ++clock;
       const page = await fetchPage(checkpoint?.seq ?? 0, pageSize);
       // The page may have an entry as it was just pushed. RxDB would skip it,
@@ -558,6 +578,8 @@ async function replicate({
         continue;
       }
       pushedAt.set(id, Infinity);
+      // RxDB repeats what it couldn't note, along with what comes after it.
+      if (failure && taken.get(id) === sentId(entry)) continue;
       const refusal = refusals.get(id);
       if (refusal?.server && assumedMasterState?.dirty !== false) {
         conflicts.push(refusal.server);
@@ -599,7 +621,9 @@ async function replicate({
         const conflicting = new Set(conflicts.map(({ id }) => id));
         for (const { entry } of rows) {
           // resolve() still needs the base of one that conflicts.
-          if (!conflicting.has(entry.id)) await refusals.remove(entry.id);
+          if (conflicting.has(entry.id)) continue;
+          taken.set(entry.id, sentId(entry));
+          await refusals.remove(entry.id);
         }
         return [...givenUp, ...conflicts];
       } catch (error) {
@@ -717,7 +741,9 @@ async function replicate({
         documents: [],
         checkpoint,
       })),
-      stream$: resyncs,
+      // After a failure they would keep RxDB from ever being idle. The next
+      // start pulls anyway.
+      stream$: resyncs.pipe(filter(() => !failure)),
     },
     push: {
       batchSize: PUSH_ROWS,
@@ -743,13 +769,13 @@ async function replicate({
     // couldn't note is itself followed by one, as the server says that something
     // changed, so it would push over and over. A new start waits longer each
     // time, and misses nothing: it looks for changes on both sides.
-    fail(error);
+    failOnceSent(error);
   });
   replication.received$.subscribe(({ id }) => {
     track(forgetSentVersions(id)).catch(() => {});
   });
 
-  /** Resolves when RxDB has noted the results of every push so far. */
+  /** Resolves when RxDB has nothing left to push, nor to note about it. */
   function pushesAreNoted() {
     const { up } = replication.internalReplicationState!.events.active;
     return firstValueFrom(up.pipe(filter((isActive) => !isActive)));
@@ -774,7 +800,7 @@ async function replicate({
     const internal = replication.internalReplicationState;
     // It was canceled first.
     if (!internal) return;
-    watchQueues(internal, fail);
+    watchQueues(internal, { onFailure: fail, onLostCheckpoint: failOnceSent });
     const { active } = internal.events;
     active.up.subscribe((isActive) => {
       if (isActive) {
@@ -802,9 +828,28 @@ async function replicate({
     });
   }
 
-  /** Ends this because of a failure that RxDB doesn't recover from. */
+  function noteFailure(error: unknown) {
+    if (failure || signal.aborted) return;
+    failure = { error };
+    reportFailure("storage", storageError(error));
+  }
+
+  /**
+   * Ends this because of a failure, once RxDB has sent the other edits too. Each
+   * start would otherwise only get as far as the same one. It doesn't wait for
+   * ever, because the device can be offline.
+   */
+  function failOnceSent(error: unknown) {
+    if (failure || signal.aborted) return;
+    noteFailure(error);
+    Promise.race([pushesAreNoted(), wait(MAX_RETRY_TIME, signal)]).then(() =>
+      fail(error)
+    );
+  }
+
+  /** Ends this at once because of a failure that RxDB doesn't recover from. */
   function fail(error: unknown) {
-    if (!signal.aborted) failure = { error };
+    noteFailure(error);
     ending.abort();
     // Or RxDB goes on as if there were no checkpoint.
     cancelNow();
@@ -862,18 +907,23 @@ async function replicate({
 }
 
 /**
- * Calls `onFailure` when reading or writing something fails that RxDB does in
- * one of its queues. RxDB doesn't handle that: the queue would stay rejected,
- * and nothing be synced any more, without an error. This keeps each queue from
- * rejecting, so `onFailure` has to end the replication.
+ * Calls a handler when reading or writing something fails that RxDB does in one
+ * of its queues. RxDB doesn't handle that: the queue would stay rejected, and
+ * nothing be synced any more, without an error. This keeps each queue from
+ * rejecting, so the handlers have to end the replication. After a lost
+ * checkpoint RxDB goes on as if there were none.
  */
 function watchQueues(
   state: RxStorageInstanceReplicationState<any>,
-  onFailure: (error: unknown) => void
+  handlers: Record<
+    "onFailure" | "onLostCheckpoint",
+    (error: unknown) => void
+  >
 ) {
   function watch<Name extends string>(
     queues: Record<Name, Promise<any>>,
-    name: Name
+    name: Name,
+    onFailure: (error: unknown) => void
   ) {
     let queue = queues[name].catch(onFailure);
     // RxDB assigns a new promise for each task that it adds.
@@ -882,9 +932,14 @@ function watchQueues(
       set: (next: Promise<any>) => (queue = next.catch(onFailure)),
     });
   }
-  watch(state.streamQueue, "up");
-  watch(state.streamQueue, "down");
-  watch(state as { checkpointQueue: Promise<any> }, "checkpointQueue");
+  const { onFailure, onLostCheckpoint } = handlers;
+  watch(state.streamQueue, "up", onFailure);
+  watch(state.streamQueue, "down", onFailure);
+  watch(
+    state as { checkpointQueue: Promise<any> },
+    "checkpointQueue",
+    onLostCheckpoint
+  );
 }
 
 /** Does some work, but waits for it no longer than until the signal aborts. */

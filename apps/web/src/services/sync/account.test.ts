@@ -63,6 +63,10 @@ import {
   writtenElsewhere,
 } from "./testSetup";
 
+// Some look through the databases of every test before them, which can take
+// seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   unlockAgain: vi.fn(),
@@ -175,6 +179,36 @@ describe("an open account", () => {
     await until(() => expect(texts()).toEqual(["changed", "two"]));
     deleteElsewhere(id);
     await until(() => expect(texts()).toEqual(["two"]));
+  });
+
+  // As a password change does, which waits until everything is synced.
+  it("syncs now if it's started while it is syncing", async () => {
+    await startAccount(userId);
+    await untilLoaded();
+    await until(() => expect(status()).toBe("succeeded"));
+    const pulled = vi.fn();
+    connection.beforePull = pulled;
+    await startAccount(userId);
+    await until(() => expect(pulled).toHaveBeenCalled());
+  });
+
+  it("goes on showing after a reconnect that the storage fails", async () => {
+    await startAccount(userId);
+    await untilLoaded();
+    const { bulkWrite } = RxStorageInstanceDexie.prototype;
+    vi.spyOn(RxStorageInstanceDexie.prototype, "bulkWrite").mockImplementation(
+      function (this: any, rows, context) {
+        return context === "replication-up-write-meta"
+          ? Promise.reject(new DOMException("Full", "QuotaExceededError"))
+          : bulkWrite.call(this, rows, context);
+      }
+    );
+    await write("no room to note it");
+    await until(() => expect(status()).toBe("failed"));
+    setConnected(false);
+    setConnected(true);
+    expect(status()).toBe("failed");
+    vi.mocked(RxStorageInstanceDexie.prototype.bulkWrite).mockRestore();
   });
 
   it("clears the old cache once everything is on this device, and not before", async () => {

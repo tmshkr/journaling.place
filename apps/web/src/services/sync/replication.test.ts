@@ -1135,12 +1135,13 @@ describe("storage that fails", () => {
       return true;
     });
     const timeouts = vi.spyOn(globalThis, "setTimeout");
+    server.pushes = [];
     await tab.edit(id, "edited");
-    await until(() => expect(failures).toBe(6));
+    // One for each start, though RxDB can try to note it more than once.
+    await until(() => expect(server.pushes).toHaveLength(6));
     const waits = timeouts.mock.calls.map(([, time]) => time!);
     const longer = [20, 40, 80, 160];
     expect(waits.filter((time) => longer.includes(time))).toEqual(longer);
-    expect(server.pushes).toHaveLength(6);
     expect(tab.on.error).toHaveBeenCalledWith(reported);
     expect(tab.on.error).not.toHaveBeenCalledWith(null);
 
@@ -1156,13 +1157,119 @@ describe("storage that fails", () => {
     expect(await setAsideTexts(tab.db)).toEqual([]);
     // From now on a failure is the first one again.
     timeouts.mockClear();
+    failures = 0;
     isFull = true;
     await tab.edit(id, "again");
-    await until(() => expect(failures).toBeGreaterThan(6));
+    await until(() => expect(failures).toBeGreaterThan(0));
     isFull = false;
     await untilClean(tab.db);
     const again = timeouts.mock.calls.map(([, time]) => time!);
     expect(again.filter((time) => [320, 640].includes(time))).toEqual([]);
+  });
+
+  /** Makes noting that these entries were pushed fail, and counts how often. */
+  function failToNote(...ids: string[]) {
+    const state = { isFull: true, failures: 0 };
+    failStorage("bulkWrite", (_collection, rows, context) => {
+      if (!state.isFull || context !== "replication-up-write-meta") return false;
+      const names = rows.map(({ document }: any) => document.itemId);
+      if (!ids.some((id) => names.includes(id))) return false;
+      state.failures++;
+      return true;
+    });
+    return state;
+  }
+
+  it("sends every edit though some can't be noted", async () => {
+    const tab = await openTab();
+    const all: string[] = [];
+    for (let i = 0; i < 65; i++) all.push(await tab.create(`entry ${i}`));
+    const storage = failToNote(all[3], all[50]);
+    const { stop } = tab.sync();
+    await until(() => expect(server.entries.size).toBe(65));
+    await until(() => expect(storage.failures).toBeGreaterThan(5));
+    expect(tab.on.error).not.toHaveBeenCalledWith(null);
+
+    storage.isFull = false;
+    await untilClean(tab.db);
+    await until(() => expect(tab.on.error).toHaveBeenLastCalledWith(null));
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+    await stop();
+  });
+
+  it("sends every edit though it can't store how far it has come", async () => {
+    const tab = await openTab();
+    for (let i = 0; i < 65; i++) await tab.create(`entry ${i}`);
+    let isFull = true;
+    failStorage(
+      "bulkWrite",
+      (_collection, _rows, context) =>
+        isFull && context === "replication-set-checkpoint"
+    );
+    const { stop } = tab.sync();
+    await until(() => expect(server.entries.size).toBe(65));
+    expect(server.pushes.flat()).toHaveLength(65);
+    expect(tab.on.error).not.toHaveBeenCalledWith(null);
+
+    isFull = false;
+    await untilClean(tab.db);
+    await until(() => expect(tab.on.error).toHaveBeenLastCalledWith(null));
+    await stop();
+  });
+
+  it("sends edits that are made while one can't be noted", async () => {
+    const tab = await openTab();
+    const storage = failToNote(await tab.create("first"));
+    const { stop } = tab.sync();
+    for (let i = 0; i < 30; i++) {
+      await tab.create(`entry ${i}`);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await until(() => expect(server.entries.size).toBe(31));
+    expect(tab.on.error).not.toHaveBeenCalledWith(null);
+
+    storage.isFull = false;
+    await untilClean(tab.db);
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+    await stop();
+  });
+
+  it("tries again soon after it's asked to, but not at once", async () => {
+    const tab = await openTab();
+    failToNote(await tab.create("first"));
+    const replication = startReplication(
+      tab.db,
+      server.connect(tab.connection),
+      tab.on,
+      { retryTime: 400 }
+    );
+    // After waiting for 400 and 800 ms, it waits for 1600 ms.
+    await until(() => expect(tab.on.error).toHaveBeenCalledTimes(3));
+    const pushes = server.pushes.length;
+    const askedAt = performance.now();
+    const asking = setInterval(replication.resync, 20);
+    await until(() => expect(server.pushes.length).toBeGreaterThan(pushes));
+    clearInterval(asking);
+    const waited = performance.now() - askedAt;
+    expect(waited).toBeGreaterThan(300);
+    expect(waited).toBeLessThan(1400);
+    await replication.stop();
+  });
+
+  it("says again that the storage fails when it's asked to sync", async () => {
+    const tab = await openTab();
+    failToNote(await tab.create("first"));
+    const replication = startReplication(
+      tab.db,
+      server.connect(tab.connection),
+      tab.on,
+      { retryTime: 5000 }
+    );
+    await until(() => expect(tab.on.error).toHaveBeenCalledWith(reported));
+    tab.on.error.mockClear();
+    replication.resync();
+    expect(tab.on.error.mock.calls).toEqual([[reported]]);
+    await replication.stop();
   });
 
   it("still sends edits while it can't store what it pulls", async () => {

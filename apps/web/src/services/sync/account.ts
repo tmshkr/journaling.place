@@ -603,7 +603,7 @@ async function openAccount(userId: string) {
   function startSyncing() {
     // Also in a tab that isn't the one that syncs, and never stopped.
     resume();
-    if (replication) return;
+    if (replication) return replication.resync();
 
     const started = startReplication(db, rpc.sync, {
       staleKey() {
