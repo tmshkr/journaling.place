@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@headlessui/react";
-import { useSession } from "src/services/authClient";
+import { getSessionUser, useSession } from "src/services/authClient";
 import { createKey, unlockAgain } from "src/services/crypto";
 import { useForm } from "react-hook-form";
 import { useAppSelector } from "src/store";
@@ -35,6 +35,39 @@ export function PasswordInput() {
     passwordInputState === PasswordInputState.ConfirmPassword;
   const hasErrors = Object.keys(errors).length > 0;
 
+  function showError(error: Error) {
+    // Another device can have created a password meanwhile.
+    const hasPassword = !isConfirming || !!getSessionUser()?.salt;
+    if (!hasPassword) {
+      console.error("Unable to create the password", error?.name);
+      setError("confirm_password", {
+        message: "Your password couldn't be saved. Please try again.",
+      });
+      return;
+    }
+
+    const isWrong = error.message === "Decryption failed";
+    if (isConfirming) {
+      setPasswordInputState(PasswordInputState.EnterPassword);
+      setValue("password", "");
+    }
+    const incorrect = isConfirming
+      ? "Your account already has another password. Please enter that one."
+      : "Incorrect password.";
+    setError("password", {
+      message: isWrong
+        ? incorrect
+        : "Your password couldn't be checked. Please try again.",
+    });
+    if (isWrong) {
+      setFocus("password");
+    } else {
+      console.error("Unable to check the password", error?.name);
+      // It may have been changed again since this dialog opened.
+      unlockAgain().catch(() => {});
+    }
+  }
+
   const onSubmit = async (values) => {
     const { password, confirm_password } = values;
 
@@ -52,24 +85,10 @@ export function PasswordInput() {
           setFocus("confirm_password");
           return;
         }
-        await createKey(password);
+        await createKey(password).catch(showError);
         break;
       case PasswordInputState.EnterPassword:
-        await createKey(password).catch((err) => {
-          if (err.message === "Decryption failed") {
-            setError("password", {
-              message: "Incorrect password.",
-            });
-            setFocus("password");
-          } else {
-            console.error("Unable to check the password", err?.name);
-            setError("password", {
-              message: "Your password couldn't be checked. Please try again.",
-            });
-            // It may have been changed again since this dialog opened.
-            unlockAgain().catch(() => {});
-          }
-        });
+        await createKey(password).catch(showError);
         break;
       default:
         throw new Error("Invalid password input state.");

@@ -11,11 +11,19 @@ import { numberEntries } from "./numbering.ts";
 
 // The documents as Prisma stores them, for writes with the driver. Fields that
 // are optional here but not in the schema may be missing from older documents.
+export interface KeyCheckDocument {
+  salt: Binary;
+  ciphertext: Binary;
+  iv: Binary;
+}
+
 export interface UserDocument {
   _id: ObjectId;
   email: string;
   emailNotifications?: string[];
   salt?: Binary | null;
+  /** Only counts if its salt is the user's. */
+  keyCheck?: KeyCheckDocument | null;
   syncSeq?: number;
   legacyWritesBlocked?: boolean;
   createdAt: Date;

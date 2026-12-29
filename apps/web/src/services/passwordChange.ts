@@ -8,6 +8,7 @@ import type { SyncEntry } from "common/sync/schemas.ts";
 import { getSessionUser } from "src/services/authClient";
 import * as cipher from "src/services/cipher";
 import { setKey, testPassword, unlockAgain } from "src/services/crypto";
+import { createKeyCheck } from "src/services/keyCheck";
 import {
   addPendingKey,
   currentSalt,
@@ -317,6 +318,7 @@ async function replacePassword({ change, newKey, show }: ReplaceOptions) {
       await rpc.sync.changePassword({
         salt: from,
         newSalt,
+        keyCheck: await createKeyCheck(newKey),
         checkpoint,
         entries: reencrypted,
       });

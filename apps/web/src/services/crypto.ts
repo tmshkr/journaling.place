@@ -7,6 +7,7 @@ import {
   setWaitingForServer,
 } from "src/store/network";
 import * as cipher from "src/services/cipher";
+import { canDecrypt, createKeyCheck } from "src/services/keyCheck";
 import {
   adoptKeyFor,
   forgetKeys,
@@ -31,12 +32,12 @@ import {
 } from "src/services/passwordChangeRecords";
 import { closeRpc, rpc, resetRpc } from "src/services/rpc";
 import { getServerSalt } from "src/services/serverSalt";
-import { toArrayBuffer } from "src/utils/buffer";
 import { waitOrOnline } from "src/utils/waitOrOnline";
 import { clearJournals } from "src/services/journal";
 import { setOpenFailed } from "src/services/sync/ready";
 import { waitForSaves } from "src/services/unsaved";
 import { getAccountUser, getSessionUser } from "src/services/authClient";
+import type { SessionUser } from "src/types";
 
 // It brings RxDB along, which a visitor who isn't signed in doesn't need.
 const loadAccount = () => import("src/services/sync/account");
@@ -340,20 +341,39 @@ function lookForKeyOnFocus({
 
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
+/** Text encrypted with some key, in base64. */
+type Encrypted = { ciphertext: string; iv: string };
+
+/**
+ * Whether a key is the one for the user's salt. If the account has a key check,
+ * that alone decides, because an entry can be damaged, or there may be none.
+ *
+ * @throws If that can't be told, which doesn't mean that the password is wrong.
+ */
+async function isRightKey(key: CryptoKey, salt: string) {
+  // Always from the server, with the salt that it's for, because the session
+  // can be older than a password change.
+  const current = await rpc.sync.getKeyCheck();
+  if (current.salt !== salt) throw new Error("The salt has changed");
+  return current.keyCheck
+    ? canDecrypt(key, current.keyCheck)
+    : decryptsAnyEntry(key, salt);
+}
+
 /**
  * Whether a key decrypts any of the user's most recent entries, on the server
  * or on this device, which may have some that never synced. One is enough,
  * because a single damaged or stale entry shouldn't reject the password. If
  * there are no entries, any key is right.
+ *
+ * This is for accounts without a key check, and can't be removed: one from
+ * before there were any only gets it from a device that can read every entry
+ * (`addMissingKeyCheck` in `sync/account.ts`), which may never happen.
  */
-async function isRightKey(key: CryptoKey, salt: string) {
-  const decryptsAny = async (samples: { ciphertext: string; iv: string }[]) => {
-    for (const { ciphertext, iv } of samples) {
-      const encrypted = toArrayBuffer(Buffer.from(ciphertext, "base64"));
-      const isRight = await decrypt(encrypted, Buffer.from(iv, "base64"), key)
-        .then(() => true)
-        .catch(() => false);
-      if (isRight) return true;
+async function decryptsAnyEntry(key: CryptoKey, salt: string) {
+  const decryptsAny = async (samples: Encrypted[]) => {
+    for (const sample of samples) {
+      if (await canDecrypt(key, sample)) return true;
     }
     return false;
   };
@@ -373,30 +393,62 @@ async function isRightKey(key: CryptoKey, salt: string) {
 /** Bytes from the server, in base64. */
 const textOf = ({ data }: { data: number[] }) => toBase64(new Uint8Array(data));
 
+type NewKey = { key: CryptoKey; salt: Uint8Array };
+
+/**
+ * Derives the key for the password of an account that has one.
+ *
+ * @throws "Decryption failed" if it's the wrong password.
+ */
+async function deriveRightKey(
+  password: string,
+  salt: NonNullable<SessionUser["salt"]>
+): Promise<NewKey> {
+  const saltBytes = new Uint8Array(salt.data);
+  const key = await cipher.deriveKey(password, saltBytes);
+  if (!(await isRightKey(key, toBase64(saltBytes)))) {
+    throw new Error("Decryption failed");
+  }
+  return { key, salt: saltBytes };
+}
+
+/** Makes a salt for a new account, and saves it with the check of its key. */
+async function createFirstKey(password: string): Promise<NewKey> {
+  const salt = window.crypto.getRandomValues(new Uint8Array(16));
+  const key = await cipher.deriveKey(password, salt);
+  await rpc.user.setSalt({
+    salt: Buffer.from(salt).toJSON(),
+    keyCheck: await createKeyCheck(key),
+  });
+  return { key, salt };
+}
+
+/**
+ * Makes the password's key the current one and opens the entries. A new account
+ * gets this password, unless another device has created one meanwhile.
+ *
+ * @throws "Decryption failed" if the account has another password. After any
+ *   other error, it isn't known whether the password is right.
+ */
 export async function createKey(password: string) {
   const user = getSessionUser();
   if (!user) {
     throw new Error("No user session available");
   }
 
-  const salt = user.salt
-    ? new Uint8Array(user.salt.data)
-    : window.crypto.getRandomValues(new Uint8Array(16));
+  const { key, salt } = user.salt
+    ? await deriveRightKey(password, user.salt)
+    : await createFirstKey(password).catch(async (error) => {
+        // Another device may have been first, or only the answer was lost. Then
+        // the account has a salt, and this password has to be the one for it.
+        await refreshServerSalt();
+        const current = getSessionUser();
+        if (current?.id !== user.id || !current.salt) throw error;
+        return deriveRightKey(password, current.salt);
+      });
 
-  const key = await cipher.deriveKey(password, salt);
-
-  if (user.salt) {
-    if (!(await isRightKey(key, toBase64(salt)))) {
-      throw new Error("Decryption failed");
-    }
-  } else {
-    // It's a new account, so persist salt to DB
-    await rpc.user.setSalt({
-      salt: Buffer.from(salt).toJSON(),
-    });
-  }
-
-  // Persist key and salt to IndexedDB
+  // Persist key and salt to IndexedDB. The server has the salt by now, so if
+  // this is interrupted, the same password is asked for again.
   await saveKey(key, salt);
 
   await updateSession();

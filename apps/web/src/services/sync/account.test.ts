@@ -1,4 +1,5 @@
 import "fake-indexeddb/auto";
+import type { SyncEntry } from "common/sync/schemas.ts";
 import { ORPCError } from "@orpc/client";
 import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +8,8 @@ import {
   getUndecryptableJournals,
   journalIndex,
 } from "../journal";
+import { deriveKey, encrypt } from "../cipher";
+import { canDecrypt, createKeyCheck } from "../keyCheck";
 import * as keyring from "../keyring";
 import {
   countPendingEdits,
@@ -33,9 +36,11 @@ import { type Connection, FakeServer } from "./fakeServer";
 import { cryptoItems } from "./memoryStorage";
 import { setAside } from "./setAside";
 import {
+  base64,
   changePasswordElsewhere,
   deleteElsewhere,
   editElsewhere,
+  gate,
   key,
   makeCurrent,
   newId,
@@ -142,6 +147,8 @@ beforeEach(() => {
     pull: call("pull"),
     push: call("push"),
     changes: call("changes"),
+    getKeyCheck: call("getKeyCheck"),
+    addKeyCheck: call("addKeyCheck"),
   };
 });
 
@@ -410,6 +417,106 @@ describe("the key", () => {
     await changePasswordElsewhere(await newKey("new password"));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(mocks.unlockAgain).not.toHaveBeenCalled();
+  });
+});
+
+describe("the key check of an account from before there were any", () => {
+  /** Opens the account, and waits until it's done with what it checks then. */
+  async function open() {
+    await startAccount(userId);
+    await until(() => expect(status()).toBe("succeeded"));
+    await until(() => expect(mocks.journalStore.clear).toHaveBeenCalled());
+  }
+  const untilAdded = () =>
+    until(() => expect(server.keyCheck).not.toBeNull());
+  /** Long enough for one to be added, if that was going to happen. */
+  const waitForNone = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(server.keyCheck).toBeNull();
+  };
+  /** An entry with the account's salt, but another password's key. */
+  async function withOtherKey(): Promise<Partial<SyncEntry>> {
+    const other = await deriveKey("another password", key.saltBytes);
+    const { ciphertext, iv } = await encrypt("theirs", other);
+    return { ciphertext: base64(ciphertext), iv: base64(iv) };
+  }
+
+  it("is added once this device has read every entry", async () => {
+    await onServer("one", "two");
+    await open();
+    await untilAdded();
+    expect(await canDecrypt(key.key, server.keyCheck!)).toBe(true);
+  });
+
+  it("is added for an account without entries too", async () => {
+    await open();
+    await untilAdded();
+  });
+
+  it("isn't added before all the entries are here", async () => {
+    await onServer("one");
+    const opened = gate();
+    connection.beforePull = () => opened.wait();
+    await startAccount(userId);
+    await opened.reached;
+    await waitForNone();
+    opened.open();
+    await untilAdded();
+  });
+
+  it("isn't added if an entry has another key, which it would shut out", async () => {
+    await onServer("one");
+    server.write(await writtenElsewhere("theirs", await withOtherKey()));
+    await open();
+    await waitForNone();
+  });
+
+  it("isn't added if a version that was set aside has another key", async () => {
+    const version = await writtenElsewhere("theirs", await withOtherKey());
+    const db = await database.openDatabase(userId);
+    await setAside(db, { ...version, dirty: true }, "edited");
+    await db.close();
+    await open();
+    await waitForNone();
+  });
+
+  // The server may have another text for it, which isn't here.
+  it("waits until every edit is synced", async () => {
+    const [pulling, pushing] = [gate(), gate()];
+    connection.beforePull = () => pulling.wait();
+    connection.beforePushReply = () => pushing.wait();
+    await startAccount(userId);
+    await write("not synced yet");
+    pulling.open();
+    await untilLoaded();
+    await pushing.reached;
+    await waitForNone();
+    pushing.open();
+    await untilAdded();
+  });
+
+  it("stays the one that is there", async () => {
+    const other = await deriveKey("another password", key.saltBytes);
+    const first = await createKeyCheck(other);
+    server.keyCheck = first;
+    await open();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(server.keyCheck).toEqual(first);
+  });
+
+  it("is never made for another account that the connection has by now", async () => {
+    const others = new FakeServer((await newKey("another password")).salt);
+    const { getKeyCheck } = mocks.rpc.sync as any;
+    (mocks.rpc.sync as any).getKeyCheck = async (...args) => {
+      const answer = await getKeyCheck(...args);
+      reached = others;
+      return answer;
+    };
+    await open();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(reached).toBe(others);
+    expect(others.keyCheck).toBeNull();
+    expect(server.keyCheck).toBeNull();
   });
 });
 

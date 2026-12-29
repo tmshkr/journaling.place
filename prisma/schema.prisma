@@ -28,6 +28,9 @@ model User {
   emailVerified   DateTime?
 
   salt Bytes?
+  // Tells whether a password is right. It may be missing, and only counts if
+  // its salt is the user's: older code replaces the salt without it.
+  keyCheck KeyCheck?
 
   // The number of the user's latest journal write. Only userWrite changes it.
   syncSeq             Int     @default(0)
@@ -41,6 +44,14 @@ model User {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
+}
+
+// A fixed text, encrypted with the user's key.
+type KeyCheck {
+  // The salt that the key was made with.
+  salt       Bytes
+  ciphertext Bytes
+  iv         Bytes
 }
 
 enum NotificationTopic {

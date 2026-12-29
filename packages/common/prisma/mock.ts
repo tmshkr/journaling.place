@@ -39,6 +39,7 @@ prismaMock.user.create.mockImplementation((args): any => {
     isEmailVerified: true,
     emailVerified: null,
     salt: null,
+    keyCheck: null,
     syncSeq: 0,
     legacyWritesBlocked: false,
     email: data!.email,

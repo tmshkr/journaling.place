@@ -57,6 +57,8 @@ export const updatePassword = authorizedProcedure
                 salt: new Binary(Buffer.from(salt.data)),
                 updatedAt: new Date(),
               },
+              // It was made with the old key, and this client sends no new one.
+              $unset: { keyCheck: "" },
             },
             { session }
           );

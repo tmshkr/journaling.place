@@ -4,6 +4,8 @@ import { createRouterClient, eventIterator, ORPCError, os } from "@orpc/server";
 import {
   base64Schema,
   changePasswordSchema,
+  type KeyCheck,
+  keyCheckSchema,
   MAX_CIPHERTEXT_BYTES,
   pushRowSchema,
   type PushRow,
@@ -44,6 +46,8 @@ export class FakeServer {
   pushes: string[][] = [];
   /** Every row that was pushed, as it was sent. */
   received: PushRow[] = [];
+  /** The check of the current salt's key, if the account has one. */
+  keyCheck: KeyCheck | null = null;
   private seq = 0;
   private watchers = new Set<() => void>();
 
@@ -93,6 +97,7 @@ export class FakeServer {
     } while (seq !== this.seq);
     changed.forEach((entry) => this.write(entry));
     this.salt = newSalt;
+    this.keyCheck = null;
     this.signal();
   }
 
@@ -147,6 +152,20 @@ export class FakeServer {
           await connection.beforeChangeReply?.();
           return result;
         }),
+      getKeyCheck: os.handler(() => {
+        online();
+        return { salt: this.salt, keyCheck: this.keyCheck };
+      }),
+      addKeyCheck: os
+        .input(z.object({ salt: base64Schema, keyCheck: keyCheckSchema }))
+        .handler(({ input }) => {
+          online();
+          if (input.salt !== this.salt) {
+            throw new ORPCError("CONFLICT", { data: { reason: "STALE_KEY" } });
+          }
+          this.keyCheck ??= input.keyCheck;
+          return { salt: this.salt, keyCheck: this.keyCheck };
+        }),
       changes: os
         .output(eventIterator(z.literal("changed")))
         .handler(({ signal }) => {
@@ -197,6 +216,7 @@ export class FakeServer {
       throw new ORPCError("BAD_REQUEST");
     }
     this.salt = newSalt;
+    this.keyCheck = input.keyCheck;
     sent.forEach((text, id) =>
       this.write({ ...this.entries.get(id)!, ...text, salt: newSalt })
     );

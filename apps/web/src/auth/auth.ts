@@ -3,10 +3,10 @@ import { customSession, magicLink } from "better-auth/plugins";
 import { sharedAuthOptions } from "common/auth/options";
 import { sendWelcomeEmail } from "mailer";
 import { prisma } from "src/lib/prisma";
-import { SessionUser } from "src/types";
 import { magicLinkStorage, refuseOtherAccount } from "./otherAccount";
 import { rateLimit } from "./rateLimit";
 import { sendMagicLink } from "./sendMagicLink";
+import { toSessionUser } from "./toSessionUser";
 
 const DAY = 24 * 60 * 60;
 
@@ -44,14 +44,10 @@ export const auth = betterAuth({
     // Adds the fields Better Auth doesn't know about. They are read from the
     // database every time, so a new salt shows up right away.
     customSession(async ({ session }) => {
-      const { salt, ...user } = await prisma.user.findUniqueOrThrow({
+      const user = await prisma.user.findUniqueOrThrow({
         where: { id: session.userId },
       });
-      const sessionUser: SessionUser = {
-        ...user,
-        salt: salt && { type: "Buffer", data: Array.from(salt) },
-      };
-      return { session, user: sessionUser };
+      return { session, user: toSessionUser(user) };
     }),
   ],
 });

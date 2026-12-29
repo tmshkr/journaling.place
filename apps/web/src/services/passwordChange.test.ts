@@ -4,6 +4,7 @@ import "fake-indexeddb/auto";
 import { ORPCError } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createObjectId } from "../utils/objectId";
+import { deriveKey } from "./cipher";
 import * as journal from "./crypto";
 import { getJournalCache } from "./journal";
 import {
@@ -12,6 +13,7 @@ import {
   passwordChangeState,
 } from "./passwordChangeRecords";
 import { saltText } from "./serverSalt";
+import { canDecrypt } from "./keyCheck";
 import * as keyring from "./keyring";
 import passwordChange, { passwordNotices } from "../store/passwordChange";
 import { changePassword, UntoldRefusalError } from "./passwordChange";
@@ -187,6 +189,8 @@ beforeEach(async () => {
       changes.push(input.newSalt);
       return api().changePassword(input);
     },
+    getKeyCheck: () => api().getKeyCheck(),
+    addKeyCheck: (input) => api().addKeyCheck(input),
   };
   const { openDatabase } = database;
   vi.spyOn(database, "openDatabase").mockImplementation(async (id) => {
@@ -234,6 +238,16 @@ describe("changePassword", () => {
       contentIds
     );
     expect(passwordIsAskedFor()).toBe(false);
+  });
+
+  it("has the server check passwords against the new one", async () => {
+    await open("text");
+    await change();
+    const salt = new Uint8Array(Buffer.from(server.salt!, "base64"));
+    const isRight = async (password: string) =>
+      canDecrypt(await deriveKey(password, salt), server.keyCheck!);
+    expect(await isRight("new password")).toBe(true);
+    expect(await isRight("password")).toBe(false);
   });
 
   it("tells how far it is, and that the password was changed", async () => {

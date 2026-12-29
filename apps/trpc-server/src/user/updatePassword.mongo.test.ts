@@ -119,6 +119,25 @@ describe("updatePassword", () => {
     expect((await find(active._id)).iv).toEqual(new Binary(Buffer.from("iv")));
   });
 
+  // This client doesn't know about the check, so it can't send a new one.
+  it("removes the check of the old password", async () => {
+    const { user, active, trashed } = await account();
+    const keyCheck = {
+      salt: oldSalt,
+      ciphertext: new Binary(Buffer.alloc(32, 3)),
+      iv: new Binary(Buffer.alloc(12, 3)),
+    };
+    await users.updateOne({ _id: user._id }, { $set: { keyCheck } });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // Not if the change fails.
+    await expect(change(user, [active._id])).rejects.toThrow();
+    expect((await findUser(user._id)).keyCheck).toEqual(keyCheck);
+
+    await change(user, [active._id, trashed._id]);
+    expect(await findUser(user._id)).not.toHaveProperty("keyCheck");
+  });
+
   it("changes the salt of a user with no entries", async () => {
     const user = await createUser({ salt: oldSalt });
 

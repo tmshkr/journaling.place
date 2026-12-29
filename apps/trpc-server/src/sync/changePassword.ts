@@ -3,19 +3,20 @@ import { JournalStatus } from "@prisma/client";
 import { changePasswordSchema } from "common/sync/schemas.ts";
 import { Binary, ObjectId } from "mongodb";
 import { sessionProcedure } from "../index.ts";
+import { toKeyCheckDocument } from "./keyCheck.ts";
 import { stamped } from "./numbering.ts";
 import { userWrite } from "./userWrite.ts";
 
 /**
- * Replaces the user's salt and the text of every entry, encrypted with the new
- * key, in one transaction. Each entry keeps its contentId, because its text is
+ * Replaces the user's salt, the check of their key and the text of every entry,
+ * encrypted with the new key, in one transaction. Each entry keeps its contentId, because its text is
  * the same. Returns the checkpoint that includes the new versions.
  */
 export const changePassword = sessionProcedure
   .input(changePasswordSchema)
   .handler(async ({ context, input }) => {
     const { user, mongoClient } = context;
-    const { salt, newSalt, checkpoint, entries } = input;
+    const { salt, newSalt, keyCheck, checkpoint, entries } = input;
     // The bytes, because more than one base64 text can stand for the same ones.
     const newSaltBytes = Buffer.from(newSalt, "base64");
     if (newSaltBytes.equals(Buffer.from(salt, "base64"))) {
@@ -68,11 +69,13 @@ export const changePassword = sessionProcedure
           });
         }
 
+        const newSaltBinary = new Binary(newSaltBytes);
         await users.updateOne(
           { _id: user._id },
           {
             $set: {
-              salt: new Binary(newSaltBytes),
+              salt: newSaltBinary,
+              keyCheck: toKeyCheckDocument(newSaltBinary, keyCheck),
               // Old clients don't say which key they used.
               legacyWritesBlocked: true,
               updatedAt: new Date(),

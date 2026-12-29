@@ -97,6 +97,15 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - On another device, unsynced edits stay encrypted with the old key, which is kept until the user
   enters the new password. They're then re-encrypted and synced, and only then is the old key dropped.
 
+**Checking a password**
+- The account has a key check: a fixed text, encrypted with the user's key, and the salt of that key.
+  A password is right if its key decrypts it, whatever the entries say, so an account without entries
+  doesn't accept any password on a second device. It's saved in the same write as the salt, and doesn't
+  count if its salt isn't the current one, as after older code changes the password.
+- Accounts from before this get one from a device that has every entry synced and can read them all.
+  One with an unreadable entry never does, because it may have two passwords in use. For those, a
+  password is still right if it decrypts a recent entry, or if there are none.
+
 **Logout**
 - With unsynced edits, logging out warns first. If the user continues, those edits are kept,
   encrypted, for that account only, and the key is removed.

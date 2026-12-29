@@ -13,6 +13,13 @@ const binary = (base64: string) => new Binary(Buffer.from(base64, "base64"));
 const base64 = (text: string) => Buffer.from(text).toString("base64");
 const ivOf = (fill: number) => Buffer.alloc(12, fill).toString("base64");
 
+/** A check made with a new key. */
+const checkOf = (fill: number) => ({
+  ciphertext: Buffer.alloc(32, fill).toString("base64"),
+  iv: ivOf(fill),
+});
+const keyCheck = checkOf(2);
+
 /** As the device re-encrypts an entry. */
 const reencrypted = (id: string | ObjectId) => ({
   id: id.toString(),
@@ -43,7 +50,14 @@ function newRow() {
  * device that has pulled them.
  */
 async function account() {
-  const user = await createUser({ salt: binary(salt) });
+  const user = await createUser({
+    salt: binary(salt),
+    keyCheck: {
+      salt: binary(salt),
+      ciphertext: new Binary(Buffer.alloc(32, 1)),
+      iv: binary(ivOf(1)),
+    },
+  });
   const updatedAt = new Date("2026-01-01T00:00:00.000Z");
   const active = await insertJournal(user._id, { updatedAt });
   const trashed = await insertJournal(user._id, {
@@ -66,6 +80,7 @@ async function account() {
     client.sync.changePassword({
       salt,
       newSalt,
+      keyCheck,
       checkpoint: at,
       entries: ids.map(reencrypted),
     });
@@ -116,6 +131,20 @@ describe("sync.changePassword", () => {
       expect(entry.writtenAt!.getTime()).toBeGreaterThanOrEqual(started);
     }
     expect(await journals.findOne({ _id: deleted._id })).toEqual(storedDeleted);
+  });
+
+  it("replaces the check together with the salt", async () => {
+    const { user, client, change } = await account();
+    await change();
+    await expect(client.sync.getKeyCheck()).resolves.toEqual({
+      salt: newSalt,
+      keyCheck,
+    });
+    expect((await stored(user._id)).user!.keyCheck).toEqual({
+      salt: binary(newSalt),
+      ciphertext: binary(keyCheck.ciphertext),
+      iv: binary(keyCheck.iv),
+    });
   });
 
   // As a second device, which has to learn that it needs the new password.
@@ -181,6 +210,7 @@ describe("sync.changePassword", () => {
       client.sync.changePassword({
         salt,
         newSalt: same,
+        keyCheck,
         checkpoint,
         entries: [active._id, trashed._id].map(reencrypted),
       }),
@@ -254,6 +284,7 @@ describe("sync.changePassword", () => {
       createClient(user).sync.changePassword({
         salt,
         newSalt,
+        keyCheck,
         checkpoint: 0,
         entries: [],
       }),
@@ -272,6 +303,7 @@ describe("sync.changePassword", () => {
       client.sync.changePassword({
         salt: Buffer.alloc(16, 3).toString("base64"),
         newSalt,
+        keyCheck,
         checkpoint,
         entries: [active._id, trashed._id].map(reencrypted),
       }),
@@ -287,6 +319,11 @@ describe("sync.changePassword", () => {
     ["a new salt that isn't 16 bytes", { newSalt: base64("short") }],
     ["an iv that isn't 12 bytes", { entry: { iv: base64("short") } }],
     ["empty ciphertext", { entry: { ciphertext: "" } }],
+    ["no check", { keyCheck: undefined }],
+    [
+      "a check of another size",
+      { keyCheck: { ...keyCheck, iv: ivOf(2) + "AAAA" } },
+    ],
   ])("refuses %s", async (_, { entry, ...fields }: any) => {
     const { user, client, checkpoint, active, trashed } = await account();
     const before = await stored(user._id);
@@ -295,6 +332,7 @@ describe("sync.changePassword", () => {
       client.sync.changePassword({
         salt,
         newSalt,
+        keyCheck,
         checkpoint,
         entries: [
           { ...reencrypted(active._id), ...entry },
@@ -352,6 +390,7 @@ describe("sync.changePassword", () => {
         client.sync.changePassword({
           salt,
           newSalt,
+          keyCheck,
           checkpoint,
           entries: [active._id, trashed._id].map(reencrypted),
         });

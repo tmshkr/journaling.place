@@ -1,22 +1,31 @@
 import { ORPCError } from "@orpc/server";
+import { keyCheckSchema } from "common/sync/schemas.ts";
 import { Binary, ObjectId } from "mongodb";
 import { z } from "zod";
 import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
+import { toKeyCheckDocument } from "../sync/keyCheck.ts";
 import type { UserDocument } from "../sync/userWrite.ts";
 
+/**
+ * Saves the salt of a new account, with the check of the key that was made with
+ * it. Refused if the account has a salt already.
+ */
 export const setSalt = authorizedProcedure
   .input(
     z.object({
       salt: bytesSchema,
+      // Tabs with an older version of the app send none.
+      keyCheck: keyCheckSchema.optional(),
     })
   )
   .handler(async ({ context, input }) => {
     const { user, mongoClient } = context;
-    const { salt } = input;
+    const { keyCheck } = input;
+    const salt = new Binary(Buffer.from(input.salt.data));
 
     // One operation, so that of two clients setting up at once, only one's
-    // salt is kept. `null` also matches a user without the field.
+    // salt is kept, with its check. `null` also matches a user without the field.
     const { matchedCount } = await mongoClient
       .db()
       .collection<UserDocument>("User")
@@ -24,7 +33,8 @@ export const setSalt = authorizedProcedure
         { _id: new ObjectId(user.id), salt: null },
         {
           $set: {
-            salt: new Binary(Buffer.from(salt.data)),
+            salt,
+            ...(keyCheck && { keyCheck: toKeyCheckDocument(salt, keyCheck) }),
             updatedAt: new Date(),
           },
         }

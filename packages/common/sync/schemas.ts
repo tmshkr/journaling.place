@@ -80,11 +80,29 @@ function base64OfBytes(length: number) {
   );
 }
 
+/**
+ * The text of every key check. It's the same for everyone, so it tells nothing
+ * about the user or their entries.
+ */
+export const KEY_CHECK_TEXT = "journaling.place";
+const AES_GCM_TAG_BYTES = 16;
+
+/**
+ * KEY_CHECK_TEXT, encrypted with the user's key. A password is right if its key
+ * decrypts this.
+ */
+export const keyCheckSchema = z.object({
+  ciphertext: base64OfBytes(KEY_CHECK_TEXT.length + AES_GCM_TAG_BYTES),
+  iv: base64OfBytes(12),
+});
+
 /** A password change: every entry's text, encrypted with the new key. */
 export const changePasswordSchema = z.object({
   /** The salt of the key that the entries were encrypted with until now. */
   salt: base64Schema,
   newSalt: base64OfBytes(16),
+  /** Made with the new key. */
+  keyCheck: keyCheckSchema,
   /** What the device has pulled up to. */
   checkpoint: z.number().int().nonnegative(),
   entries: z.array(
@@ -96,5 +114,6 @@ export const changePasswordSchema = z.object({
   ),
 });
 
+export type KeyCheck = z.infer<typeof keyCheckSchema>;
 export type SyncEntry = z.infer<typeof syncEntrySchema>;
 export type PushRow = z.infer<typeof pushRowSchema>;
