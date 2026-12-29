@@ -400,6 +400,34 @@ test("every open tab asks for a password that was changed elsewhere, until one h
   await expect(status(page, "succeeded")).toBeVisible();
 });
 
+/**
+ * Keeps the tab's request to sign out from ever being sent, or answered. A route
+ * handler that holds it can't do that: when the tab is closed, the browser sends
+ * such a request on to the server.
+ *
+ * This loads the page again, because Better Auth keeps the `fetch` that it finds
+ * then.
+ *
+ * @returns `asked` resolves once the tab has made the request.
+ */
+async function dropSignOut(tab: Page) {
+  await tab.addInitScript(() => {
+    const { fetch } = window;
+    window.fetch = (input, init) => {
+      const { url = String(input) } = input as { url?: string };
+      if (!url.includes("/api/auth/sign-out")) return fetch(input, init);
+      Object.assign(window, { hasAskedToSignOut: true });
+      return new Promise(() => {});
+    };
+  });
+  await tab.reload();
+  await expect(status(tab, "succeeded")).toBeVisible();
+  // In an object, or awaiting this function would wait for it.
+  return {
+    asked: tab.waitForFunction(() => (window as any).hasAskedToSignOut),
+  };
+}
+
 test("closing the tab while logging out still removes the keys, if the session ended", async ({
   browser,
 }) => {
@@ -408,14 +436,18 @@ test("closing the tab while logging out still removes the keys, if the session e
   const text = `before closing the tab ${Date.now()}`;
   await waitUntilOnServer(await writeEntry(page, text));
 
+  const token = await tokenOf(page);
+  const countSessions = () => sessions().countDocuments({ token });
+
   /** Logs out, and closes the tab before it has the server's answer. */
   async function closeWhileLoggingOut(tab: Page, { isSent }: { isSent: boolean }) {
-    const asked = new Promise<void>((resolve) =>
-      tab.route("**/api/auth/sign-out", async (route) => {
-        if (isSent) await route.fetch();
-        resolve();
-      })
-    );
+    const asked = isSent
+      ? new Promise<void>((resolve, reject) =>
+          tab.route("**/api/auth/sign-out", (route) =>
+            route.fetch().then(() => resolve(), reject)
+          )
+        )
+      : (await dropSignOut(tab)).asked;
     await clickLogOut(tab);
     await asked;
     await tab.close();
@@ -423,12 +455,16 @@ test("closing the tab while logging out still removes the keys, if the session e
 
   // The server never gets the request, so the user is still logged in.
   await closeWhileLoggingOut(page, { isSent: false });
+  expect(await countSessions()).toBe(1);
   const nextTab = await context.newPage();
   await nextTab.goto("/journal");
   await expect(listed(nextTab, text)).toHaveCount(1);
   expect(await storedKeys(nextTab)).not.toEqual([]);
+  // Nor has it got the request since.
+  expect(await countSessions()).toBe(1);
 
   await closeWhileLoggingOut(nextTab, { isSent: true });
+  expect(await countSessions()).toBe(0);
   const lastTab = await context.newPage();
   await lastTab.goto("/");
   await expect(signedOutPage(lastTab)).toBeVisible();
