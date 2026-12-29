@@ -2,7 +2,7 @@
 
 Ticket: [Migrate journaling.place from MongoDB to Postgres](https://app.clickup.com/t/wdu9v7fc8w).
 Its scope and acceptance criteria apply; this document records the decisions on top of them, and
-the one place where it departs from them (the order of the releases). Status: **draft, not approved**.
+the one place where it departs from them (the order of the releases). Approved on 2026-12-29.
 
 ## Why
 
@@ -188,7 +188,7 @@ explicit go-ahead.
 The names of the constraints and the trigger, batch sizes, how the script is split into files, the pool
 size, and whether PGlite databases are cloned per test or per file.
 
-## Calls made here that nobody asked for
+## Calls made here beyond the ticket
 
-Say so if one is wrong: one id format for new rows too, the trigger on `salt`, 30 days for backups and
+Approved with the design: one id format for new rows too, the trigger on `salt`, 30 days for backups and
 for the old data, no maintenance page, and `TestSignInLink` as a table in every environment.
