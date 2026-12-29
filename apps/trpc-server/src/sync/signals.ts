@@ -4,7 +4,7 @@ import type {
   ChangeStreamUpdateDocument,
   MongoClient,
 } from "mongodb";
-import type { UserDocument } from "./userWrite.ts";
+import type { UserDocument } from "./documents.ts";
 
 export interface Signals {
   /**

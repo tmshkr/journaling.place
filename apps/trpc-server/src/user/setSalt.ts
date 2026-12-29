@@ -4,8 +4,8 @@ import { Binary, ObjectId } from "mongodb";
 import { z } from "zod";
 import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
+import type { UserDocument } from "../sync/documents.ts";
 import { toKeyCheckDocument } from "../sync/keyCheck.ts";
-import type { UserDocument } from "../sync/userWrite.ts";
 
 /**
  * Saves the salt of a new account, with the check of the key that was made with

@@ -1,11 +1,6 @@
 import type { SyncEntry } from "common/sync/schemas.ts";
-import type { Binary, ClientSession, MongoClient, ObjectId } from "mongodb";
-import type { JournalDocument } from "./userWrite.ts";
-
-export interface PromptDocument {
-  _id: ObjectId;
-  text: string;
-}
+import type { Binary, ClientSession, MongoClient } from "mongodb";
+import type { JournalDocument, PromptDocument } from "./documents.ts";
 
 /**
  * Numbered entries as they are sent, each with the user's current salt and the

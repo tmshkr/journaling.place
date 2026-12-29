@@ -1,52 +1,12 @@
 import { ORPCError } from "@orpc/server";
-import type { JournalStatus } from "@prisma/client";
 import {
-  type Binary,
   type ClientSession,
   type Collection,
   type MongoClient,
   ObjectId,
 } from "mongodb";
+import type { JournalDocument, UserDocument } from "./documents.ts";
 import { numberEntries } from "./numbering.ts";
-
-// The documents as Prisma stores them, for writes with the driver. Fields that
-// are optional here but not in the schema may be missing from older documents.
-export interface KeyCheckDocument {
-  ciphertext: Binary;
-  iv: Binary;
-}
-
-export interface UserDocument {
-  _id: ObjectId;
-  email: string;
-  emailNotifications?: string[];
-  /** Whatever writes it also has to write or remove `keyCheck`. */
-  salt?: Binary | null;
-  /** Made with the key for `salt`. */
-  keyCheck?: KeyCheckDocument | null;
-  syncSeq?: number;
-  legacyWritesBlocked?: boolean;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
-export interface JournalDocument {
-  _id: ObjectId;
-  authorId: ObjectId;
-  promptId?: ObjectId | null;
-  ciphertext?: Binary | null;
-  iv?: Binary | null;
-  status: JournalStatus;
-  trashedAt?: Date;
-  version?: number;
-  syncSeq?: number;
-  contentId?: string;
-  stampedIv?: Binary;
-  stampedStatus?: JournalStatus;
-  writtenAt?: Date;
-  createdAt: Date;
-  updatedAt: Date;
-}
 
 export interface UserTransaction {
   /** Pass it to every read and write, or it isn't part of the transaction. */

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { JournalStatus } from "@prisma/client";
 import type { Binary, ObjectId } from "mongodb";
-import type { JournalDocument, UserTransaction } from "./userWrite.ts";
+import type { JournalDocument } from "./documents.ts";
+import type { UserTransaction } from "./userWrite.ts";
 
 /**
  * Adds to a write the time, and what the entry looks like when it's numbered,

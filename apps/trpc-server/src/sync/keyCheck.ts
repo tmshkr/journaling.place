@@ -7,7 +7,7 @@ import {
 import { Binary, type MongoClient, ObjectId } from "mongodb";
 import { z } from "zod";
 import { sessionProcedure } from "../index.ts";
-import type { KeyCheckDocument, UserDocument } from "./userWrite.ts";
+import type { KeyCheckDocument, UserDocument } from "./documents.ts";
 
 /**
  * A check as the database has it. Only for a write that also writes or matches

@@ -2,13 +2,10 @@ import { ORPCError } from "@orpc/server";
 import { Binary, ObjectId } from "mongodb";
 import { describe, expect, it, vi } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
+import type { JournalDocument } from "./documents.ts";
 import { stamped } from "./numbering.ts";
 import { stampJournals } from "./stamp.ts";
-import {
-  type JournalDocument,
-  userWrite,
-  type UserTransaction,
-} from "./userWrite.ts";
+import { userWrite, type UserTransaction } from "./userWrite.ts";
 
 const {
   mongoClient,

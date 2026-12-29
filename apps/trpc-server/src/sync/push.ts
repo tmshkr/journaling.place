@@ -9,13 +9,10 @@ import { Binary, type MongoClient, ObjectId } from "mongodb";
 import { z } from "zod";
 import { sessionProcedure } from "../index.ts";
 import { decidePush } from "./decidePush.ts";
+import type { JournalDocument, PromptDocument } from "./documents.ts";
 import { stamped } from "./numbering.ts";
-import { type PromptDocument, toSyncEntries } from "./toSyncEntries.ts";
-import {
-  type JournalDocument,
-  userWrite,
-  type UserTransaction,
-} from "./userWrite.ts";
+import { toSyncEntries } from "./toSyncEntries.ts";
+import { userWrite, type UserTransaction } from "./userWrite.ts";
 
 /**
  * Saves the entries that a device changed, in one transaction. A row that

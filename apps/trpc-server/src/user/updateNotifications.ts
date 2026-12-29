@@ -2,6 +2,7 @@ import { ObjectId } from "mongodb";
 import { NotificationTopic } from "@prisma/client";
 import { z } from "zod";
 import { authorizedProcedure } from "../index.ts";
+import type { UserDocument } from "../sync/documents.ts";
 
 export const updateNotifications = authorizedProcedure
   .input(
@@ -17,7 +18,7 @@ export const updateNotifications = authorizedProcedure
 
     const result = await mongoClient
       .db()
-      .collection("User")
+      .collection<UserDocument>("User")
       .updateOne(
         {
           _id: new ObjectId(user.id),

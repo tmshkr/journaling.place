@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
-import type { JournalDocument } from "../sync/userWrite.ts";
+import type { JournalDocument } from "../sync/documents.ts";
 
 const { journals, createUser, insertNumberedJournal, createClient } = createMongoTest();
 

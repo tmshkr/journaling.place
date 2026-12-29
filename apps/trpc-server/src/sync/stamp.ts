@@ -1,6 +1,7 @@
 import { type MongoClient, ObjectId } from "mongodb";
 import { numberEntries, unnumbered } from "./numbering.ts";
-import { inUserSequence, type JournalDocument } from "./userWrite.ts";
+import type { JournalDocument } from "./documents.ts";
+import { inUserSequence } from "./userWrite.ts";
 
 /**
  * Numbers the user's entries that older code wrote, for a reader. Writers don't

@@ -1,7 +1,7 @@
 import { Binary } from "mongodb";
 import { describe, expect, it } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
-import type { UserDocument } from "./userWrite.ts";
+import type { UserDocument } from "./documents.ts";
 
 const { users, createUser, createClient } = createMongoTest();
 

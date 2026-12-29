@@ -1,9 +1,9 @@
 import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { sessionProcedure } from "../index.ts";
+import type { JournalDocument, UserDocument } from "./documents.ts";
 import { stampJournals } from "./stamp.ts";
 import { toSyncEntries } from "./toSyncEntries.ts";
-import type { JournalDocument, UserDocument } from "./userWrite.ts";
 
 /**
  * The user's entries written after the checkpoint `after`, in the order they

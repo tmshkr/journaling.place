@@ -3,8 +3,8 @@ import { PrismaClient } from "@prisma/client";
 import { env } from "@repo/env";
 import { Binary, MongoClient, ObjectId } from "mongodb";
 import { afterAll } from "vitest";
+import type { JournalDocument, UserDocument } from "./sync/documents.ts";
 import { stamped } from "./sync/numbering.ts";
-import type { JournalDocument, UserDocument } from "./sync/userWrite.ts";
 import { createTestClient } from "./testClient.ts";
 
 /**
