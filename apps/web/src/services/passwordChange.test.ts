@@ -52,6 +52,10 @@ const mocks = vi.hoisted(() => ({
   isTooLarge: null as null | ((entries: unknown[]) => boolean),
   refreshSession: vi.fn(),
 }));
+// Dropping a key looks through the databases of all accounts, which here are
+// those of every earlier test. That can take seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
+
 vi.mock("src/services/localForage", async () => ({
   ...(await import("./sync/memoryStorage")),
   journalStore: { clear: async () => {} },
@@ -448,7 +452,13 @@ describe("before the change", () => {
   async function afterWaiting(result: Promise<void>) {
     const settled = vi.fn();
     result.then(settled, settled);
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // Until it waits before it looks again. On a busy machine that can take a
+    // while, and its time only starts shortly before.
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    await until(() =>
+      expect(timeouts).toHaveBeenCalledWith(expect.any(Function), 250)
+    );
+    timeouts.mockRestore();
     expect(settled).not.toHaveBeenCalled();
     vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 30_000 });
     return result;
