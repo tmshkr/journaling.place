@@ -174,6 +174,8 @@ export async function listAccounts() {
 /**
  * Opens the account's database, creating it if there is none. One that this tab
  * already has open is closed.
+ *
+ * @throws If the browser can't open it. Calling this again can work.
  */
 export async function openDatabase(userId: string): Promise<JournalDatabase> {
   const db: JournalDatabase = await createRxDatabase({
@@ -181,19 +183,34 @@ export async function openDatabase(userId: string): Promise<JournalDatabase> {
     storage: getRxStorageDexie(),
     closeDuplicates: true,
   });
-  await db.addCollections({
+  try {
+    await openCollections(db);
+  } catch (error) {
+    // Closing fails too, for what couldn't be opened, but the rest is closed.
+    await db.close().catch(() => {});
+    throw error;
+  }
+  return db;
+}
+
+async function openCollections(db: JournalDatabase) {
+  const collections = await db.addCollections({
     entries: { schema: entrySchema },
     setAside: { schema: setAsideSchema },
     sent: { schema: sentSchema },
     refused: { schema: refusedSchema },
     markers: { schema: markerSchema },
   });
+  // RxDB doesn't wait until the browser has opened them. One that it couldn't
+  // open would go on failing, so this has to fail instead.
+  for (const { storageInstance } of Object.values(collections)) {
+    await storageInstance.findDocumentsById([], false);
+  }
   // RxDB only marks what is removed. Rows of `sent` come and go with every
   // save, and the others hold whole entries.
   for (const collection of [db.setAside, db.sent, db.refused]) {
     await collection.storageInstance.cleanup(0);
   }
-  return db;
 }
 
 /**

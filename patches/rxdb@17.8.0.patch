@@ -1,0 +1,32 @@
+diff --git a/dist/cjs/plugins/storage-dexie/dexie-helper.js b/dist/cjs/plugins/storage-dexie/dexie-helper.js
+index a2e9b128da74da62ee87f35a01f3d32471d2eb79..3fe73b2a0874b6c13b2676c1e74c79357dac396c 100644
+--- a/dist/cjs/plugins/storage-dexie/dexie-helper.js
++++ b/dist/cjs/plugins/storage-dexie/dexie-helper.js
+@@ -61,6 +61,11 @@ function getDexieDbWithTables(databaseName, collectionName, settings, schema) {
+      * which is the same promise that getFromMapOrCreate() returns.
+      */
+     REF_COUNT_PER_DEXIE_DB.set(value, 0);
++    /**
++     * Forget a database that couldn't be opened, or every later
++     * attempt would get this same failure.
++     */
++    value.catch(() => removeDexieStateFromCache(value));
+     return value;
+   });
+   /**
+diff --git a/dist/esm/plugins/storage-dexie/dexie-helper.js b/dist/esm/plugins/storage-dexie/dexie-helper.js
+index b51e0f2f9430acdf2441c91044e2715c7c98bb2f..e8cea61755efc789b4dda24209160c99c256b526 100644
+--- a/dist/esm/plugins/storage-dexie/dexie-helper.js
++++ b/dist/esm/plugins/storage-dexie/dexie-helper.js
+@@ -42,6 +42,11 @@ export function getDexieDbWithTables(databaseName, collectionName, settings, sch
+      * which is the same promise that getFromMapOrCreate() returns.
+      */
+     REF_COUNT_PER_DEXIE_DB.set(value, 0);
++    /**
++     * Forget a database that couldn't be opened, or every later
++     * attempt would get this same failure.
++     */
++    value.catch(() => removeDexieStateFromCache(value));
+     return value;
+   });
+   /**

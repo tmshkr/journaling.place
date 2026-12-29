@@ -183,6 +183,7 @@ settings:
 
 patchedDependencies:
   '@mlc-ai/web-llm@0.2.89': 72aba290d577bbfe428493c2796fabc02237396484264d58989c0018355064c6
+  rxdb@17.8.0: 98940f8b55e41614ee1204ac62f60a4d1201c17c5be4fa788e4a4b1a0fc8349c
 
 importers:
 
@@ -436,7 +437,7 @@ importers:
         version: 5.23.0(react-dom@18.2.0(react@18.2.0))(react@18.2.0)
       rxdb:
         specifier: 17.8.0
-        version: 17.8.0(mongodb@6.2.0)(react@18.2.0)(rxjs@7.8.2)(supports-color@7.2.0)(typescript@5.2.2)
+        version: 17.8.0(patch_hash=98940f8b55e41614ee1204ac62f60a4d1201c17c5be4fa788e4a4b1a0fc8349c)(mongodb@6.2.0)(react@18.2.0)(rxjs@7.8.2)(supports-color@7.2.0)(typescript@5.2.2)
       rxjs:
         specifier: 7.8.2
         version: 7.8.2
@@ -11470,7 +11471,7 @@ snapshots:
     dependencies:
       queue-microtask: 1.2.3
 
-  rxdb@17.8.0(mongodb@6.2.0)(react@18.2.0)(rxjs@7.8.2)(supports-color@7.2.0)(typescript@5.2.2):
+  rxdb@17.8.0(patch_hash=98940f8b55e41614ee1204ac62f60a4d1201c17c5be4fa788e4a4b1a0fc8349c)(mongodb@6.2.0)(react@18.2.0)(rxjs@7.8.2)(supports-color@7.2.0)(typescript@5.2.2):
     dependencies:
       '@babel/runtime': 8.1.8
       '@types/simple-peer': 9.11.9

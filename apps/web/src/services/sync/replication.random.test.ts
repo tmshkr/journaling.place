@@ -152,7 +152,17 @@ it.each(seeds)("seed %i loses nothing and ends up synced", async (seed) => {
     });
   }
 
-  let tab = await openTab();
+  /** Opens the database, and tries again if that fails, as the app does. */
+  async function open(): ReturnType<typeof openTab> {
+    try {
+      return await openTab();
+    } catch (error) {
+      if ((error as Error).name !== "UnknownError") throw error;
+      return open();
+    }
+  }
+
+  let tab = await open();
   tab.sync();
 
   /** Does what the app does once the user has entered the new password. */
@@ -270,7 +280,7 @@ it.each(seeds)("seed %i loses nothing and ends up synced", async (seed) => {
       async () => {
         const { connection } = tab;
         await tab.shutDown();
-        tab = await openTab();
+        tab = await open();
         Object.assign(tab.connection, connection);
         tab.sync();
       },
