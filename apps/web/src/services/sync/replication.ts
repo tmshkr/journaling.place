@@ -316,6 +316,64 @@ async function replicate({
     await doc?.incrementalModify((entry) => entry);
   }
 
+  /**
+   * The entries with changes that RxDB would push, if it knew of them. A
+   * refused entry isn't among them, nor one that was pushed and is only waiting
+   * to be pulled again.
+   */
+  async function findUnpushed() {
+    const docs = await read(db.entries.find({ selector: { dirty: true } }));
+    const noted = await getAssumedMasterState(
+      replication.internalReplicationState!,
+      docs.map(({ id }) => id)
+    );
+    return docs.filter((doc) => {
+      const pushed = noted[doc.id]?.docData;
+      const entry = { ...doc.toMutableJSON(), _deleted: false };
+      return (
+        !pushed ||
+        !db.entries.conflictHandler.isEqual(
+          pushed,
+          entry,
+          "upstream-check-if-equal"
+        )
+      );
+    });
+  }
+
+  let isSendingMissed = false;
+  let isIdleAgain = false;
+
+  /**
+   * Has RxDB push the changes that it has missed. Call it whenever RxDB has
+   * nothing left to push.
+   *
+   * When RxDB starts, and at each resync, it only looks for changes written
+   * after its checkpoint, by the device's clock, and drops those that it was
+   * told of meanwhile. If the clock was ahead once, or is behind, a change can
+   * have an earlier time than the checkpoint, and would never be sent. One that
+   * is written while RxDB is idle is pushed whatever its time is.
+   */
+  async function sendMissed() {
+    isIdleAgain = true;
+    if (isSendingMissed) return;
+    isSendingMissed = true;
+    try {
+      while (isIdleAgain && !signal.aborted) {
+        isIdleAgain = false;
+        const missed = await findUnpushed();
+        if (signal.aborted || !missed.length) continue;
+        await Promise.all(missed.map(({ id }) => touch(id)));
+        // RxDB can drop these too, if it resyncs just now. But not at once: it
+        // may be that it can't note what was pushed.
+        await wait(retryTime, signal);
+        isIdleAgain = true;
+      }
+    } finally {
+      isSendingMissed = false;
+    }
+  }
+
   /** The rows of `sent` whose id is `prefix` and more. */
   const sentVersions = (prefix: string) =>
     // ";" comes right after ":".
@@ -671,6 +729,9 @@ async function replicate({
       for (const [id, time] of pushedAt) {
         if (time === Infinity) pushedAt.set(id, now);
       }
+      // Until its first sync is done, RxDB can drop any change.
+      if (signal.aborted || !internal.firstSyncDone.up.getValue()) return;
+      track(sendMissed()).catch(fail);
     });
     active.down.subscribe((isActive) => {
       if (isActive || signal.aborted) return;

@@ -26,7 +26,14 @@ export default defineConfig({
             src: fileURLToPath(new URL("apps/web/src", import.meta.url)),
           },
         },
-        test: { name: "web", root: "apps/web", include: ["src/**/*.test.ts"] },
+        test: {
+          name: "web",
+          root: "apps/web",
+          include: ["src/**/*.test.ts"],
+          // Loaded by Vitest and not by Node, so that vi.resetModules() also
+          // makes RxDB start anew, as on a page that was just loaded.
+          server: { deps: { inline: [/[\\/]rxdb[\\/]/] } },
+        },
       },
       { test: { name: "mailer", root: "apps/mailer" } },
       { test: { name: "env", root: "packages/env" } },
