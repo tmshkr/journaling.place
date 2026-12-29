@@ -123,7 +123,6 @@ describe("updatePassword", () => {
   it("removes the check of the old password", async () => {
     const { user, active, trashed } = await account();
     const keyCheck = {
-      salt: oldSalt,
       ciphertext: new Binary(Buffer.alloc(32, 3)),
       iv: new Binary(Buffer.alloc(12, 3)),
     };

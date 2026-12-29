@@ -27,9 +27,9 @@ model User {
   // differs from Better Auth's field of the same name.
   emailVerified   DateTime?
 
+  // Whatever writes the salt also has to write the keyCheck, or unset it.
   salt Bytes?
-  // Tells whether a password is right. It may be missing, and only counts if
-  // its salt is the user's: older code replaces the salt without it.
+  // Tells whether a password is right. Older accounts may have none.
   keyCheck KeyCheck?
 
   // The number of the user's latest journal write. Only userWrite changes it.
@@ -46,10 +46,8 @@ model User {
   updatedAt DateTime @default(now()) @updatedAt
 }
 
-// A fixed text, encrypted with the user's key.
+// A fixed text, encrypted with the key for the user's salt.
 type KeyCheck {
-  // The salt that the key was made with.
-  salt       Bytes
   ciphertext Bytes
   iv         Bytes
 }

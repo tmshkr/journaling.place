@@ -51,14 +51,28 @@ describe("setSalt", () => {
     });
 
     const salt = new Binary(Buffer.alloc(16, 1));
-    expect(await users.findOne({ _id: user._id })).toMatchObject({
-      salt,
+    const saved = (await users.findOne({ _id: user._id }))!;
+    expect(saved.salt).toEqual(salt);
+    expect(saved.keyCheck).toEqual({
+      ciphertext: new Binary(Buffer.alloc(32, 3)),
+      iv: new Binary(Buffer.alloc(12, 3)),
+    });
+  });
+
+  it("leaves no check that isn't for the salt, if an older tab sends none", async () => {
+    const user = await createUser({
+      salt: null,
       keyCheck: {
-        salt,
         ciphertext: new Binary(Buffer.alloc(32, 3)),
         iv: new Binary(Buffer.alloc(12, 3)),
       },
     });
+    await createClient(user).user.setSalt({
+      salt: Buffer.alloc(16, 1).toJSON(),
+    });
+    expect(await users.findOne({ _id: user._id })).not.toHaveProperty(
+      "keyCheck",
+    );
   });
 
   // Of two devices that create a password at once.

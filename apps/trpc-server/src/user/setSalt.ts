@@ -21,8 +21,7 @@ export const setSalt = authorizedProcedure
   )
   .handler(async ({ context, input }) => {
     const { user, mongoClient } = context;
-    const { keyCheck } = input;
-    const salt = new Binary(Buffer.from(input.salt.data));
+    const { salt, keyCheck } = input;
 
     // One operation, so that of two clients setting up at once, only one's
     // salt is kept, with its check. `null` also matches a user without the field.
@@ -33,10 +32,12 @@ export const setSalt = authorizedProcedure
         { _id: new ObjectId(user.id), salt: null },
         {
           $set: {
-            salt,
-            ...(keyCheck && { keyCheck: toKeyCheckDocument(salt, keyCheck) }),
+            salt: new Binary(Buffer.from(salt.data)),
+            ...(keyCheck && { keyCheck: toKeyCheckDocument(keyCheck) }),
             updatedAt: new Date(),
           },
+          // A check that isn't for this salt would refuse the right password.
+          ...(!keyCheck && { $unset: { keyCheck: "" as const } }),
         }
       );
     if (!matchedCount) {

@@ -10,23 +10,22 @@ import { sessionProcedure } from "../index.ts";
 import type { KeyCheckDocument, UserDocument } from "./userWrite.ts";
 
 /**
- * A check as the database has it, for a `$set` that also writes or matches the
- * salt of the key it was made with.
+ * A check as the database has it. Only for a write that also writes or matches
+ * the salt of the key it was made with, because it doesn't say which that is.
  */
-export function toKeyCheckDocument(
-  salt: Binary,
-  { ciphertext, iv }: KeyCheck,
-): KeyCheckDocument {
+export function toKeyCheckDocument({
+  ciphertext,
+  iv,
+}: KeyCheck): KeyCheckDocument {
   return {
-    salt,
     ciphertext: new Binary(Buffer.from(ciphertext, "base64")),
     iv: new Binary(Buffer.from(iv, "base64")),
   };
 }
 
 /**
- * The user's salt, and the check for it, or null if there is none. They are read
- * at once, so they belong together. Any session may ask, also one from before a
+ * The user's salt and key check, or null for one that they don't have. They are
+ * read at once, so they belong together. Any session may ask, also one from before a
  * password change: that is how such a device learns of the new salt.
  */
 export const getKeyCheck = sessionProcedure.handler(({ context }) =>
@@ -34,8 +33,8 @@ export const getKeyCheck = sessionProcedure.handler(({ context }) =>
 );
 
 /**
- * Stores a check for an account from before there were any, unless it has one
- * for the current salt already. Returns what getKeyCheck does, so the check may
+ * Stores a check for an account from before there were any, unless it has one by
+ * now. Returns what getKeyCheck does, so the check may
  * be another device's.
  */
 export const addKeyCheck = sessionProcedure
@@ -45,12 +44,12 @@ export const addKeyCheck = sessionProcedure
     const salt = new Binary(Buffer.from(input.salt, "base64"));
 
     // One operation, so that no password change gets in between, and only the
-    // first of two devices stores its own.
+    // first of two devices stores its own. `null` also matches a missing field.
     await usersOf(mongoClient).updateOne(
-      { _id: new ObjectId(user.id), salt, "keyCheck.salt": { $ne: salt } },
+      { _id: new ObjectId(user.id), salt, keyCheck: null },
       {
         $set: {
-          keyCheck: toKeyCheckDocument(salt, input.keyCheck),
+          keyCheck: toKeyCheckDocument(input.keyCheck),
           updatedAt: new Date(),
         },
       },
@@ -76,18 +75,14 @@ async function readKeyCheck(
   );
   if (!user) throw new Error(`No user ${userId}`);
 
-  const salt = user.salt?.toString("base64") ?? null;
-  const { keyCheck } = user;
-  // Code that doesn't know about the check leaves it behind when it replaces
-  // the salt.
-  if (!keyCheck || keyCheck.salt.toString("base64") !== salt) {
-    return { salt, keyCheck: null };
-  }
+  const { salt, keyCheck } = user;
   return {
-    salt,
-    keyCheck: {
-      ciphertext: keyCheck.ciphertext.toString("base64"),
-      iv: keyCheck.iv.toString("base64"),
-    },
+    salt: salt?.toString("base64") ?? null,
+    keyCheck: keyCheck
+      ? {
+          ciphertext: keyCheck.ciphertext.toString("base64"),
+          iv: keyCheck.iv.toString("base64"),
+        }
+      : null,
   };
 }

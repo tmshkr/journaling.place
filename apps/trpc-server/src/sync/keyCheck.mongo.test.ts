@@ -16,8 +16,7 @@ const checkOf = (fill: number) => ({
   iv: base64(12, fill),
 });
 /** A check as the database has it. */
-const stored = (salt: string, fill: number) => ({
-  salt: binary(salt),
+const stored = (fill: number) => ({
   ciphertext: binary(checkOf(fill).ciphertext),
   iv: binary(checkOf(fill).iv),
 });
@@ -26,10 +25,10 @@ const find = async ({ _id }: UserDocument) => (await users.findOne({ _id }))!;
 const staleKey = { code: "CONFLICT", data: { reason: "STALE_KEY" } };
 
 describe("sync.getKeyCheck", () => {
-  it("returns the check with the salt it belongs to", async () => {
+  it("returns the check with the user's salt", async () => {
     const user = await createUser({
       salt: binary(salt),
-      keyCheck: stored(salt, 3),
+      keyCheck: stored(3),
     });
     await expect(createClient(user).sync.getKeyCheck()).resolves.toEqual({
       salt,
@@ -38,13 +37,23 @@ describe("sync.getKeyCheck", () => {
   });
 
   it.each([
-    ["there is none", {}],
-    ["it's for another salt", { keyCheck: stored(newSalt, 3) }],
-  ])("returns only the salt if %s", async (_, fields) => {
+    ["missing", {}],
+    ["null, as Prisma can store it", { keyCheck: null }],
+  ])("returns only the salt if the check is %s", async (_, fields) => {
     const user = await createUser({ salt: binary(salt), ...fields });
     await expect(createClient(user).sync.getKeyCheck()).resolves.toEqual({
       salt,
       keyCheck: null,
+    });
+  });
+
+  // As this branch stored it at first, in test databases.
+  it("copes with a check that has its salt too", async () => {
+    const keyCheck = { salt: binary(newSalt), ...stored(3) };
+    const user = await createUser({ salt: binary(salt), keyCheck });
+    await expect(createClient(user).sync.getKeyCheck()).resolves.toEqual({
+      salt,
+      keyCheck: checkOf(3),
     });
   });
 
@@ -62,7 +71,7 @@ describe("sync.getKeyCheck", () => {
     const client = createClient(user);
     await users.updateOne(
       { _id: user._id },
-      { $set: { salt: binary(newSalt), keyCheck: stored(newSalt, 4) } },
+      { $set: { salt: binary(newSalt), keyCheck: stored(4) } },
     );
     await expect(client.sync.getKeyCheck()).resolves.toEqual({
       salt: newSalt,
@@ -82,19 +91,16 @@ describe("sync.addKeyCheck", () => {
     ).resolves.toEqual({ salt, keyCheck: checkOf(3) });
     expect(await find(user)).toEqual({
       ...user,
-      keyCheck: stored(salt, 3),
+      keyCheck: stored(3),
       updatedAt: expect.any(Date),
     });
     expect(await find(other)).toEqual(other);
   });
 
-  it("replaces one that is for another salt", async () => {
-    const user = await createUser({
-      salt: binary(salt),
-      keyCheck: stored(newSalt, 4),
-    });
+  it("stores one in place of null", async () => {
+    const user = await createUser({ salt: binary(salt), keyCheck: null });
     await createClient(user).sync.addKeyCheck({ salt, keyCheck: checkOf(3) });
-    expect((await find(user)).keyCheck).toEqual(stored(salt, 3));
+    expect((await find(user)).keyCheck).toEqual(stored(3));
   });
 
   it("keeps the first of two that are sent at the same time, and returns it to both", async () => {
@@ -123,7 +129,7 @@ describe("sync.addKeyCheck", () => {
   it("keeps the one that is there", async () => {
     const user = await createUser({
       salt: binary(salt),
-      keyCheck: stored(salt, 3),
+      keyCheck: stored(3),
     });
     await expect(
       createClient(user).sync.addKeyCheck({ salt, keyCheck: checkOf(4) }),
@@ -133,7 +139,11 @@ describe("sync.addKeyCheck", () => {
 
   // This is also what a tab gets whose session is another account's by now.
   it("refuses a salt that isn't the user's as STALE_KEY", async () => {
-    for (const fields of [{ salt: binary(newSalt) }, {}]) {
+    for (const fields of [
+      { salt: binary(newSalt) },
+      { salt: binary(newSalt), keyCheck: stored(4) },
+      {},
+    ]) {
       const user = await createUser(fields);
       await expect(
         createClient(user).sync.addKeyCheck({ salt, keyCheck: checkOf(3) }),

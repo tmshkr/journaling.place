@@ -70,13 +70,12 @@ export const changePassword = sessionProcedure
           });
         }
 
-        const newSaltBinary = new Binary(newSaltBytes);
         await users.updateOne(
           { _id: user._id },
           {
             $set: {
-              salt: newSaltBinary,
-              keyCheck: toKeyCheckDocument(newSaltBinary, keyCheck),
+              salt: new Binary(newSaltBytes),
+              keyCheck: toKeyCheckDocument(keyCheck),
               // Old clients don't say which key they used.
               legacyWritesBlocked: true,
               updatedAt: new Date(),

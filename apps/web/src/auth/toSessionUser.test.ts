@@ -8,7 +8,7 @@ const user = {
   email: "user@example.com",
   emailNotifications: ["prompt_of_the_day"],
   salt,
-  keyCheck: { salt, ciphertext: Buffer.alloc(32), iv: Buffer.alloc(12) },
+  keyCheck: { ciphertext: Buffer.alloc(32), iv: Buffer.alloc(12) },
   name: "Name",
   syncSeq: 5,
   addedLater: "secret",

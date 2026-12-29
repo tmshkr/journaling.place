@@ -53,7 +53,6 @@ async function account() {
   const user = await createUser({
     salt: binary(salt),
     keyCheck: {
-      salt: binary(salt),
       ciphertext: new Binary(Buffer.alloc(32, 1)),
       iv: binary(ivOf(1)),
     },
@@ -141,7 +140,6 @@ describe("sync.changePassword", () => {
       keyCheck,
     });
     expect((await stored(user._id)).user!.keyCheck).toEqual({
-      salt: binary(newSalt),
       ciphertext: binary(keyCheck.ciphertext),
       iv: binary(keyCheck.iv),
     });

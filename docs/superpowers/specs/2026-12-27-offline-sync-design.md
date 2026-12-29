@@ -98,10 +98,9 @@ Three stacked PRs, each planned separately when the one before it is settled.
   enters the new password. They're then re-encrypted and synced, and only then is the old key dropped.
 
 **Checking a password**
-- The account has a key check: a fixed text, encrypted with the user's key, and the salt of that key.
-  A password is right if its key decrypts it, so an account without entries doesn't accept any password
-  on a second device. The check is saved in the same write as the salt, and doesn't count if its salt
-  isn't the current one, as after older code changes the password.
+- The account has a key check: a fixed text, encrypted with the user's key. A password is right if its
+  key decrypts it, so an account without entries doesn't accept any password on a second device. The
+  check is always written, replaced or removed in the same write as the salt.
 - A password that fails the check is still accepted if it decrypts a recent entry, or one on the
   device: earlier, a mistyped password could be used, and what it wrote can only be read with it.
 - Accounts from before this get one from a device that has every entry synced and can read them all.
