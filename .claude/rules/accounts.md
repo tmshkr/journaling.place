@@ -5,7 +5,7 @@ paths:
   - "apps/web/src/pages/{_app,settings}.tsx"
   - "apps/web/src/pages/signin*"
   - "apps/web/src/pages/signin/**"
-  - "apps/web/src/services/{authClient,crypto,keysOwner,locks,logoutTabs,rpcConnection}*.ts"
+  - "apps/web/src/services/{authClient,crypto,keysOwner,locks,logoutTabs,rpc,rpcConnection}*.ts"
   - "apps/web/src/services/sync/{account,ready}*.ts"
   - "apps/web/src/components/{SessionNotices,UnsavedTextNotice}.tsx"
   - "apps/trpc-server/src/{index,session,createServer}.ts"
@@ -32,9 +32,9 @@ Don't replace this with revoking sessions: tabs share one, and a second tab woul
 | --- | --- |
 | `sync.push`, `sync.changePassword`, `sync.addKeyCheck` | The one that the client sends, in the same transaction or operation as the write |
 | The other `sync` ones | None: they check only the session (`sessionProcedure`) and send only the user's own ciphertext |
-| `journal` and `user` | The one from when the client connected (`authorizedProcedure`: "Bad salt"), and again in the transaction of a write (`userWrite`) |
+| `journal` and `user` | The one from when the client connected (`authorizedProcedure`: "Bad salt"; `user.updatePassword` always refuses), and again in the transaction of a write (`userWrite`) |
 
-- A client that reconnects gets the new salt, so the last check misses one that still has the old key. After `sync.changePassword`, the `journal` writers and `user.updatePassword` are therefore refused for that user for good (`legacyWritesBlocked`). `user.updatePassword`, which only older tabs call, doesn't set that, so after it an older tab that has reconnected with the old key passes both checks.
+- A client that reconnects gets the new salt, so the last check misses one that still has the old key. After `sync.changePassword`, the `journal` writers are therefore refused for that user for good (`legacyWritesBlocked`). `user.updatePassword`, which only older tabs call, refuses everyone: it can't tell which versions the tab has re-encrypted.
 - `sync` answers a device with an old key in a way that it can learn from: `push` and `addKeyCheck` with `STALE_KEY`, `pull` and `getKeyCheck` with the new salt. From `sync`, UNAUTHORIZED only means that there's no valid session.
 - After changing the salt, the client calls `refreshSession()` and reconnects (`resetRpc`).
 

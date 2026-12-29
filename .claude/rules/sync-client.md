@@ -3,6 +3,7 @@ paths:
   - "apps/web/src/services/sync/**"
   - "apps/web/src/services/{entryEditing,autosave,unsaved,journal,rpcConnection}*.ts"
   - "apps/web/src/components/{QuillEditor,JournalView}.tsx"
+  - "apps/web/src/components/JournalGrid/columns.tsx"
   - "apps/web/src/components/modals/{PreviousPassword,UndecryptableJournals,DecryptionError,DeleteEntryModal}.tsx"
   - "apps/web/src/store/network*.ts"
   - "patches/rxdb*"

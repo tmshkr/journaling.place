@@ -6,6 +6,7 @@ paths:
   - "apps/web/src/components/{SetAsideNotice,ReadOnlyEntry}.tsx"
   - "apps/web/src/components/setAsideText*.ts"
   - "apps/web/src/components/modals/{Review,review,EarlierPassword,skippingText}*"
+  - "apps/web/src/lib/quill.ts"
   - "packages/e2e/tests/conflicts.spec.ts"
 ---
 
