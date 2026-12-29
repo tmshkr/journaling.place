@@ -1,10 +1,11 @@
 import { clsx } from "clsx";
-import { type KeyboardEvent, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { getOtherUser, useSession } from "src/services/authClient";
 import { forgetUnsaved } from "src/services/unsaved";
 import { useAppDispatch, useAppSelector } from "src/store";
 import { askToDiscard, selectLogout } from "src/store/logout";
 import { selectHasFailedSave } from "src/store/network";
+import { ignoreHeldKey } from "src/utils/ignoreHeldKey";
 
 const buttonStyle = "text-left font-medium text-pen underline";
 
@@ -94,9 +95,4 @@ export function UnsavedTextNotice() {
       </div>
     </div>
   );
-}
-
-/** A key that is still held from the button before doesn't press this one. */
-function ignoreHeldKey(event: KeyboardEvent) {
-  if (event.repeat) event.preventDefault();
 }

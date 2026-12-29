@@ -18,9 +18,11 @@ import {
   startAccount,
   stopAccount,
   unlockEdits,
+  unlockVersions,
 } from "./account";
 import * as database from "./database";
 import { createObjectId } from "../../utils/objectId";
+import { closeModal } from "../../store/modal";
 import { deleteEntryForever, saveEntry, trashEntry } from "./entries";
 import { type Connection, FakeServer } from "./fakeServer";
 import { cryptoItems } from "./memoryStorage";
@@ -596,6 +598,80 @@ describe("when the server refuses the connection's session", () => {
   });
 });
 
+describe("versions that were set aside", () => {
+  const listed = () =>
+    mocks.dispatch.mock.calls
+      .map(([action]) => action)
+      .filter(({ type }) => type === "setAside/setVersions")
+      .pop()?.payload;
+  let db!: database.JournalDatabase;
+
+  beforeEach(async () => {
+    const { openDatabase } = database;
+    vi.spyOn(database, "openDatabase").mockImplementation(
+      async (user) => (db = await openDatabase(user))
+    );
+    await startAccount(userId);
+    await untilLoaded();
+  });
+
+  it("are listed without their text, until the account is closed", async () => {
+    const [second, first] = [newId(), newId()].reverse();
+    const version = async (id: string) => ({
+      ...(await writtenElsewhere("secret", { id })),
+      dirty: true,
+    });
+    await setAside(db, await version(first), "edited");
+    await setAside(db, await version(second), "deleted");
+    await setAside(db, await version(first), "locked");
+    const ofEntry = (entryId: string, reason: string) => ({
+      id: expect.stringContaining(`${entryId}:`),
+      entryId,
+      reason,
+      createdAt: expect.any(String),
+    });
+    await until(() =>
+      expect(listed()).toEqual([
+        ofEntry(first, "edited"),
+        ofEntry(first, "locked"),
+        ofEntry(second, "deleted"),
+      ])
+    );
+
+    const [row] = await db.setAside.find().exec();
+    await row.remove();
+    await until(() => expect(listed()).toHaveLength(2));
+
+    await stopAccount();
+    expect(listed()).toEqual([]);
+  });
+
+  it("can be read with an earlier password, if it's that of one of them", async () => {
+    const earlier = await newKey("earlier password");
+    const id = newId();
+    await makeCurrent(earlier);
+    const text = await keyring.encryptEntry("written before");
+    await makeCurrent(key);
+    keyring.forgetKeys();
+    cryptoItems.delete(`keyring:${earlier.salt}`);
+    await makeCurrent(key);
+    const entry = { ...(await writtenElsewhere("", { id })), ...text };
+    await setAside(db, { ...entry, dirty: true }, "locked");
+
+    // The current one is right for nothing here.
+    expect(await unlockVersions("password")).toBe(false);
+    expect(await unlockVersions("something else")).toBe(false);
+    expect(keyring.hasKeyFor(earlier.salt)).toBe(false);
+    expect(await unlockVersions("earlier password")).toBe(true);
+    expect(await keyring.decryptEntry(text)).toBe("written before");
+  });
+
+  it("aren't shown any more once another account is opened", async () => {
+    await stopAccount();
+    expect(mocks.dispatch).toHaveBeenCalledWith(closeModal("ReviewVersions"));
+  });
+});
+
 // They were kept at a logout, which removed the keys, and the password was
 // changed on another device before the user signed in here again.
 describe("edits that need an earlier password", () => {
@@ -857,6 +933,24 @@ describe("edits that need an earlier password", () => {
       connection.offline = false;
       await startAccount(userId);
       await expectSetAside();
+    });
+
+    // The server's versions haven't taken their place yet.
+    it("sync after all if the password is entered while there is no connection", async () => {
+      connection.offline = true;
+      await setAsideLockedEdits();
+      await stopAccount();
+      await startAccount(userId);
+      await until(() => expect(getJournalCache().loaded).toBe(true));
+      expect(await unlockVersions("password")).toBe(true);
+      connection.offline = false;
+      server.signal();
+      await until(async () =>
+        expect(await textOnServer(edited)).toBe("locked edit")
+      );
+      await until(async () =>
+        expect(await textOnServer(added)).toBe("locked entry")
+      );
     });
 
     it("keeps a version of the server's that changed or was deleted meanwhile", async () => {

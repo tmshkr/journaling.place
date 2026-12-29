@@ -39,13 +39,17 @@ export const modalSlice = createSlice({
         state[key] = action.payload[key];
       }
     },
+    /** Closes the dialog with that name, if it's the one that is open. */
+    closeModal: (state, action: PayloadAction<string>) => {
+      if (state.name === action.payload) state.isVisible = false;
+    },
     setLockedEdits: (state, action: PayloadAction<LockedEdits>) => {
       state.lockedEdits = action.payload;
     },
   },
 });
 
-export const { setLockedEdits, setModal } = modalSlice.actions;
+export const { closeModal, setLockedEdits, setModal } = modalSlice.actions;
 /**
  * The dialog to show. The warning before a logout covers any other one, also
  * one that can't be closed, which is there again afterwards. The dialog that

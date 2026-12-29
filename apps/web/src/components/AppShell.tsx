@@ -30,6 +30,7 @@ import { PasswordChangeNotice } from "./PasswordChangeNotice";
 import { SearchBar } from "./SearchBar";
 import { SearchResults } from "./SearchResults";
 import { SessionNotices } from "./SessionNotices";
+import { SetAsideNotice } from "./SetAsideNotice";
 import { FloatingActionButton } from "src/components/FloatingActionButton";
 
 import Link from "next/link";
@@ -263,6 +264,7 @@ export function AppShell({ children }) {
                 while the app tries again.
               </p>
             )}
+            <SetAsideNotice />
             {children}
           </main>
           <FloatingActionButton />

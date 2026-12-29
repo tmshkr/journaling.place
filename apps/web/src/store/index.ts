@@ -6,6 +6,7 @@ import logoutReducer from "./logout";
 import modalReducer from "./modal";
 import networkReducer from "./network";
 import passwordChangeReducer from "./passwordChange";
+import setAsideReducer from "./setAside";
 
 export function makeStore() {
   return configureStore({
@@ -15,6 +16,7 @@ export function makeStore() {
       modal: modalReducer,
       network: networkReducer,
       passwordChange: passwordChangeReducer,
+      setAside: setAsideReducer,
     },
   });
 }

@@ -11,6 +11,7 @@ import { DeleteEntryModal } from "./DeleteEntryModal";
 import { LogoutWarning } from "./LogoutWarning";
 import { PasswordInput } from "./PasswordInput";
 import { PreviousPassword } from "./PreviousPassword";
+import { ReviewVersions } from "./ReviewVersions";
 import { UndecryptableJournals } from "./UndecryptableJournals";
 
 const modals = {
@@ -20,6 +21,7 @@ const modals = {
   LogoutWarning,
   PasswordInput,
   PreviousPassword,
+  ReviewVersions,
   UndecryptableJournals,
 };
 
@@ -99,7 +101,9 @@ export function Modal({ arePasswordsHidden = false }: ModalProps) {
               <Dialog.Panel
                 ref={panel}
                 className={clsx(
-                  "sheet relative w-full max-w-[480px] overflow-hidden transition-all",
+                  "sheet relative w-full overflow-hidden transition-all",
+                  // Two texts beside each other.
+                  name === "ReviewVersions" ? "max-w-[860px]" : "max-w-[480px]",
                   isSheet
                     ? "pb-[26px] max-sm:!rounded-[0_18px_0_0] sm:pb-3"
                     : "px-6 py-7",

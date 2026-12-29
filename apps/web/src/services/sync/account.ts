@@ -21,7 +21,8 @@ import { addPreviousPassword, hasKeyFor } from "src/services/keyring";
 import { journalStore } from "src/services/localForage";
 import { onConnectionChange, resetRpc, rpc } from "src/services/rpc";
 import { store } from "src/store";
-import { setLockedEdits } from "src/store/modal";
+import { closeModal, setLockedEdits } from "src/store/modal";
+import { type SetAsideVersion, setVersions } from "src/store/setAside";
 import {
   type JournalDatabase,
   listAccounts,
@@ -36,6 +37,14 @@ import { type Replication, startReplication } from "./replication";
 import { findSetAside, isLocked, setAside } from "./setAside";
 import { resetSyncStatus, updateSyncStatus } from "./status";
 import { tidyKeys } from "./tidyKeys";
+
+// So that they're there without a connection, once the entries are open.
+export {
+  discardVersion,
+  loadVersion,
+  saveAsNewEntry,
+  useThisVersion,
+} from "./review";
 
 const RETRY_TIME = 1000;
 
@@ -232,6 +241,15 @@ export function unlockEdits(password: string): Promise<boolean> {
 }
 
 /**
+ * Tries a password on the versions that were set aside and need an earlier one.
+ *
+ * @returns False if it decrypts none of them.
+ */
+export function unlockVersions(password: string): Promise<boolean> {
+  return fromAccount((account) => account.unlockVersions(password));
+}
+
+/**
  * Gives up the edits that need an earlier password: keeps each one for review,
  * still encrypted, and then has the server's version take its place. Closing
  * the tab or a full disk loses none, because an edit stays in place until its
@@ -310,6 +328,7 @@ async function openAccount(userId: string) {
   let missingSalt: string | null = null;
   const dirty = new Set<string>();
   const refused = new Set<string>();
+  const setAsideVersions = new Map<string, SetAsideVersion>();
   /** Entries that aren't synced yet may still need an earlier key. */
   let isUntidy = false;
   let tidying: Promise<void> = Promise.resolve();
@@ -329,6 +348,18 @@ async function openAccount(userId: string) {
     if (rows.some(({ isAnswered, _deleted }) => isAnswered && !_deleted)) {
       tryAgain();
     }
+  });
+  follow(db.setAside, signal, (rows) => {
+    for (const { id, entryId, reason, createdAt, _deleted } of rows) {
+      if (_deleted) setAsideVersions.delete(id);
+      else setAsideVersions.set(id, { id, entryId, reason, createdAt });
+    }
+    const placeOf = (version: SetAsideVersion) =>
+      `${version.entryId} ${version.createdAt}`;
+    const versions = [...setAsideVersions.values()].sort((a, b) =>
+      placeOf(a) < placeOf(b) ? -1 : 1
+    );
+    store.dispatch(setVersions(versions));
   });
   follow(db.entries, signal, (rows) => {
     updateSet(dirty, rows, (entry) => entry.dirty);
@@ -481,6 +512,17 @@ async function openAccount(userId: string) {
     await askForEarlierPassword();
   }
 
+  /** Tries a password on texts. Returns false if it decrypts none of them. */
+  async function unlock(locked: LocalEntry[], password: string) {
+    const unlocked = await addKeysFor(locked, password);
+    if (!unlocked.length) return false;
+    retryDecryption();
+    // An entry can still have the text of a version that was set aside, if the
+    // server's hasn't taken its place yet. It then syncs after all.
+    await noteAnswered(unlocked);
+    return true;
+  }
+
   /** Starts syncing again, which tries the entries that were refused. */
   function tryAgain() {
     if (!replication || !db.isLeader()) return;
@@ -498,6 +540,9 @@ async function openAccount(userId: string) {
     setNotReady();
     clearJournals();
     store.dispatch(setLockedEdits({ count: 0, neverSynced: 0 }));
+    store.dispatch(setVersions([]));
+    // It shows decrypted texts.
+    store.dispatch(closeModal("ReviewVersions"));
     resetSyncStatus();
   }
 
@@ -551,25 +596,15 @@ async function openAccount(userId: string) {
     stopSyncing,
     /** Another tab may have closed it by removing the database. */
     isClosed: () => db.closed,
-    async unlockEdits(password: string) {
-      const locked = await findLockedEdits();
-      const unlocked: LocalEntry[] = [];
-      for (const salt of new Set(locked.map((entry) => entry.salt))) {
-        const samples = locked.filter((entry) => entry.salt === salt);
-        const isRight = await addPreviousPassword({
-          password,
-          salt,
-          samples: samples.map(({ ciphertext, iv }) => ({
-            ciphertext: ciphertext!,
-            iv: iv!,
-          })),
-        });
-        if (isRight) unlocked.push(...samples);
+    unlockEdits: async (password: string) =>
+      unlock(await findLockedEdits(), password),
+    async unlockVersions(password: string) {
+      const locked: LocalEntry[] = [];
+      for (const row of await read(db.setAside.find())) {
+        const { entry } = row.toMutableJSON();
+        if (await isLocked(entry)) locked.push(entry);
       }
-      if (!unlocked.length) return false;
-      retryDecryption();
-      await noteAnswered(unlocked);
-      return true;
+      return unlock(locked, password);
     },
     async setAsideLockedEdits() {
       const locked = await findLockedEdits();
@@ -594,6 +629,27 @@ async function openAccount(userId: string) {
       await db.close();
     },
   };
+}
+
+/**
+ * Adds the keys that an earlier password makes for the locked texts, if it's
+ * the right one, and returns the texts that can be decrypted now.
+ */
+async function addKeysFor(locked: LocalEntry[], password: string) {
+  const unlocked: LocalEntry[] = [];
+  for (const salt of new Set(locked.map((entry) => entry.salt))) {
+    const entries = locked.filter((entry) => entry.salt === salt);
+    const isRight = await addPreviousPassword({
+      password,
+      salt,
+      samples: entries.map(({ ciphertext, iv }) => ({
+        ciphertext: ciphertext!,
+        iv: iv!,
+      })),
+    });
+    if (isRight) unlocked.push(...entries);
+  }
+  return unlocked;
 }
 
 function updateSet<Row extends { id: string; _deleted: boolean }>(

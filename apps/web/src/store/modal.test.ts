@@ -4,7 +4,12 @@ import logoutReducer, {
   type Unsynced,
   warnBeforeLogout,
 } from "./logout";
-import reducer, { selectModal, setLockedEdits, setModal } from "./modal";
+import reducer, {
+  closeModal,
+  selectModal,
+  setLockedEdits,
+  setModal,
+} from "./modal";
 
 it("asks for an earlier password only while no other dialog is open", () => {
   const shown = (...actions) => {
@@ -69,4 +74,11 @@ it("shows the logout warning over a dialog that has to stay, and then that again
   expect(shown()).toEqual(warning);
   dispatch(closeLogoutWarning());
   expect(shown()?.name).toBe("PreviousPassword");
+});
+
+it("closes a dialog only if that is the one that is open", () => {
+  const review = { name: "ReviewVersions", isVisible: true, keepOpen: false };
+  const open = reducer(undefined, setModal(review));
+  expect(reducer(open, closeModal("PasswordInput")).isVisible).toBe(true);
+  expect(reducer(open, closeModal("ReviewVersions")).isVisible).toBe(false);
 });

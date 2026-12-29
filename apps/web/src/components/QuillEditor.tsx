@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import Quill, { Parchment } from "quill";
 import QuillMarkdown from "quilljs-markdown";
 import { useQuery } from "react-query";
 import {
@@ -10,8 +9,6 @@ import {
 import { Tooltip } from "react-tooltip";
 import "react-tooltip/dist/react-tooltip.css";
 import "quilljs-markdown/dist/quilljs-markdown-common-style.css";
-import "quill/dist/quill.core.css";
-import "quill/dist/quill.snow.css";
 
 import { useAppSelector } from "src/store";
 import { setLoading } from "src/store/loading";
@@ -21,18 +18,11 @@ import { type EntryState, openEntry } from "src/services/entryEditing";
 import type { JournalCache } from "src/services/journal";
 import { restoreEntry, trashEntry } from "src/services/sync/entries";
 import dayjs from "src/lib/dayjs";
+import Quill from "src/lib/quill";
 
 import { OtherEntries } from "./OtherEntries";
 import { FollowUpQuestion } from "./FollowUpQuestion";
 import { modelQuote, parseConversation } from "src/services/entryConversation";
-
-// Lets a line keep who wrote it, as <blockquote data-author="model">.
-Quill.register(
-  new Parchment.Attributor("author", "data-author", {
-    scope: Parchment.Scope.BLOCK,
-    whitelist: [modelQuote.author],
-  }),
-);
 
 const Delta = Quill.import("delta");
 
