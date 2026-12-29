@@ -15,6 +15,6 @@ it("makes a check that only the password's key decrypts, and the server takes", 
   // Nothing about the user is in it.
   const bytes = (text: string) => new Uint8Array(Buffer.from(text, "base64"));
   expect(await decrypt(bytes(check.ciphertext), bytes(check.iv), key)).toBe(
-    KEY_CHECK_TEXT,
+    KEY_CHECK_TEXT
   );
 });

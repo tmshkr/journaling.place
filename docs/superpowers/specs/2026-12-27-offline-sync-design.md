@@ -99,8 +99,9 @@ Three stacked PRs, each planned separately when the one before it is settled.
 
 **Checking a password**
 - The account has a key check: a fixed text, encrypted with the user's key, and the salt of that key.
-  A password is right if its key decrypts it, whatever the entries say, so an account without entries
-  doesn't accept any password on a second device. It's saved in the same write as the salt, and doesn't
+  A password is right if its key decrypts it, so an account without entries doesn't accept any password
+  on a second device. One that fails is still accepted if it decrypts a recent entry, or one on the
+  device: earlier, a mistyped password could be used, and what it wrote can only be read with it. It's saved in the same write as the salt, and doesn't
   count if its salt isn't the current one, as after older code changes the password.
 - Accounts from before this get one from a device that has every entry synced and can read them all.
   One with an unreadable entry never does, because it may have two passwords in use. For those, a

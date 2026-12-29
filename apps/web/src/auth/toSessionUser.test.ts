@@ -19,6 +19,6 @@ it("has the salt, but not the key check", () => {
     salt: { type: "Buffer", data: Array(16).fill(1) },
   });
   expect(
-    toSessionUser({ ...user, salt: null, keyCheck: null }).salt,
+    toSessionUser({ ...user, salt: null, keyCheck: null }).salt
   ).toBeNull();
 });

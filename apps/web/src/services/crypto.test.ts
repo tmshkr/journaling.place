@@ -44,8 +44,9 @@ const mocks = vi.hoisted(() => {
       pauseSyncing: vi.fn(async () => {}),
       openWithoutSyncing: vi.fn(async (_userId: string) => {}),
       findSamples: vi.fn(
-        async (_salt: string): Promise<{ ciphertext: string; iv: string }[]> =>
-          []
+        async (
+          _salt: string
+        ): Promise<{ ciphertext: string; iv: string }[]> => []
       ),
     },
     logoutTabs: {
@@ -497,22 +498,29 @@ it("asks for a password that another tab says was changed, on a new connection",
 describe("createKey, for an account with a key check", () => {
   let salt: Uint8Array;
   const deriveKey = (password: string) => cipher.deriveKey(password, salt);
-  /** An entry on the server and on this device. */
-  async function writeEntry(password: string) {
+  const sampleOf = async (password: string) => {
     const { ciphertext, iv } = await cipher.encrypt(
       "text",
       await deriveKey(password)
     );
-    const bytes = new Uint8Array(ciphertext);
-    mocks.getTestJournals.mockResolvedValue([
-      {
-        ciphertext: Buffer.from(bytes).toJSON(),
-        iv: Buffer.from(iv).toJSON(),
-      },
-    ]);
-    mocks.account.findSamples.mockResolvedValue([
-      { ciphertext: base64(bytes), iv: base64(iv) },
-    ]);
+    return { ciphertext: base64(new Uint8Array(ciphertext)), iv: base64(iv) };
+  };
+  /** Entries on the server, each written with one of the passwords. */
+  async function writeOnServer(...passwords: string[]) {
+    const bytes = (text: string) => Buffer.from(text, "base64").toJSON();
+    const samples = await Promise.all(passwords.map(sampleOf));
+    mocks.getTestJournals.mockResolvedValue(
+      samples.map(({ ciphertext, iv }) => ({
+        ciphertext: bytes(ciphertext),
+        iv: bytes(iv),
+      }))
+    );
+  }
+  /** Entries that only this device has. */
+  async function writeHere(...passwords: string[]) {
+    mocks.account.findSamples.mockResolvedValue(
+      await Promise.all(passwords.map(sampleOf))
+    );
   }
   beforeEach(async () => {
     salt = newSalt();
@@ -534,13 +542,59 @@ describe("createKey, for an account with a key check", () => {
     expect(keyring.currentSalt()).toBe(base64(salt));
   });
 
-  it("goes by the check alone, whatever the entries say", async () => {
-    await writeEntry("wrong");
-    await expect(createKey("wrong")).rejects.toThrow("Decryption failed");
+  it("looks at no entry if the check passes", async () => {
+    await writeOnServer("mistyped");
+    mocks.getTestJournals.mockRejectedValue(new Error("offline"));
     await createKey("password");
     expect(isKeySet()).toBe(true);
     expect(mocks.getTestJournals).not.toHaveBeenCalled();
     expect(mocks.account.findSamples).not.toHaveBeenCalled();
+  });
+
+  // From before there were checks, when an account without entries accepted any.
+  describe("and a device that got a mistyped password before", () => {
+    it("still opens with it if the server has an entry of its own", async () => {
+      await writeOnServer("password", "mistyped");
+      await createKey("mistyped");
+      expect(keyring.currentSalt()).toBe(base64(salt));
+      const { ciphertext, iv } = await sampleOf("mistyped");
+      const entry = { ciphertext, iv, salt: base64(salt) };
+      expect(await keyring.decryptEntry(entry)).toBe("text");
+    });
+
+    it("still opens with it if only this device has one", async () => {
+      await writeOnServer("password");
+      await writeHere("password", "mistyped");
+      await createKey("mistyped");
+      expect(isKeySet()).toBe(true);
+      expect(mocks.account.findSamples).toHaveBeenCalledWith(base64(salt));
+    });
+
+    it("refuses it if it has written nothing", async () => {
+      await writeOnServer("password");
+      await writeHere("password");
+      await expect(createKey("mistyped")).rejects.toThrow("Decryption failed");
+      expect(cryptoStore.items.size).toBe(0);
+    });
+
+    it("refuses any other, also with entries of both", async () => {
+      await writeOnServer("password", "mistyped");
+      await writeHere("password", "mistyped");
+      await expect(createKey("wrong")).rejects.toThrow("Decryption failed");
+      expect(cryptoStore.items.size).toBe(0);
+    });
+
+    it.each([
+      ["the server", mocks.getTestJournals],
+      ["this device", mocks.account.findSamples],
+    ])(
+      "decides nothing if the entries on %s can't be loaded",
+      async (_, load) => {
+        load.mockRejectedValue(new Error("offline"));
+        await expect(createKey("mistyped")).rejects.toThrow("offline");
+        expect(cryptoStore.items.size).toBe(0);
+      }
+    );
   });
 
   it.each([
@@ -559,7 +613,7 @@ describe("createKey, for an account with a key check", () => {
       },
     ],
   ])("decides nothing if the check %s", async (_, breakCheck) => {
-    await writeEntry("password");
+    await writeOnServer("password");
     await breakCheck();
     for (const password of ["password", "wrong"]) {
       const error = await createKey(password).catch((error) => error);
@@ -624,6 +678,11 @@ describe("createKey, for a new account", () => {
 
   it("asks for the password that another device has just created", async () => {
     await createElsewhere("theirs");
+    // The server refuses this on a connection from before there was a salt.
+    mocks.getTestJournals.mockImplementation(async () => {
+      if (!mocks.resetRpc.mock.calls.length) throw new Error("Bad salt");
+      return [];
+    });
     await expect(createKey("mine")).rejects.toThrow("Decryption failed");
     expect(cryptoStore.items.size).toBe(0);
     expect(isKeySet()).toBe(false);
@@ -676,6 +735,7 @@ describe("createKey, without a key check", () => {
   beforeEach(() => {
     salt = newSalt();
     session.user = userWithSalt(salt);
+    mocks.getTestJournals.mockResolvedValue([]);
     vi.spyOn(console, "error").mockImplementation(() => {});
   });
 

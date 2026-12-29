@@ -50,7 +50,7 @@ async function openNewAccount(browser: Browser) {
         ...route.request().headers(),
         "cf-connecting-ip": "198.51.100.1",
       },
-    }),
+    })
   );
   const page = await context.newPage();
   const email = `check-${crypto.randomUUID()}@example.com`;
@@ -129,10 +129,57 @@ test("two devices that create a password at once end up with one", async ({
   await isOpen(page);
   await second.locator("#password_submit").click();
   await expect(
-    second.getByText("Your account already has another password."),
+    second.getByText("Your account already has another password.")
   ).toBeVisible();
 
   await expectOnlyRightPasswordOpens(second);
+});
+
+// From before there were checks, when an account without entries accepted any
+// password on another device.
+test("a password that wrote entries still opens them after a logout, though the check is another's", async ({
+  browser,
+}) => {
+  const { page: first, email } = await openNewAccount(browser);
+  await enterJournalPassword(first, { saveSession: false });
+  await isOpen(first);
+  const { _id, keyCheck } = (await users().findOne({ email }))!;
+  expect(keyCheck).toBeTruthy();
+  await users().updateOne({ _id }, { $unset: { keyCheck: "" } });
+  const page = await openSecondDevice(browser, first);
+  await first.context().close();
+  await submitPassword(page, "mistyped");
+  await expect(passwordInput(page)).toHaveCount(0);
+  await isOpen(page);
+  // This device gives the account a check too, but the first one was first.
+  await expect
+    .poll(async () => (await users().findOne({ _id }))!.keyCheck)
+    .toBeTruthy();
+  await users().updateOne({ _id }, { $set: { keyCheck } });
+
+  await navigate(page, "/new");
+  await page.waitForURL("**/new");
+  await typeInEditor(page, "written with the mistyped password");
+  await expect.poll(() => journals().countDocuments({ authorId: _id })).toBe(1);
+  await isOpen(page);
+  await page.getByRole("link", { name: "Log Out" }).click();
+  await expect(page.locator('[data-test="sign-in-button"]')).toBeVisible({
+    timeout: 15_000,
+  });
+
+  await page.goto(await requestMailedLink(page, email));
+  await passwordInput(page).waitFor();
+  await submitPassword(page, "a third password");
+  await expect(page.getByText("Incorrect password.")).toBeVisible();
+  await submitPassword(page, "mistyped");
+  await expect(passwordInput(page)).toHaveCount(0);
+  await isOpen(page);
+  await navigate(page, "/journal");
+  await expect(
+    page.locator('[data-test="JournalList-entry"]', {
+      hasText: "written with the mistyped password",
+    })
+  ).toHaveCount(1);
 });
 
 test("the session never has the check", async ({ browser }) => {

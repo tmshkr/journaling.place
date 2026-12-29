@@ -17,10 +17,10 @@ export async function createKeyCheck(key: CryptoKey): Promise<KeyCheck> {
 /** Whether a key decrypts a text, such as a key check or an entry's. */
 export function canDecrypt(
   key: CryptoKey,
-  { ciphertext, iv }: { ciphertext: string; iv: string },
+  { ciphertext, iv }: { ciphertext: string; iv: string }
 ) {
   return decrypt(fromBase64(ciphertext), fromBase64(iv), key).then(
     () => true,
-    () => false,
+    () => false
   );
 }

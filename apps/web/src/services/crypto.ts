@@ -345,8 +345,7 @@ const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 type Encrypted = { ciphertext: string; iv: string };
 
 /**
- * Whether a key is the one for the user's salt. If the account has a key check,
- * that alone decides, because an entry can be damaged, or there may be none.
+ * Whether a password's key opens the account.
  *
  * @throws If that can't be told, which doesn't mean that the password is wrong.
  */
@@ -355,22 +354,27 @@ async function isRightKey(key: CryptoKey, salt: string) {
   // can be older than a password change.
   const current = await rpc.sync.getKeyCheck();
   if (current.salt !== salt) throw new Error("The salt has changed");
-  return current.keyCheck
-    ? canDecrypt(key, current.keyCheck)
-    : decryptsAnyEntry(key, salt);
+  const { keyCheck } = current;
+  if (keyCheck && (await canDecrypt(key, keyCheck))) return true;
+
+  // The key can still have written some of the entries. Before there were key
+  // checks, an account without entries accepted any password, so a device can
+  // have got a mistyped one, and what it wrote can only be read with that. With
+  // a check, no new password gets in this way.
+  const found = await tryEntries(key, salt);
+  // Without a check, nothing says that the key is wrong if there are no entries.
+  // That can't be removed: an account from before there were checks only gets
+  // one from a device that can read every entry (`addMissingKeyCheck`).
+  if (found === "no entries") return !keyCheck;
+  return found === "decrypted";
 }
 
 /**
- * Whether a key decrypts any of the user's most recent entries, on the server
- * or on this device, which may have some that never synced. One is enough,
- * because a single damaged or stale entry shouldn't reject the password. If
- * there are no entries, any key is right.
- *
- * This is for accounts without a key check, and can't be removed: one from
- * before there were any only gets it from a device that can read every entry
- * (`addMissingKeyCheck` in `sync/account.ts`), which may never happen.
+ * Tries a key on the user's most recent entries, on the server and on this
+ * device, which may have some that never synced. One that it decrypts is enough,
+ * because another can be damaged, or have another key.
  */
-async function decryptsAnyEntry(key: CryptoKey, salt: string) {
+async function tryEntries(key: CryptoKey, salt: string) {
   const decryptsAny = async (samples: Encrypted[]) => {
     for (const sample of samples) {
       if (await canDecrypt(key, sample)) return true;
@@ -383,11 +387,11 @@ async function decryptsAnyEntry(key: CryptoKey, salt: string) {
         ? [{ ciphertext: textOf(ciphertext), iv: textOf(iv) }]
         : []
   );
-  if (await decryptsAny(onServer)) return true;
+  if (await decryptsAny(onServer)) return "decrypted";
   const { findSamples } = await loadAccount();
   const here = await findSamples(salt);
-  if (await decryptsAny(here)) return true;
-  return !onServer.length && !here.length;
+  if (await decryptsAny(here)) return "decrypted";
+  return onServer.length || here.length ? "not decrypted" : "no entries";
 }
 
 /** Bytes from the server, in base64. */
@@ -444,6 +448,8 @@ export async function createKey(password: string) {
         await refreshServerSalt();
         const current = getSessionUser();
         if (current?.id !== user.id || !current.salt) throw error;
+        // The server refuses to send entries on a connection from before that.
+        await resetRpc();
         return deriveRightKey(password, current.salt);
       });
 

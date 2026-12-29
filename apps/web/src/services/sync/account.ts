@@ -17,12 +17,7 @@ import {
   getSessionUser,
   refreshSession,
 } from "src/services/authClient";
-import { canDecrypt, createKeyCheck } from "src/services/keyCheck";
-import {
-  addPreviousPassword,
-  getCurrentKey,
-  hasKeyFor,
-} from "src/services/keyring";
+import { addPreviousPassword, hasKeyFor } from "src/services/keyring";
 import { journalStore } from "src/services/localForage";
 import { onConnectionChange, resetRpc, rpc } from "src/services/rpc";
 import { store } from "src/store";
@@ -37,6 +32,11 @@ import {
   type RefusedEntry,
   type SetAsideReason,
 } from "./database";
+import {
+  addMissingKeyCheck,
+  findDirty,
+  findSamplesIn,
+} from "./missingKeyCheck";
 import { setNotReady, setReady } from "./ready";
 import { type Replication, startReplication } from "./replication";
 import { findSetAside, forgetDiscarded, isLocked, setAside } from "./setAside";
@@ -184,22 +184,6 @@ export async function countUnsynced(
 export async function findSamples(salt: string) {
   return (await inDatabase((db) => findSamplesIn(db, salt))) ?? [];
 }
-
-async function findSamplesIn(db: JournalDatabase, salt: string) {
-  const inPlace = await read(db.entries.find({ selector: { salt } }));
-  const setAside = await read(db.setAside.find());
-  const entries = [
-    ...inPlace.map((doc) => doc.toMutableJSON()),
-    ...setAside.map((doc) => doc.toMutableJSON().entry),
-  ];
-  return entries.flatMap((entry) => {
-    const { ciphertext, iv } = entry;
-    return entry.salt === salt && ciphertext && iv ? [{ ciphertext, iv }] : [];
-  });
-}
-
-const findDirty = (db: JournalDatabase) =>
-  read(db.entries.find({ selector: { dirty: true } }));
 
 /**
  * Those of the edits whose text the server refuses, and why. One that needs an
@@ -420,7 +404,7 @@ async function openAccount(userId: string) {
     // Also if some entries aren't synced, because one that is refused never
     // is. It keeps the keys that they need.
     tidy();
-    addMissingKeyCheck();
+    addKeyCheck();
     isUntidy = dirty.size > 0;
   }
 
@@ -428,7 +412,7 @@ async function openAccount(userId: string) {
     if (!isUntidy || dirty.size || signal.aborted) return;
     isUntidy = false;
     tidy();
-    addMissingKeyCheck();
+    addKeyCheck();
   }
 
   function tidy() {
@@ -439,31 +423,8 @@ async function openAccount(userId: string) {
       );
   }
 
-  /**
-   * Gives an account from before there were key checks one, for the current key.
-   * Only if that key decrypts every entry: with one that has another key, the
-   * account has two passwords, and a check would shut one of them out for good.
-   * So it waits until everything is synced, because the server may have another
-   * text for an entry that was edited here. If this fails, the next page that
-   * opens the account tries again.
-   */
-  function addMissingKeyCheck() {
-    const add = async () => {
-      const current = getCurrentKey();
-      if (!current) return;
-      const { key, salt } = current;
-      const stored = await rpc.sync.getKeyCheck(undefined, { signal });
-      if (stored.salt !== salt || stored.keyCheck) return;
-      if ((await findDirty(db)).length) return;
-      for (const sample of await findSamplesIn(db, salt)) {
-        if (!(await canDecrypt(key, sample))) return;
-      }
-      const keyCheck = await createKeyCheck(key);
-      // Another device may be first, and then that one's check stays. If another
-      // account has signed in, the server refuses this one's salt.
-      await rpc.sync.addKeyCheck({ salt, keyCheck }, { signal });
-    };
-    add().catch((error) => {
+  function addKeyCheck() {
+    addMissingKeyCheck({ db, signal }).catch((error) => {
       if (signal.aborted) return;
       console.error("Unable to add a key check", (error as Error)?.name);
     });

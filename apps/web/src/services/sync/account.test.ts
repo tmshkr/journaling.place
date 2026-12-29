@@ -2,7 +2,15 @@ import "fake-indexeddb/auto";
 import type { SyncEntry } from "common/sync/schemas.ts";
 import { ORPCError } from "@orpc/client";
 import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  type MockInstance,
+  vi,
+} from "vitest";
 import {
   getJournalCache,
   getUndecryptableJournals,
@@ -28,6 +36,7 @@ import {
   useThisVersion as putInPlace,
 } from "./account";
 import * as database from "./database";
+import * as missingKeyCheck from "./missingKeyCheck";
 import { createObjectId } from "../../utils/objectId";
 import { closeModal } from "../../store/modal";
 import type { ReviewChoice } from "./review";
@@ -421,19 +430,17 @@ describe("the key", () => {
 });
 
 describe("the key check of an account from before there were any", () => {
-  /** Opens the account, and waits until it's done with what it checks then. */
-  async function open() {
-    await startAccount(userId);
-    await until(() => expect(status()).toBe("succeeded"));
-    await until(() => expect(mocks.journalStore.clear).toHaveBeenCalled());
+  let attempts: MockInstance<typeof missingKeyCheck.addMissingKeyCheck>;
+  beforeEach(() => {
+    attempts = vi.spyOn(missingKeyCheck, "addMissingKeyCheck");
+  });
+  const untilAdded = () => until(() => expect(server.keyCheck).not.toBeNull());
+  /** Waits until the account has tried to add one, and that has ended. */
+  async function untilTried() {
+    await until(() => expect(attempts).toHaveBeenCalledOnce());
+    await Promise.allSettled([attempts.mock.results[0].value]);
   }
-  const untilAdded = () =>
-    until(() => expect(server.keyCheck).not.toBeNull());
-  /** Long enough for one to be added, if that was going to happen. */
-  const waitForNone = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(server.keyCheck).toBeNull();
-  };
+
   /** An entry with the account's salt, but another password's key. */
   async function withOtherKey(): Promise<Partial<SyncEntry>> {
     const other = await deriveKey("another password", key.saltBytes);
@@ -443,13 +450,13 @@ describe("the key check of an account from before there were any", () => {
 
   it("is added once this device has read every entry", async () => {
     await onServer("one", "two");
-    await open();
+    await startAccount(userId);
     await untilAdded();
     expect(await canDecrypt(key.key, server.keyCheck!)).toBe(true);
   });
 
   it("is added for an account without entries too", async () => {
-    await open();
+    await startAccount(userId);
     await untilAdded();
   });
 
@@ -459,16 +466,17 @@ describe("the key check of an account from before there were any", () => {
     connection.beforePull = () => opened.wait();
     await startAccount(userId);
     await opened.reached;
-    await waitForNone();
+    expect(attempts).not.toHaveBeenCalled();
     opened.open();
     await untilAdded();
   });
 
-  it("isn't added if an entry has another key, which it would shut out", async () => {
+  it("isn't added if an entry has another key", async () => {
     await onServer("one");
     server.write(await writtenElsewhere("theirs", await withOtherKey()));
-    await open();
-    await waitForNone();
+    await startAccount(userId);
+    await untilTried();
+    expect(server.keyCheck).toBeNull();
   });
 
   it("isn't added if a version that was set aside has another key", async () => {
@@ -476,8 +484,9 @@ describe("the key check of an account from before there were any", () => {
     const db = await database.openDatabase(userId);
     await setAside(db, { ...version, dirty: true }, "edited");
     await db.close();
-    await open();
-    await waitForNone();
+    await startAccount(userId);
+    await untilTried();
+    expect(server.keyCheck).toBeNull();
   });
 
   // The server may have another text for it, which isn't here.
@@ -490,7 +499,8 @@ describe("the key check of an account from before there were any", () => {
     pulling.open();
     await untilLoaded();
     await pushing.reached;
-    await waitForNone();
+    await untilTried();
+    expect(server.keyCheck).toBeNull();
     pushing.open();
     await untilAdded();
   });
@@ -499,8 +509,8 @@ describe("the key check of an account from before there were any", () => {
     const other = await deriveKey("another password", key.saltBytes);
     const first = await createKeyCheck(other);
     server.keyCheck = first;
-    await open();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await startAccount(userId);
+    await untilTried();
     expect(server.keyCheck).toEqual(first);
   });
 
@@ -512,8 +522,8 @@ describe("the key check of an account from before there were any", () => {
       reached = others;
       return answer;
     };
-    await open();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await startAccount(userId);
+    await untilTried();
     expect(reached).toBe(others);
     expect(others.keyCheck).toBeNull();
     expect(server.keyCheck).toBeNull();
