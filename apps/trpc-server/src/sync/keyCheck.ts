@@ -25,8 +25,8 @@ export function toKeyCheckDocument({
 
 /**
  * The user's salt and key check, or null for one that they don't have. They are
- * read at once, so they belong together. Any session may ask, also one from before a
- * password change: that is how such a device learns of the new salt.
+ * read at once, so they belong together. Any session may ask, also one from
+ * before a password change: that is how such a device learns of the new salt.
  */
 export const getKeyCheck = sessionProcedure.handler(({ context }) =>
   readKeyCheck(context.mongoClient, context.user.id),
@@ -34,8 +34,7 @@ export const getKeyCheck = sessionProcedure.handler(({ context }) =>
 
 /**
  * Stores a check for an account from before there were any, unless it has one by
- * now. Returns what getKeyCheck does, so the check may
- * be another device's.
+ * now. Returns what getKeyCheck does, so the check may be another device's.
  */
 export const addKeyCheck = sessionProcedure
   .input(z.object({ salt: base64Schema, keyCheck: keyCheckSchema }))
