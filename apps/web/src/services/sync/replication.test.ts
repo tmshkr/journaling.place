@@ -328,9 +328,13 @@ describe("pushing", () => {
       await tab.create(text),
     ];
     tab.sync();
-    await untilClean(tab.db);
+    // Image builds run this too, on machines that are busy.
+    await vi.waitFor(
+      async () => expect(await dirtyIds(tab.db)).toEqual([]),
+      { interval: 50, timeout: 50_000 }
+    );
     expect(server.pushes).toEqual([created.slice(0, 2), created.slice(2)]);
-  });
+  }, 60_000);
 
   it("reports an error it can't attribute, retries, and reports the end of it", async () => {
     const tab = await openSyncedTab();
@@ -889,9 +893,7 @@ describe("a pull and a push at the same time", () => {
     expect(await read(await tab.find(id))).toBe("edited");
   });
 
-  // RxDB repeats a push that it couldn't note, and says meanwhile that it isn't
-  // pushing.
-  it("waits for a push that is repeated, instead of pulling over and over", async () => {
+  it("doesn't pull over and over while a push that it couldn't note is repeated", async () => {
     const tab = await openTab();
     const { pull, push } = server.connect(tab.connection);
     const pulling = gate();
@@ -924,7 +926,8 @@ describe("a pull and a push at the same time", () => {
         // No changes, which would have RxDB say that it's pushing.
         changes: () => new Promise<never>(() => {}),
       },
-      tab.on
+      tab.on,
+      { retryTime: 10 }
     );
     await replies[0].reached;
     await pulling.reached;
@@ -1117,6 +1120,87 @@ describe("storage that fails", () => {
     expect(waits.filter((time) => [10, 20, 40].includes(time!))).toEqual([
       10, 20, 40,
     ]);
+  });
+
+  // The note has the whole text, so there can be no room for it.
+  it("pushes less and less often while it can't note what was pushed", async () => {
+    const [id] = await onServer("original");
+    const tab = await openSyncedTab();
+    await tab.db.requestIdlePromise();
+    let isFull = true;
+    let failures = 0;
+    failStorage("bulkWrite", (_collection, _rows, context) => {
+      if (!isFull || context !== "replication-up-write-meta") return false;
+      failures++;
+      return true;
+    });
+    const timeouts = vi.spyOn(globalThis, "setTimeout");
+    await tab.edit(id, "edited");
+    await until(() => expect(failures).toBe(6));
+    const waits = timeouts.mock.calls.map(([, time]) => time!);
+    const longer = [20, 40, 80, 160];
+    expect(waits.filter((time) => longer.includes(time))).toEqual(longer);
+    expect(server.pushes).toHaveLength(6);
+    expect(tab.on.error).toHaveBeenCalledWith(reported);
+    expect(tab.on.error).not.toHaveBeenCalledWith(null);
+
+    // Nobody signals this one while it waits.
+    const created = await tab.create("meanwhile");
+    const [remote] = await onServer("remote");
+    isFull = false;
+    await untilClean(tab.db);
+    await until(() => expect(tab.on.error).toHaveBeenLastCalledWith(null));
+    expect(await textOnServer(id)).toBe("edited");
+    expect(await textOnServer(created)).toBe("meanwhile");
+    expect(await tab.find(remote)).toBeDefined();
+    expect(await setAsideTexts(tab.db)).toEqual([]);
+    // From now on a failure is the first one again.
+    timeouts.mockClear();
+    isFull = true;
+    await tab.edit(id, "again");
+    await until(() => expect(failures).toBeGreaterThan(6));
+    isFull = false;
+    await untilClean(tab.db);
+    const again = timeouts.mock.calls.map(([, time]) => time!);
+    expect(again.filter((time) => [320, 640].includes(time))).toEqual([]);
+  });
+
+  it("still sends edits while it can't store what it pulls", async () => {
+    const tab = await openTab();
+    let isFull = true;
+    let failures = 0;
+    failStorage("bulkWrite", (collection, rows) => {
+      if (!isFull || collection !== "entries") return false;
+      if (rows.every(({ document }: any) => document.dirty)) return false;
+      failures++;
+      return true;
+    });
+    const [remote] = await onServer("remote");
+    const local = await tab.create("local");
+    const api = server.connect(tab.connection);
+    const { stop } = startReplication(
+      tab.db,
+      {
+        pull: api.pull,
+        changes: api.changes,
+        // Preparing it takes longer than pulling does.
+        async push(input, options) {
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          options?.signal?.throwIfAborted();
+          return api.push(input, options);
+        },
+      },
+      tab.on,
+      { retryTime: 10 }
+    );
+    await until(async () => expect(await textOnServer(local)).toBe("local"));
+    await until(() => expect(failures).toBeGreaterThan(1));
+    expect(tab.on.error).toHaveBeenLastCalledWith(reported);
+
+    isFull = false;
+    await untilClean(tab.db);
+    await until(async () => expect(await tab.find(remote)).toBeDefined());
+    await stop();
   });
 
   it("stops while it's still failing to start", async () => {

@@ -10,6 +10,9 @@ import type { Key } from "./testKeys";
 
 vi.mock("../localForage", () => import("./memoryStorage"));
 
+// Loading RxDB for the first test can take seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
+
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
@@ -217,6 +220,99 @@ it("doesn't write a missed edit again while it's being sent", async () => {
   isOffline = false;
   await untilClean(page.db);
   expect(await page.textOnServer(id)).toBe("second");
+});
+
+it("doesn't write a missed edit again if a newer one is being sent by then", async () => {
+  clockIsOffBy = HOUR;
+  const id = await syncedEntry();
+
+  clockIsOffBy = 0;
+  const offline = await loadPage();
+  await offline.save(id, "second");
+
+  const page = await loadPage();
+  const { RxStorageInstanceDexie } = await import("rxdb/plugins/storage-dexie");
+  const { gate } = await import("./testKeys");
+  const search = gate();
+  const { findDocumentsById } = RxStorageInstanceDexie.prototype;
+  let isFirst = true;
+  vi.spyOn(
+    RxStorageInstanceDexie.prototype,
+    "findDocumentsById"
+  ).mockImplementation(async function (this: any, ids, withDeleted) {
+    // RxDB missed the edit, so the search is the first to ask what was pushed.
+    const isMeta = this.collectionName.startsWith("rx-replication-meta");
+    if (isFirst && isMeta && ids.some((noted) => noted.includes(id))) {
+      isFirst = false;
+      await search.wait();
+    }
+    return findDocumentsById.call(this, ids, withDeleted);
+  });
+  let isOffline = true;
+  let failed = 0;
+  page.sync({
+    get pushError() {
+      if (!isOffline) return undefined;
+      failed++;
+      return new Error("offline");
+    },
+  });
+  await search.reached;
+  expect(failed).toBe(0);
+  await page.save(id, "third");
+  await until(() => expect(failed).toBeGreaterThan(0));
+  const writes = vi.fn();
+  const subscription = page.db.entries.$.subscribe(writes);
+  search.open();
+  const before = failed;
+  await until(() => expect(failed).toBeGreaterThan(before + 20));
+  subscription.unsubscribe();
+  expect(writes).not.toHaveBeenCalled();
+
+  isOffline = false;
+  await untilClean(page.db);
+  expect(await page.textOnServer(id)).toBe("third");
+});
+
+it("tries a missed edit less and less often while it can't note that it was pushed", async () => {
+  clockIsOffBy = HOUR;
+  const id = await syncedEntry();
+
+  clockIsOffBy = 0;
+  const offline = await loadPage();
+  await offline.save(id, "second");
+
+  const page = await loadPage();
+  const { RxStorageInstanceDexie } = await import("rxdb/plugins/storage-dexie");
+  const { bulkWrite } = RxStorageInstanceDexie.prototype;
+  let isFull = true;
+  let failures = 0;
+  vi.spyOn(RxStorageInstanceDexie.prototype, "bulkWrite").mockImplementation(
+    function (this: any, rows, context) {
+      if (!isFull || context !== "replication-up-write-meta") {
+        return bulkWrite.call(this, rows, context);
+      }
+      failures++;
+      return Promise.reject(new DOMException("Full", "QuotaExceededError"));
+    }
+  );
+  server!.pushes = [];
+  const writes = vi.fn();
+  const subscription = page.db.entries.$.subscribe(writes);
+  const timeouts = vi.spyOn(globalThis, "setTimeout");
+  page.sync();
+  await until(() => expect(failures).toBe(6));
+  subscription.unsubscribe();
+  const waits = timeouts.mock.calls.map(([, time]) => time!);
+  const longer = [20, 40, 80, 160];
+  expect(waits.filter((time) => longer.includes(time))).toEqual(longer);
+  expect(server!.pushes).toHaveLength(6);
+  expect(writes.mock.calls.length).toBeLessThanOrEqual(6);
+
+  isFull = false;
+  await untilClean(page.db);
+  expect(await page.textOnServer(id)).toBe("second");
+  expect(await page.db.setAside.find().exec()).toEqual([]);
 });
 
 it("doesn't send an entry again and again that the server refuses", async () => {

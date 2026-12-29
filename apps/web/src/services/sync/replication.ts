@@ -22,7 +22,7 @@ import {
   type WrappedRxStorageInstance,
 } from "rxdb/plugins/core";
 import { replicateRxCollection } from "rxdb/plugins/replication";
-import { Subject } from "rxjs";
+import { filter, firstValueFrom, Subject } from "rxjs";
 import {
   currentSalt,
   reencryptEntry,
@@ -158,6 +158,7 @@ export function startReplication(
           signal,
           resyncs,
           retryTime,
+          pushesFirst: failures > 0,
           reportSuccess,
           reportFailure,
           onLeading: () => (watching ??= watchForChanges()),
@@ -209,11 +210,19 @@ interface ReplicateOptions {
   signal: AbortSignal;
   resyncs: Subject<"RESYNC">;
   retryTime: number;
+  /**
+   * Whether to pull only once everything here was sent. After a failure, or
+   * one that comes from the pull would end each new start before that.
+   */
+  pushesFirst: boolean;
   reportSuccess(part: Part): void;
   reportFailure(part: Part, error: unknown): void;
   /** This tab is now the one that syncs. */
   onLeading(): void;
-  /** Everything here was sent, and a page of what is on the server stored. */
+  /**
+   * The storage works: everything here was sent, or was refused, and noted as
+   * such, and a page of what is on the server was stored.
+   */
   onSynced(): void;
   /** All that is on the server was stored. */
   onLastPage(): void;
@@ -231,6 +240,7 @@ async function replicate({
   signal: stopSignal,
   resyncs,
   retryTime,
+  pushesFirst,
   reportSuccess,
   reportFailure,
   onLeading,
@@ -246,7 +256,16 @@ async function replicate({
   const pending = new Set<Promise<unknown>>();
   // What has come of the pull that RxDB is doing.
   let pulled: "nothing" | "a full page" | "the last page" = "nothing";
-  let storageFailed = false;
+  // What has worked since this started. RxDB has noted what it pushed, once it
+  // has nothing left to push.
+  let hasPulled = false;
+  let hasSentAll = false;
+  let finishFirstPush = () => {};
+  const firstPush = new Promise<void>((resolve) => (finishFirstPush = resolve));
+  // Not for ever, because the server may take nothing.
+  const mayPull = pushesFirst
+    ? Promise.race([firstPush, wait(MAX_RETRY_TIME, signal)])
+    : undefined;
 
   const serverErrors = new WeakSet<object>();
   const refusals = new Refusals(db);
@@ -353,6 +372,10 @@ async function replicate({
    * told of meanwhile. If the clock was ahead once, or is behind, a change can
    * have an earlier time than the checkpoint, and would never be sent. One that
    * is written while RxDB is idle is pushed whatever its time is.
+   *
+   * Resyncs that follow each other without a pause can put this off, because
+   * RxDB is never idle for a whole search then. Each one comes from a change on
+   * the server, so they end, and the edit is safe on the device until then.
    */
   async function sendMissed() {
     isIdleAgain = true;
@@ -366,10 +389,14 @@ async function replicate({
         // If RxDB has been at work meanwhile, they may be what it's pushing. It
         // is idle again after that, so this looks again.
         if (signal.aborted || isIdleAgain || up.getValue()) continue;
-        if (!missed.length) continue;
+        if (!missed.length) {
+          hasSentAll = true;
+          finishFirstPush();
+          noteSynced();
+          continue;
+        }
         await Promise.all(missed.map(({ id }) => touch(id)));
-        // RxDB can drop these too, if it resyncs just now. But not at once: it
-        // may be that it can't note what was pushed.
+        // RxDB can drop these too, if it resyncs just now.
         await wait(retryTime, signal);
         // It can still be pushing them, for as long as the device is offline.
         isIdleAgain = !up.getValue();
@@ -377,6 +404,17 @@ async function replicate({
     } finally {
       isSendingMissed = false;
     }
+  }
+
+  /**
+   * Reports that the storage works again, once it does in both directions. A
+   * pull alone doesn't show that: the storage may have no room for the note of
+   * what was pushed, and that would be tried again without waiting longer.
+   */
+  function noteSynced() {
+    if (!hasPulled || !hasSentAll) return;
+    reportSuccess("storage");
+    onSynced();
   }
 
   /** The rows of `sent` whose id is `prefix` and more. */
@@ -409,7 +447,7 @@ async function replicate({
    */
   async function pull(checkpoint: Checkpoint | undefined, pageSize: number) {
     if (pulled !== "nothing") return { documents: [], checkpoint };
-    storageFailed = false;
+    await mayPull;
 
     for (;;) {
       const startedAt = ++clock;
@@ -701,30 +739,20 @@ async function replicate({
     if (code === "RC_START") return;
     // Another write came first, and RxDB deals with that.
     if (parameters?.writeError?.status === 409) return;
-    if (signal.aborted) return;
-    storageFailed = true;
-    reportFailure("storage", storageError(error));
-    wait(retryTime, signal).then(() => resyncs.next("RESYNC"));
+    // RxDB would try again only at the next change or resync. A push that it
+    // couldn't note is itself followed by one, as the server says that something
+    // changed, so it would push over and over. A new start waits longer each
+    // time, and misses nothing: it looks for changes on both sides.
+    fail(error);
   });
   replication.received$.subscribe(({ id }) => {
     track(forgetSentVersions(id)).catch(() => {});
   });
 
-  /**
-   * Resolves when RxDB has noted the results of every push so far. It says that
-   * it isn't pushing while it repeats a push that it couldn't note, so
-   * `pushedAt` counts too.
-   */
+  /** Resolves when RxDB has noted the results of every push so far. */
   function pushesAreNoted() {
-    return new Promise<void>((resolve) => {
-      const { up } = replication.internalReplicationState!.events.active;
-      const subscription = up.subscribe((active) => {
-        if (active || [...pushedAt.values()].includes(Infinity)) return;
-        resolve();
-        // Not yet assigned if it isn't active to begin with.
-        queueMicrotask(() => subscription.unsubscribe());
-      });
-    });
+    const { up } = replication.internalReplicationState!.events.active;
+    return firstValueFrom(up.pipe(filter((isActive) => !isActive)));
   }
 
   async function start() {
@@ -749,7 +777,10 @@ async function replicate({
     watchQueues(internal, fail);
     const { active } = internal.events;
     active.up.subscribe((isActive) => {
-      if (isActive) return;
+      if (isActive) {
+        hasSentAll = false;
+        return;
+      }
       const now = ++clock;
       for (const [id, time] of pushedAt) {
         if (time === Infinity) pushedAt.set(id, now);
@@ -762,10 +793,10 @@ async function replicate({
       if (isActive || signal.aborted) return;
       const result = pulled;
       pulled = "nothing";
-      if (result === "nothing" || storageFailed) return;
+      if (result === "nothing") return;
       // What was pulled is stored.
-      reportSuccess("storage");
-      if (internal.firstSyncDone.up.getValue()) onSynced();
+      hasPulled = true;
+      noteSynced();
       if (result === "a full page") return resyncs.next("RESYNC");
       onLastPage();
     });
