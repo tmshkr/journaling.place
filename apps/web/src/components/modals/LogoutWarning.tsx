@@ -35,11 +35,13 @@ export function LogoutWarning() {
           {logoutFailures[failure]}
         </p>
       )}
-      {/* Two halves, which the buttons never leave: a long name takes two lines.
-          Whatever opens this stays in the left half (LogoutFromDialog.tsx,
-          AppShell.tsx), so a second click there can't land on "Log out
+      {/* Two halves, which the buttons never leave: a long name takes more
+          lines, and even breaks inside a word if the text is enlarged. Each
+          "Log out" that opens this has a maximum width that keeps it in the left
+          half of the screen (LogoutFromDialog.tsx, AppShell.tsx,
+          other-account.tsx), so a second click there can't land on "Log out
           anyway". */}
-      <div className="grid grid-cols-2 gap-x-2.5 [text-wrap:balance]">
+      <div className="grid grid-cols-2 gap-x-2.5 [overflow-wrap:anywhere] [text-wrap:balance]">
         {/* First, so that it has the focus when the dialog opens. */}
         <button
           type="button"

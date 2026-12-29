@@ -81,7 +81,9 @@ export default function OtherAccountPage({ linkEmail }: OtherAccountProps) {
         )}
       </div>
       <div className="flex flex-wrap gap-2.5">
-        <LogoutButton className="btn-primary" />
+        {/* Beside the sidebar on a narrow screen, this ends just before the
+            middle, where "Log out anyway" can be in LogoutWarning. */}
+        <LogoutButton className="btn-primary max-w-[120px] [overflow-wrap:anywhere]" />
         <Link href="/journal" className="btn-secondary">
           Back to my journal
         </Link>

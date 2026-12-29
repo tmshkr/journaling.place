@@ -55,10 +55,11 @@ module.exports = {
   plugins: [
     // They can't be screens, because Tailwind then has no max-md any more.
     plugin(({ addVariant }) => {
-      // A small phone, held either way.
+      // A phone that is too low for the explanation above two texts, held either
+      // way. Only ReviewVersions.tsx and its dialog need it.
       addVariant(
         "short",
-        "@media (max-width: 767.98px) and (max-height: 600px)",
+        "@media (max-width: 767.98px) and (max-height: 640px)",
       );
       // Only sideways, and after "short", so that it wins. ReviewVersions.tsx
       // has the same query.

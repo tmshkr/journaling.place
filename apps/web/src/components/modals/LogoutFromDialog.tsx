@@ -17,7 +17,7 @@ export function LogoutFromDialog() {
     <>
       <div className="basis-full">
         {/* Half of the row, without half of the gap between the columns there. */}
-        <LogoutButton className="btn-secondary max-w-[calc(50%-5px)]" />
+        <LogoutButton className="btn-secondary max-w-[calc(50%-5px)] [overflow-wrap:anywhere]" />
       </div>
       {failure && (
         <p role="alert" className="basis-full text-sm leading-[21px] text-error">

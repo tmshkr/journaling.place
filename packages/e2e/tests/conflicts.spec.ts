@@ -7,9 +7,9 @@ import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { navigate } from "../utils/navigate";
 import { newDevice } from "../utils/newDevice";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
+import { setText } from "../utils/setText";
 import { signIn } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-import { setWideText } from "../utils/wideText";
 const { MONGO_URI } = env;
 
 let mongoClient: MongoClient;
@@ -324,8 +324,8 @@ test("both texts are in view on a small phone, before anything can be chosen", a
 test("both texts stay in view on a phone among several versions, also after a change or sideways", async () => {
   /** Two lines of each text, which are 64 pixels high, and the hint. */
   async function expectTextsInView() {
-    for (const isWide of [true, false]) {
-      await setWideText(other, isWide);
+    for (const text of ["wide", "usual"] as const) {
+      await setText(other, text);
       for (const panel of [version(other), entryNow(other)]) {
         const { height } = (await panel.boundingBox())!;
         await expect(panel).toBeInViewport({ ratio: (64 + 13) / height });

@@ -19,9 +19,9 @@ import { navigate } from "../utils/navigate";
 import { newDevice } from "../utils/newDevice";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { requestMailedLink } from "../utils/requestMailedLink";
+import { setText } from "../utils/setText";
 import { requestMagicLink, signIn } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-import { setWideText } from "../utils/wideText";
 const { MAILPIT_URL, MONGO_URI, TEST_USER_EMAIL } = env;
 
 let mongoClient: MongoClient;
@@ -507,7 +507,16 @@ test("a link for another account is refused while signed in, and works after log
 
   await page.goto(link);
   const refusedUrl = page.url();
-  await message.getByRole("button", { name: "Log out" }).click();
+  const logOut = message.getByRole("button", { name: "Log out" });
+  // In the left half beside the sidebar too, or a second click could land on
+  // "Log out anyway" if something isn't synced.
+  await page.setViewportSize({ width: 768, height: 900 });
+  for (const text of ["wide", "large", "usual"] as const) {
+    await setText(page, text);
+    const { x, width } = (await logOut.boundingBox())!;
+    expect(x + width).toBeLessThanOrEqual(768 / 2);
+  }
+  await logOut.click();
   await expect(signedOutPage(page)).toBeVisible({ timeout: 15_000 });
   await page.goto(refusedUrl);
   await expect(message).toContainText(`To sign in as ${email}, open the link`);
@@ -767,8 +776,8 @@ test("the dialog that asks for the password has a way out", async ({
   // Whatever opens the warning is in the left half, and that button in the right.
   for (const width of [320, 375, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const isWide of [true, false]) {
-      await setWideText(page, isWide);
+    for (const text of ["wide", "large", "usual"] as const) {
+      await setText(page, text);
       const before = (await logOut.boundingBox())!;
       expect(before.x + before.width).toBeLessThan(width / 2);
       await logOut.dblclick({ delay: 40 });
@@ -791,15 +800,15 @@ test("the dialog that asks for the password has a way out", async ({
 
   // On a phone, the drawer has a "Log Out" that opens the warning too.
   await page.setViewportSize({ width: 320, height: 568 });
-  await setWideText(page, true);
   await page.getByRole("button", { name: "Open sidebar" }).click();
   const link = page.getByRole("link", { name: "Log Out" });
-  await expect
-    .poll(async () => {
-      const { x, width } = (await link.boundingBox())!;
-      return x > 0 && x + width <= 320 / 2;
-    })
-    .toBe(true);
+  // Once the drawer has stopped. Its links start 20 pixels from the edge.
+  await expect.poll(async () => (await link.boundingBox())!.x).toBe(20);
+  for (const text of ["wide", "large"] as const) {
+    await setText(page, text);
+    const { x, width } = (await link.boundingBox())!;
+    expect(x + width).toBeLessThanOrEqual(320 / 2);
+  }
 });
 
 test("a tab that is too busy to answer may have text, which the user is told", async ({
