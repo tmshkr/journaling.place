@@ -30,6 +30,8 @@ db.Journal.countDocuments({
 })
 ```
 
+⚠️ **After any rollback to before step 1, do step 2 again before you deploy step 3 again.** The older code has written entries since that have no number, or an outdated one.
+
 ### 3. Stop looking for old code's changes
 
 It reads the user's entries on every write and pull.
