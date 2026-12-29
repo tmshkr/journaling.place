@@ -136,15 +136,23 @@ async function startWhenPossible(force: boolean) {
     store.dispatch(askToDiscard(true));
     return;
   }
-  // Already now, because it can take a while.
+  // Already now, because it can take a while. The tab can notice meanwhile that
+  // another account has signed in, whose session mustn't be ended.
+  const userId = getAccountUser()?.id;
   store.dispatch(startLogout());
-  const hasRun = await runLogout(() => tryLogout(force), {
+  const hasRun = await runLogout(() => tryLogout({ userId, force }), {
     timeout: START_TIME,
   });
   if (!hasRun) store.dispatch(logoutFailed("busy"));
 }
 
-async function tryLogout(force: boolean) {
+interface LogoutAttempt {
+  /** Who clicked. */
+  userId: string | undefined;
+  force: boolean;
+}
+
+async function tryLogout({ userId, force }: LogoutAttempt) {
   if (!navigator.onLine) {
     store.dispatch(logoutFailed("offline"));
     return;
@@ -163,7 +171,6 @@ async function tryLogout(force: boolean) {
     return;
   }
 
-  const userId = getAccountUser()?.id;
   const outcome = await endSession(userId);
   // runLogout() closes this tab then, as it does the others. The next page
   // removes the keys, which may be those of someone who has signed in since.

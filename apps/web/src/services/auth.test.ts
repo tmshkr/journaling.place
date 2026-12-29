@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => {
   return {
     done,
     session: { user: { id: "me" } as { id: string } | null },
+    /** Whose entries this tab has open. */
+    accountUser: { id: "me" },
     isConnected: true,
     /** What an earlier page left in localStorage. */
     needsCleanup: false,
@@ -91,7 +93,7 @@ vi.mock("src/services/logoutMarker", () => ({
 }));
 vi.mock("src/services/authClient", () => ({
   authClient: { signOut: mocks.signOut },
-  getAccountUser: () => ({ id: "me" }),
+  getAccountUser: () => mocks.accountUser,
   getOtherUser: () => mocks.otherUser,
   askForSession: mocks.askForSession,
   refreshSession: mocks.refreshSession,
@@ -134,6 +136,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.done.length = 0;
   mocks.session.user = { id: "me" };
+  mocks.accountUser = { id: "me" };
   mocks.isConnected = true;
   mocks.needsCleanup = false;
   mocks.isPending = false;
@@ -449,6 +452,17 @@ describe("logout, in a tab that hasn't noticed another account's sign-in", () =>
     expect(actions("stopLogout")).toHaveLength(1);
     expect(actions("askToDiscard")).toEqual([]);
     expect(failure()).toBeUndefined();
+    expectNothingChanged();
+  });
+
+  it("leaves it alone too if it notices while it looks for unsynced text", async () => {
+    mocks.saveTyped.mockImplementationOnce(async () => {
+      mocks.accountUser = { id: "another" };
+      return [];
+    });
+    await logout({ force: true });
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.refreshSession).toHaveBeenCalledOnce();
     expectNothingChanged();
   });
 

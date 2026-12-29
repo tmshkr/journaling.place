@@ -174,6 +174,8 @@ async function loadQuill(cache: Cache) {
       quill = new Quill(document.createElement("div"));
     } catch (error) {
       console.error("Unable to load Quill", (error as Error)?.name);
+      // Before waiting, because nothing would end the wait any more.
+      if (cache !== currentCache) return;
       await wait(delay);
       if (cache !== currentCache) return;
     }

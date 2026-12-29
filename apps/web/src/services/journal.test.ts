@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
   setQueryData: vi.fn(),
   quillFailures: 0,
+  /** Called when loading Quill fails. */
+  onQuillFailure: () => {},
 }));
 vi.mock("./localForage", () => import("./sync/memoryStorage"));
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
@@ -29,6 +31,7 @@ vi.mock("quill", () => ({
     constructor() {
       if (mocks.quillFailures > 0) {
         mocks.quillFailures--;
+        mocks.onQuillFailure();
         throw new Error("Loading chunk 762 failed");
       }
     }
@@ -206,6 +209,36 @@ describe("when Quill can't be loaded", () => {
     } finally {
       vi.useRealTimers();
       mocks.quillFailures = 0;
+    }
+  });
+
+  it("doesn't keep the next account waiting if this one is closed meanwhile", async () => {
+    vi.resetModules();
+    const journal = await import("./journal");
+    const freshKeyring = await import("./keyring");
+    await freshKeyring.loadKeys();
+    await freshKeyring.adoptKeyFor((await freshKeyring.getStoredSalt())!);
+    const [mine, theirs] = [await entry("a", "mine"), await entry("b", "theirs")];
+    vi.useFakeTimers();
+    try {
+      mocks.quillFailures = 1;
+      mocks.onQuillFailure = () => {
+        journal.clearJournals();
+        journal.applyEntries([theirs]);
+      };
+      journal.applyEntries([mine]);
+      // The wait before the next try would be a second.
+      await vi.advanceTimersByTimeAsync(500);
+      vi.useRealTimers();
+      await vi.waitFor(() =>
+        expect(Object.keys(journal.getJournalCache().journalsById)).toEqual([
+          "b",
+        ])
+      );
+    } finally {
+      vi.useRealTimers();
+      mocks.quillFailures = 0;
+      mocks.onQuillFailure = () => {};
     }
   });
 });
