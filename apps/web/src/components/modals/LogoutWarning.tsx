@@ -48,7 +48,8 @@ export function LogoutWarning() {
           type="button"
           onClick={() => logout({ force: true })}
           disabled={isRunning}
-          className="btn-secondary"
+          // On the right, away from the "Log out" that opened this.
+          className="btn-secondary ml-auto"
         >
           {isRunning ? "Logging out…" : "Log out anyway"}
         </button>

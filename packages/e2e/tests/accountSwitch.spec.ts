@@ -369,6 +369,9 @@ test("writing goes on after the session expires, and syncs after signing in agai
   const id = await writeEntry(page, text);
   expect(await isOnServer(id)).toBe(false);
 
+  await navigate(page, "/settings");
+  await expect(page.getByText("Sign in again to change")).toHaveCount(2);
+  await expect(page.locator('[data-test="update-password"]')).toBeDisabled();
   await page.getByRole("link", { name: "sign in again" }).click();
   await expect(page.getByLabel("Email")).toBeVisible();
   await page.goto(await requestMagicLink(page, mongoClient));
@@ -643,6 +646,64 @@ test("text of the last account can be discarded, after asking once more", async 
   await expect(status(otherTab, "succeeded")).toBeVisible();
 });
 
+test("a double click or a held key doesn't discard the text of the last account", async ({
+  browser,
+}) => {
+  skipWithoutMailpit();
+  const text = `only here ${Date.now()}`;
+  const { page, notice } = await openWithUnsavedText(browser, text);
+  const discard = notice.getByRole("button", { name: "Discard the text" });
+  const keep = notice.getByRole("button", { name: "Keep the text" });
+
+  for (const width of [320, 375, 768, 1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const before = (await discard.boundingBox())!;
+    await discard.dblclick({ delay: 40 });
+    await expect(notice.getByText("can't be brought back")).toBeVisible();
+    await expect(keep).toBeFocused();
+    // Also for a second tap that doesn't count as a double one.
+    expect(await keep.boundingBox()).toEqual(before);
+    await keep.click();
+    await expect(keep).toHaveCount(0);
+  }
+
+  await discard.focus();
+  // Without being let go, which repeats it.
+  for (let count = 0; count < 4; count++) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(keep).toBeFocused();
+  await expect(editor(page)).toHaveText(text);
+});
+
+test("what needs the session says so while another account has it", async ({
+  browser,
+}) => {
+  skipWithoutMailpit();
+  const { page } = await openWithUnsavedText(browser, `kept ${Date.now()}`);
+  await navigate(page, "/settings");
+  await expect(page.getByText("another account is signed in")).toHaveCount(2);
+  await expect(page.locator('[data-test="update-password"]')).toBeDisabled();
+  await expect(page.getByRole("switch")).toBeDisabled();
+});
+
+test("an account whose journal never opened isn't told that its text is saved", async ({
+  browser,
+}) => {
+  skipWithoutMailpit();
+  const { otherTab } = await openWithUnsavedText(browser, `kept ${Date.now()}`);
+  await sessions().deleteMany({ token: await tokenOf(otherTab) });
+  await otherTab.waitForTimeout(5500);
+  await otherTab.bringToFront();
+  await otherTab.evaluate(() =>
+    document.dispatchEvent(new Event("visibilitychange"))
+  );
+  const expired = modal(otherTab, "session-expired");
+  await expect(expired).toContainText("sign in again");
+  await expect(expired).not.toContainText("is saved on this device");
+  await expect(modal(otherTab, "other-account-text")).toHaveCount(0);
+  await expect(editor(otherTab)).toHaveAttribute("contenteditable", "false");
+});
+
 test("the dialog that asks for the password has a way out", async ({
   browser,
 }) => {
@@ -664,8 +725,21 @@ test("the dialog that asks for the password has a way out", async ({
   await expect(warning).toHaveCount(0);
   await expect(passwordInput(page)).toBeFocused();
 
+  // A second click on "Log out", however late, must not log out anyway.
+  const anyway = page.getByRole("button", { name: "Log out anyway" });
+  for (const width of [320, 375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const before = (await logOut.boundingBox())!;
+    await logOut.dblclick({ delay: 40 });
+    await expect(stay).toBeFocused();
+    const after = (await anyway.boundingBox())!;
+    expect(after.x).toBeGreaterThanOrEqual(before.x + before.width);
+    await stay.click();
+    await expect(warning).toHaveCount(0);
+  }
+
   await logOut.click();
-  await page.getByRole("button", { name: "Log out anyway" }).click();
+  await anyway.click();
   await expect(signedOutPage(page)).toBeVisible({ timeout: 15_000 });
 
   await unblockSync(page);

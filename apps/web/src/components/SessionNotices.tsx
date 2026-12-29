@@ -23,8 +23,10 @@ export function SessionNotices() {
     <>
       {status === "expired" && (
         <p role="alert" data-test="session-expired" className={noticeStyle}>
-          Your session has expired. What you write is saved on this device, and
-          syncs once you{" "}
+          {/* Without its key, the journal was never opened. */}
+          {isWaitingForOtherTab
+            ? "Your session has expired before your journal could be opened. You can write here once you "
+            : "Your session has expired. What you write is saved on this device, and syncs once you "}
           <Link
             href={{ pathname: "/signin", query: { callbackURL: asPath } }}
             className={linkStyle}
@@ -35,7 +37,7 @@ export function SessionNotices() {
         </p>
       )}
       {status === "replaced" && <UnsavedTextNotice />}
-      {isWaitingForOtherTab && (
+      {isWaitingForOtherTab && status !== "expired" && (
         <p role="alert" data-test="other-account-text" className={noticeStyle}>
           Another tab has text that isn&apos;t saved yet, from the account that
           was signed in before. Open that tab to save or discard the text. Your

@@ -1,9 +1,10 @@
 import {
-  askForSessionId,
+  askForSession,
   authClient,
   getAccountUser,
   getOtherUser,
   getSessionUser,
+  refreshSession,
 } from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
 import { getKeysOwner, removeAllKeys } from "src/services/keyring";
@@ -11,6 +12,7 @@ import { journalStore } from "src/services/localForage";
 import {
   forgetSignOut,
   isLoggedOut,
+  loggedOutUserId,
   needsCleanup,
   noteCleanedUp,
   noteLogout,
@@ -37,6 +39,7 @@ import {
   type LogoutFailure,
   logoutFailed,
   startLogout,
+  stopLogout,
   type Unsynced,
   warnBeforeLogout,
 } from "src/store/logout";
@@ -161,10 +164,11 @@ async function tryLogout(force: boolean) {
   }
 
   const userId = getAccountUser()?.id;
-  const outcome = await endSession();
+  const outcome = await endSession(userId);
   // runLogout() closes this tab then, as it does the others. The next page
   // removes the keys, which may be those of someone who has signed in since.
   if (outcome === "settled") return;
+  if (outcome === "otherAccount") return followOtherAccount();
   if (outcome !== "loggedOut") {
     store.dispatch(logoutFailed(outcome));
     return;
@@ -178,6 +182,19 @@ async function tryLogout(force: boolean) {
     console.error("Unable to clear the local data", (error as Error)?.name);
   }
   leavePage();
+}
+
+/**
+ * Has this tab find out that another account has signed in. It then changes over
+ * to that one, or asks about text that isn't stored (`replaced`).
+ */
+async function followOtherAccount() {
+  if (!(await refreshSession({ timeout: SESSION_TIME }))) {
+    store.dispatch(logoutFailed("notAsked"));
+    return;
+  }
+  store.dispatch(stopLogout());
+  if (getOtherUser()) store.dispatch(askToDiscard(true));
 }
 
 function hasToWarn({
@@ -260,20 +277,24 @@ async function waitUntilSynced() {
 }
 
 /**
- * Asks the server to end the session, and finds out what became of it.
+ * Asks the server to end the user's session, and finds out what became of it.
  *
  * @returns `loggedOut` if it has ended, and `settled` if another tab knew that
- *   before this one. Otherwise why it failed.
+ *   before this one. `otherAccount` if the session is another account's, which
+ *   is left as it is. Otherwise why it failed.
  */
-async function endSession(): Promise<"loggedOut" | "settled" | LogoutFailure> {
+async function endSession(
+  userId: string | undefined
+): Promise<"loggedOut" | "settled" | "otherAccount" | LogoutFailure> {
   let isRefused = false;
   try {
     // The one that the server will end. This tab may know an older one, or none
     // if it has expired and the user has signed in again in another tab.
-    const sessionId = await askForSessionId({ timeout: SESSION_TIME });
-    if (sessionId) noteSessionFound();
+    const session = await askForSession({ timeout: SESSION_TIME });
+    if (session && userId && session.userId !== userId) return "otherAccount";
+    if (session) noteSessionFound();
     // Before the server has done it, because this tab can be closed any time.
-    noteSignOut(sessionId);
+    noteSignOut({ sessionId: session?.id ?? null, userId: userId ?? null });
   } catch {
     // It hasn't been asked to end anything, unless an earlier try did.
     return pendingSignOut() ? "server" : "notAsked";
@@ -349,10 +370,14 @@ export async function finishLogout() {
   const wasPending = !!pendingSignOut();
   if (wasPending) await settleSignOut();
   if (!needsCleanup()) return;
-  // The next page tries again if it fails.
-  await getKeysOwner()
-    .then(removeStoredKeys)
-    .catch((error) => console.error("Unable to remove the keys", error?.name));
+  try {
+    // Removing them also forgets that user's password changes, but not those
+    // that another account still has to be told of.
+    await removeStoredKeys(loggedOutUserId() ?? (await getKeysOwner()));
+  } catch (error) {
+    // The next page tries again.
+    console.error("Unable to remove the keys", (error as Error)?.name);
+  }
   // It has loaded as if the user were still signed in.
   if (wasPending && getAccountUser() && !getSessionUser()) leavePage();
 }

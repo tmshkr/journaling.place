@@ -4,7 +4,7 @@ import { useForm } from "react-hook-form";
 import { clsx } from "clsx";
 import { Appearance } from "src/components/settings/Appearance";
 import { Toggle } from "src/components/settings/Toggle";
-import { useSession } from "src/services/authClient";
+import { type SessionStatus, useSession } from "src/services/authClient";
 import { rpc } from "src/services/rpc";
 
 import {
@@ -27,11 +27,18 @@ const progressLabels: Partial<Record<ChangeStep, string>> = {
   confirmed: "Opening your journal with the new password…",
 };
 
+/** Why nothing that the server keeps can be changed now. */
+const blockedReasons: Partial<Record<SessionStatus, string>> = {
+  expired: "Your session has expired. Sign in again to change this.",
+  replaced: "You can't change this while another account is signed in.",
+};
+
 const labelClasses = (error?: unknown) =>
   clsx("block text-sm", error ? "text-error" : "text-ink-muted");
 
 export default function SettingsPage() {
-  const { user } = useSession();
+  const { user, status } = useSession();
+  const blockedReason = blockedReasons[status];
   // From the store, because it goes on while the user is on another page.
   const { running } = useAppSelector(selectPasswordChange);
   const isChanging = running !== null && running.userId === user?.id;
@@ -89,6 +96,7 @@ export default function SettingsPage() {
         <h2 className="mb-3.5 font-print text-[28px] leading-8">
           Email Notifications
         </h2>
+        <BlockedReason reason={blockedReason} />
         {Object.keys(NotificationTopic).map((key) => {
           const topic = {
             prompt_of_the_day: {
@@ -102,6 +110,7 @@ export default function SettingsPage() {
               key={key}
               name={topic.name}
               description={topic.description}
+              disabled={!!blockedReason}
               enabled={emailNotifications.has(key as NotificationTopic)}
               onToggle={async (newValue) => {
                 await rpc.user.updateNotifications({
@@ -125,6 +134,7 @@ export default function SettingsPage() {
         <h2 className="mb-3.5 font-print text-[28px] leading-8">
           Update Journal Password
         </h2>
+        <BlockedReason reason={blockedReason} />
         <label
           htmlFor="current_password"
           className={labelClasses(errors.current_password)}
@@ -176,7 +186,7 @@ export default function SettingsPage() {
         />
         <button
           data-test="update-password"
-          disabled={isSubmitting || isChanging}
+          disabled={isSubmitting || isChanging || !!blockedReason}
           className="btn-primary"
         >
           Update Password
@@ -192,6 +202,11 @@ export default function SettingsPage() {
       </form>
     </div>
   );
+}
+
+function BlockedReason({ reason }: { reason?: string }) {
+  if (!reason) return null;
+  return <p className="mb-3.5 text-sm text-ink-muted">{reason}</p>;
 }
 
 SettingsPage.auth = true;

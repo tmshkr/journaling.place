@@ -85,18 +85,18 @@ export function getSessionId(): string | null {
 }
 
 /**
- * Asks the server for the id of the session that this browser has now, or null
- * if nobody is signed in. Another tab may have signed in since this one loaded
- * its session, which stays as it is.
+ * Asks the server for the session that this browser has now, or null if nobody
+ * is signed in. Another tab may have signed in since this one loaded its
+ * session, which stays as it is, perhaps with another account.
  *
  * @throws If the server doesn't answer within the timeout, in milliseconds.
  */
-export async function askForSessionId({ timeout }: { timeout: number }) {
+export async function askForSession({ timeout }: { timeout: number }) {
   const { data, error } = await authClient.getSession({
     fetchOptions: { timeout },
   });
   if (error) throw new Error("Unable to load the session");
-  return data?.session.id ?? null;
+  return data && { id: data.session.id, userId: data.user.id };
 }
 
 interface RefreshOptions {

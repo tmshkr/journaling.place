@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => {
     isConnected: true,
     /** What an earlier page left in localStorage. */
     needsCleanup: false,
+    loggedOutUserId: null as string | null,
     /** A sign-out whose end isn't known. */
     isPending: false,
     passwordChange: "none",
@@ -53,11 +54,18 @@ const mocks = vi.hoisted(() => {
     /** What the server says about the session after a sign-out that failed. */
     askAboutSignOut: vi.fn(async () => "signedIn"),
     /** The session that the server ends. This tab's can be an older one. */
-    askForSessionId: vi.fn(async (): Promise<string | null> => "session"),
+    askForSession: vi.fn(
+      async (): Promise<{ id: string; userId: string } | null> => ({
+        id: "session",
+        userId: "me",
+      })
+    ),
     /** Another tab has found out that the user is logged out. */
     isLoggedOut: vi.fn(() => false),
+    /** Finds out who is signed in, as the server says. */
+    refreshSession: vi.fn(async () => true),
     leavePage: vi.fn(() => void done.push("leave")),
-    noteSignOut: vi.fn((_sessionId) => void done.push("note sign-out")),
+    noteSignOut: vi.fn((_signOut) => void done.push("note sign-out")),
     forgetSignOut: vi.fn(() => void done.push("forget sign-out")),
     noteLogout: vi.fn(() => void done.push("note logout")),
     noteCleanedUp: vi.fn(() => void done.push("note cleaned up")),
@@ -79,12 +87,14 @@ vi.mock("src/services/logoutMarker", () => ({
   pendingSignOut: () => (mocks.isPending ? { sessionId: "it", at: 0 } : null),
   noteCleanedUp: mocks.noteCleanedUp,
   needsCleanup: () => mocks.needsCleanup,
+  loggedOutUserId: () => mocks.loggedOutUserId,
 }));
 vi.mock("src/services/authClient", () => ({
   authClient: { signOut: mocks.signOut },
   getAccountUser: () => ({ id: "me" }),
   getOtherUser: () => mocks.otherUser,
-  askForSessionId: mocks.askForSessionId,
+  askForSession: mocks.askForSession,
+  refreshSession: mocks.refreshSession,
   getSessionUser: () => mocks.session.user,
 }));
 vi.mock("src/services/passwordChangeRecords", () => ({
@@ -159,7 +169,10 @@ describe("logout", () => {
       "remove database",
       "leave",
     ]);
-    expect(mocks.noteSignOut).toHaveBeenCalledWith("session");
+    expect(mocks.noteSignOut).toHaveBeenCalledWith({
+      sessionId: "session",
+      userId: "me",
+    });
   });
 
   it("opens the warning, and does nothing else, when edits haven't synced", async () => {
@@ -388,32 +401,73 @@ describe("logout, by what the server says afterwards", () => {
   });
 
   it("notes the session that the server knows, not this tab's", async () => {
-    mocks.askForSessionId.mockResolvedValueOnce("a newer one");
+    mocks.askForSession.mockResolvedValueOnce({
+      id: "a newer one",
+      userId: "me",
+    });
     await logout();
     expect(mocks.noteSessionFound).toHaveBeenCalled();
-    expect(mocks.noteSignOut).toHaveBeenCalledWith("a newer one");
+    expect(mocks.noteSignOut).toHaveBeenCalledWith({
+      sessionId: "a newer one",
+      userId: "me",
+    });
   });
 
   it("doesn't take having no session for one", async () => {
-    mocks.askForSessionId.mockResolvedValueOnce(null);
+    mocks.askForSession.mockResolvedValueOnce(null);
     await logout();
     expect(mocks.noteSessionFound).not.toHaveBeenCalled();
   });
 
   it("isn't sure if an earlier sign-out may still be carried out", async () => {
     mocks.isPending = true;
-    mocks.askForSessionId.mockRejectedValueOnce(new Error("Failed to fetch"));
+    mocks.askForSession.mockRejectedValueOnce(new Error("Failed to fetch"));
     await logout();
     expect(failure()).toBe("server");
   });
 
   it("doesn't ask for a sign-out if the server can't be reached before", async () => {
-    mocks.askForSessionId.mockRejectedValueOnce(new Error("Failed to fetch"));
+    mocks.askForSession.mockRejectedValueOnce(new Error("Failed to fetch"));
     await logout();
     expect(failure()).toBe("notAsked");
     expect(mocks.signOut).not.toHaveBeenCalled();
     expect(mocks.noteSignOut).not.toHaveBeenCalled();
     expectNothingChanged();
+  });
+});
+
+describe("logout, in a tab that hasn't noticed another account's sign-in", () => {
+  beforeEach(() => {
+    mocks.askForSession.mockResolvedValueOnce({ id: "b", userId: "another" });
+  });
+
+  it("leaves that one's session alone, and learns of it", async () => {
+    await logout({ force: true });
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(mocks.noteSignOut).not.toHaveBeenCalled();
+    expect(mocks.refreshSession).toHaveBeenCalledOnce();
+    expect(actions("stopLogout")).toHaveLength(1);
+    expect(actions("askToDiscard")).toEqual([]);
+    expect(failure()).toBeUndefined();
+    expectNothingChanged();
+  });
+
+  it("asks about text that isn't stored, as it does once it has noticed", async () => {
+    mocks.refreshSession.mockImplementationOnce(async () => {
+      mocks.otherUser = { id: "another" };
+      return true;
+    });
+    await logout({ force: true });
+    mocks.otherUser = null;
+    expect(actions("askToDiscard").pop()?.payload).toBe(true);
+    expect(mocks.signOut).not.toHaveBeenCalled();
+  });
+
+  it("says so if it can't find out more", async () => {
+    mocks.refreshSession.mockResolvedValueOnce(false);
+    await logout({ force: true });
+    expect(mocks.signOut).not.toHaveBeenCalled();
+    expect(failure()).toBe("notAsked");
   });
 });
 
@@ -567,9 +621,14 @@ it("says whose keys it removes, because others have to be told of a password cha
   expect(mocks.removeAllKeys).toHaveBeenLastCalledWith({ userId: "me" });
   await clearLocalData();
   expect(mocks.removeAllKeys).toHaveBeenLastCalledWith({ userId: "me" });
-  // The next page doesn't know who has logged out, except by the keys.
+  // A blocked account can log out while the keys are still the last one's.
   mocks.keysOwner = "the last account";
   mocks.needsCleanup = true;
+  mocks.loggedOutUserId = "me";
+  await finishLogout();
+  expect(mocks.removeAllKeys).toHaveBeenLastCalledWith({ userId: "me" });
+  // If the logout didn't note who it was, the keys are all there is to go by.
+  mocks.loggedOutUserId = null;
   await finishLogout();
   mocks.keysOwner = "me";
   expect(mocks.removeAllKeys).toHaveBeenLastCalledWith({

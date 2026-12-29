@@ -101,6 +101,11 @@ export const logoutSlice = createSlice({
       state.isRunning = false;
       state.failure = action.payload;
     },
+    /** It wasn't this user's session that would have ended. */
+    stopLogout: (state) => {
+      state.isRunning = false;
+      state.isWarningOpen = false;
+    },
     /** The server can't carry out an earlier sign-out any more. */
     noteStillSignedIn: (state) => {
       const isOutdated = state.failure === "late" || state.failure === "server";
@@ -128,6 +133,7 @@ export const {
   setRunningElsewhere,
   setWaitingForOtherTab,
   startLogout,
+  stopLogout,
   warnBeforeLogout,
 } = logoutSlice.actions;
 

@@ -40,6 +40,7 @@ async function openTab({
   /** What the user was told or stopped from, one after another. */
   const told: string[] = [];
   let { sessionId } = server;
+  let refreshes = 0;
   areNewTabsSilent = isSilent;
   const step = async (name: string) => {
     done.push(name);
@@ -70,8 +71,10 @@ async function openTab({
   }));
   vi.doMock("src/services/authClient", () => ({
     getAccountUser: () => ({ id: userId }),
+    getSessionUser: () => (sessionId ? { id: userId } : null),
     getSessionId: () => sessionId,
     async refreshSession() {
+      refreshes++;
       server.onAsked?.();
       if (server.isReachable) sessionId = server.sessionId;
       return server.isReachable;
@@ -106,6 +109,7 @@ async function openTab({
     ...marker,
     done,
     told,
+    countRefreshes: () => refreshes,
     /** Has typed something that isn't stored yet. */
     holdUnsavedLock: () =>
       locks.request(
@@ -434,23 +438,38 @@ describe("while the user logs out in another tab", () => {
   });
 });
 
+it("looks for a session when another tab opens, if it has none", async () => {
+  const signedIn = await openTab();
+  server.sessionId = null;
+  const expired = await openTab();
+  server.sessionId = "a new session";
+  // The user has signed in again there. This tab may be the one that syncs.
+  await openTab();
+  await vi.waitFor(() => expect(expired.countRefreshes()).toBe(1));
+  expect(signedIn.countRefreshes()).toBe(0);
+});
+
 describe("a sign-out whose end isn't known", () => {
   it("is a logout once the session is gone, in every tab", async () => {
     const tab = await openTab();
     const other = await openTab();
     // The tab is closed before the answer. The server has done it.
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.sessionId = null;
     other.fire("storage");
     await vi.waitFor(() => expect(other.done).toContain("leave"));
     expect(other.done).toContain("save");
     expect(other.needsCleanup()).toBe(true);
+    // Whoever finishes it may be another account's page.
+    expect(other.loggedOutUserId()).toBe("me");
+    other.noteCleanedUp();
+    expect(other.loggedOutUserId()).toBeNull();
     expect(other.pendingSignOut()).toBeNull();
   });
 
   it("is one too if someone has signed in since", async () => {
     const tab = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.sessionId = "a new session";
     const later = await openTab();
     await later.settleSignOut();
@@ -463,7 +482,7 @@ describe("a sign-out whose end isn't known", () => {
   it("isn't one while the user is still signed in", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const tab = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     const later = await openTab();
     await later.settleSignOut();
     expect(later.needsCleanup()).toBe(false);
@@ -481,7 +500,7 @@ describe("a sign-out whose end isn't known", () => {
   it("is said not to have happened once it can't any more", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const tab = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     tab.fire("storage");
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(tab.told).toEqual([]);
@@ -495,7 +514,7 @@ describe("a sign-out whose end isn't known", () => {
 
   it("keeps a page from opening the entries until the server answers", async () => {
     const tab = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.isReachable = false;
     const later = await openTab();
     const settled = vi.fn();
@@ -514,7 +533,7 @@ describe("a sign-out whose end isn't known", () => {
   it("is said in a tab with open entries, which closes once it's known", async () => {
     const tab = await openTab();
     const other = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.isReachable = false;
     other.fire("storage");
     await vi.waitFor(() => expect(other.told).toEqual(["failed: server"]));
@@ -530,7 +549,7 @@ describe("a sign-out whose end isn't known", () => {
     const later = await openTab();
     let settling = Promise.resolve();
     await tab.runLogout(async () => {
-      tab.noteSignOut("session");
+      tab.noteSignOut({ sessionId: "session", userId: "me" });
       settling = later.settleSignOut();
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(later.pendingSignOut()).not.toBeNull();
@@ -543,7 +562,7 @@ describe("a sign-out whose end isn't known", () => {
   it("closes a tab that finds the session gone", async () => {
     const tab = await openTab();
     const other = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     await other.checkForLogout();
     await vi.waitFor(() => expect(other.done).toContain("leave"));
     expect(other.needsCleanup()).toBe(true);
@@ -557,21 +576,21 @@ describe("what the server says about a sign-out", () => {
     ["replaced", "a new session"],
   ])("is %s if the session is %s", async (outcome, sessionId) => {
     const tab = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.sessionId = sessionId;
     expect(await tab.askAboutSignOut()).toBe(outcome);
   });
 
   it("is unknown if it doesn't answer", async () => {
     const tab = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server = { sessionId: null, isReachable: false };
     expect(await tab.askAboutSignOut()).toBe("unknown");
   });
 
   it("is settled if another tab has found out, reachable or not", async () => {
     const [tab, other] = [await openTab(), await openTab()];
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server = { sessionId: null, isReachable: false };
     other.noteLogout();
     expect(await tab.askAboutSignOut()).toBe("settled");
@@ -581,7 +600,7 @@ describe("what the server says about a sign-out", () => {
 
   it("still depends on the session if another tab has dropped the note", async () => {
     const [tab, other] = [await openTab(), await openTab()];
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     other.forgetSignOut();
     expect(await tab.askAboutSignOut()).toBe("signedIn");
     server.sessionId = null;
@@ -590,7 +609,7 @@ describe("what the server says about a sign-out", () => {
 
   it("doesn't make a page log out whose note was dropped meanwhile", async () => {
     const [tab, later] = [await openTab(), await openTab()];
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.sessionId = null;
     server.onAsked = tab.forgetSignOut;
     await later.settleSignOut();
@@ -600,7 +619,7 @@ describe("what the server says about a sign-out", () => {
 
   it("isn't a logout for an open tab if someone has signed in since", async () => {
     const [tab, other] = [await openTab(), await openTab()];
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.sessionId = "a new session";
     other.fire("storage");
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -615,7 +634,7 @@ describe("what happens while the user logs out in this tab", () => {
   it("closes it afterwards if another tab knew first", async () => {
     const [tab, other] = [await openTab(), await openTab()];
     await tab.runLogout(async () => {
-      tab.noteSignOut("session");
+      tab.noteSignOut({ sessionId: "session", userId: "me" });
       server.sessionId = null;
       other.noteLogout();
       tab.fire("storage");
@@ -627,7 +646,9 @@ describe("what happens while the user logs out in this tab", () => {
 
   it("is followed up if the end of its own sign-out isn't known", async () => {
     const tab = await openTab();
-    await tab.runLogout(async () => tab.noteSignOut("session"));
+    await tab.runLogout(async () =>
+      tab.noteSignOut({ sessionId: "session", userId: "me" })
+    );
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(tab.done).toEqual([]);
 
@@ -639,7 +660,7 @@ describe("what happens while the user logs out in this tab", () => {
   it("closes it if its session was found to be over, though the server is gone", async () => {
     const tab = await openTab();
     await tab.runLogout(async () => {
-      tab.noteSignOut("session");
+      tab.noteSignOut({ sessionId: "session", userId: "me" });
       server.sessionId = null;
       tab.learnSession();
       await tab.checkForLogout();
@@ -662,7 +683,7 @@ describe("what happens while the user logs out in this tab", () => {
 
   it("makes an answer from before a new try worthless", async () => {
     const tab = await openTab();
-    tab.noteSignOut("session");
+    tab.noteSignOut({ sessionId: "session", userId: "me" });
     server.sessionId = null;
     let end = () => {};
     // This tab has started to ask when the user tries again.

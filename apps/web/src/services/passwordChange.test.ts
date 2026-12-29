@@ -270,6 +270,19 @@ describe("changePassword", () => {
     await expect(change()).rejects.toThrow("still opening your journal");
   });
 
+  it("says why it can't be done without a session of the account", async () => {
+    await open("text");
+    // It has expired, or another account has signed in.
+    mocks.session.user = null;
+    const error = await change().catch((error) => error);
+    expect(error).toBeInstanceOf(UntoldRefusalError);
+    expect(error.message).toBe(
+      "Your password wasn't changed. You aren't signed in to this account any more."
+    );
+    expect(changes).toEqual([]);
+    expectUnchanged(key.salt);
+  });
+
   it("refuses more than one message can carry, before the key is stored", async () => {
     await open("text");
     mocks.isTooLarge = () => true;

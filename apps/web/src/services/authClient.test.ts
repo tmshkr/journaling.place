@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  askForSessionId,
+  askForSession,
   getAccountUser,
   getOtherUser,
   getSessionUser,
@@ -73,16 +73,20 @@ describe("refreshSession", () => {
 });
 
 it("asks the server for the session, which can be newer than this tab's", async () => {
-  session.ask.mockResolvedValueOnce({ data: { session: { id: "new" } } });
-  await expect(askForSessionId({ timeout: 20 })).resolves.toBe("new");
+  const data = { session: { id: "new" }, user: { id: "someone" } };
+  session.ask.mockResolvedValueOnce({ data });
+  await expect(askForSession({ timeout: 20 })).resolves.toEqual({
+    id: "new",
+    userId: "someone",
+  });
   expect(session.ask).toHaveBeenCalledWith({ fetchOptions: { timeout: 20 } });
   session.ask.mockResolvedValueOnce({ data: null, error: null });
-  await expect(askForSessionId({ timeout: 20 })).resolves.toBeNull();
+  await expect(askForSession({ timeout: 20 })).resolves.toBeNull();
 
   session.ask.mockResolvedValueOnce({ data: null, error: { status: 0 } });
-  await expect(askForSessionId({ timeout: 20 })).rejects.toThrow();
+  await expect(askForSession({ timeout: 20 })).rejects.toThrow();
   session.ask.mockRejectedValueOnce(new Error("Failed to fetch"));
-  await expect(askForSessionId({ timeout: 20 })).rejects.toThrow();
+  await expect(askForSession({ timeout: 20 })).rejects.toThrow();
 });
 
 describe("useSession", () => {

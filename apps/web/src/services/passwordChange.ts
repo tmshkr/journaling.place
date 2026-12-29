@@ -69,8 +69,8 @@ export class ChangedElsewhereError extends Error {
 
 /**
  * The password wasn't changed, and no notice tells why: that couldn't be stored,
- * or the server's salt isn't the one that the change was based on. The message
- * tells the user.
+ * the server's salt isn't the one that the change was based on, or the account
+ * isn't signed in. The message tells the user.
  */
 export class UntoldRefusalError extends Error {
   constructor(reason: string) {
@@ -108,8 +108,14 @@ export async function changePassword(oldPassword: string, newPassword: string) {
       "The app is still opening your journal. Try again in a moment."
     );
   }
+  const user = getSessionUser();
+  if (!user) {
+    throw new UntoldRefusalError(
+      "You aren't signed in to this account any more."
+    );
+  }
+  const userId = user.id;
   const newSalt = window.crypto.getRandomValues(new Uint8Array(16));
-  const userId = getSessionUser()!.id;
   const change: PasswordChange = { userId, from, salt: toBase64(newSalt) };
 
   const noteEnd = noteRunning();

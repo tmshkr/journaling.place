@@ -4,14 +4,20 @@ import { LogoutButton } from "../LogoutButton";
 import { logoutFailures } from "../logoutFailures";
 
 /**
- * The way out of a dialog that can't be closed, for its row of buttons. What the
- * page says about logging out is behind the dialog, so this says it too.
+ * The way out of a dialog that can't be closed, below its row of buttons. What
+ * the page says about logging out is behind the dialog, so this says it too.
+ *
+ * LogoutWarning opens in place of the dialog. The button is on the left, and
+ * narrow, because "Log out anyway" is on the right there: another click on this
+ * one mustn't land on it.
  */
 export function LogoutFromDialog() {
   const { failure, isRunning } = useAppSelector(selectLogout);
   return (
     <>
-      <LogoutButton className="btn-secondary" />
+      <div className="basis-full">
+        <LogoutButton className="btn-secondary !px-3.5" />
+      </div>
       {failure && (
         <p role="alert" className="basis-full text-sm leading-[21px] text-error">
           {logoutFailures[failure]}

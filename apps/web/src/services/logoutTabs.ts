@@ -5,6 +5,7 @@
 import {
   getAccountUser,
   getSessionId,
+  getSessionUser,
   refreshSession,
 } from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
@@ -91,8 +92,9 @@ function receive(message: Message) {
       );
     case "hello":
       knownTabs.add(message.tab);
-      if (!message.isAnswer) sendHello({ isAnswer: true });
-      return;
+      if (message.isAnswer) return;
+      sendHello({ isAnswer: true });
+      return void lookForSession();
     case "bye":
       return void knownTabs.delete(message.tab);
     default:
@@ -102,6 +104,15 @@ function receive(message: Message) {
 
 const sendHello = ({ isAnswer }: { isAnswer: boolean }) =>
   send({ type: "hello", tab: thisTab, isAnswer });
+
+/**
+ * If this tab has no session that it can use, looks whether the user has signed
+ * in again in the tab that was opened. This one may be the only one that syncs,
+ * and would otherwise not notice until the user comes back to it.
+ */
+async function lookForSession() {
+  if (getAccountUser() && !getSessionUser()) await refreshSession();
+}
 
 type Question = Extract<Message, { type: "save" | "close" }>;
 
