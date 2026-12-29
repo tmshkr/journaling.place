@@ -5,6 +5,7 @@ import {
   getSessionUser,
 } from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
+import { getKeysOwner } from "src/services/keyring";
 import { cryptoStore, journalStore } from "src/services/localForage";
 import {
   forgetSignOut,
@@ -194,7 +195,10 @@ async function findUnsynced({
 > {
   const [here, others] = await Promise.all([
     saveTyped(),
-    saveInOtherTabs(getAccountUser()?.id),
+    // The last account's, if it still has text in a tab (keysOwner.ts).
+    getKeysOwner().then((userId) =>
+      saveInOtherTabs(userId ?? getAccountUser()?.id)
+    ),
   ]);
   const unsavedIds = [...new Set([...here, ...others.unsavedIds])];
   const found = {

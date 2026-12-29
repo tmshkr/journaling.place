@@ -468,12 +468,12 @@ describe("while the change runs", () => {
     "stops if another account's session answers, with the salt %s",
     async (salt) => {
       await open();
-      const { salt: mine } = key;
       server.salt = salt;
       await expect(change()).rejects.toThrow();
       expect(changes).toEqual([]);
       expect(server.salt).toBe(salt);
-      expect(storedKeys()).toEqual([mine]);
+      // The other account has signed in on this device.
+      await until(() => expect(storedKeys()).toEqual([]));
     }
   );
 });

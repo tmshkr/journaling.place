@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeLocks } from "./fakeLocks";
 
 interface TabOptions {
+  /** Whose entries are open. */
+  userId?: string;
   /** Text that can't be stored. */
   unsavedIds?: string[];
   /** Never finishes saving, or closing. */
@@ -29,6 +31,7 @@ let areNewTabsSilent = false;
 
 /** Opens a tab, which has nothing in memory yet. */
 async function openTab({
+  userId = "me",
   unsavedIds = [],
   hangs = false,
   isSilent = false,
@@ -66,6 +69,7 @@ async function openTab({
     setNotReady: () => void done.push("stop writing"),
   }));
   vi.doMock("src/services/authClient", () => ({
+    getAccountUser: () => ({ id: userId }),
     getSessionId: () => sessionId,
     async refreshSession() {
       server.onAsked?.();
@@ -204,6 +208,18 @@ it("waits until the other tabs have closed the entries, which then reload", asyn
       "leave",
     ])
   );
+});
+
+it("closes only the tabs of the last account when another one signs in", async () => {
+  const tab = await openTab({ userId: "b" });
+  const another = await openTab({ userId: "b" });
+  const last = await openTab({ userId: "a" });
+  const { tabs } = await tab.saveInOtherTabs("a");
+  expect(tabs).toHaveLength(2);
+  expect(await tab.closeOtherTabs(tabs, { exceptUserId: "b" })).toBe(true);
+  await vi.waitFor(() => expect(last.done).toContain("leave"));
+  expect(last.done).toContain("close");
+  expect(another.done).toEqual(["save"]);
 });
 
 it("says so if a tab doesn't close them", async () => {

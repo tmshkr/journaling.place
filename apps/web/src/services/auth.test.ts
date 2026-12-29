@@ -23,6 +23,8 @@ const mocks = vi.hoisted(() => {
     /** A sign-out whose end isn't known. */
     isPending: false,
     passwordChange: "none",
+    /** Whose keys are on this device. */
+    keysOwner: "me",
     dispatch: vi.fn(),
     cryptoStore: { clear: step("clear keys") },
     journalStore: { clear: step("clear old cache") },
@@ -58,6 +60,9 @@ const mocks = vi.hoisted(() => {
 vi.mock("src/services/localForage", () => mocks);
 vi.mock("src/services/unsaved", () => mocks);
 vi.mock("src/services/crypto", () => mocks);
+vi.mock("src/services/keyring", () => ({
+  getKeysOwner: async () => mocks.keysOwner,
+}));
 vi.mock("src/services/logoutTabs", () => mocks);
 vi.mock("src/services/logoutMarker", () => ({
   noteLogout: mocks.noteLogout,
@@ -416,6 +421,13 @@ describe("logout, when another tab is silent", () => {
     expect(mocks.hasTextElsewhere).toHaveBeenCalledWith("me");
     expect(mocks.removeDatabase).not.toHaveBeenCalled();
   });
+});
+
+it("asks for the text of the account whose keys it removes", async () => {
+  mocks.keysOwner = "the last account";
+  await logout();
+  expect(mocks.saveInOtherTabs).toHaveBeenCalledWith("the last account");
+  mocks.keysOwner = "me";
 });
 
 describe("logout, around a password change", () => {

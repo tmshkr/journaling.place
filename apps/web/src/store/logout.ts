@@ -36,6 +36,11 @@ export interface LogoutState {
   isRunning: boolean;
   /** The user is logging out in another tab. */
   isRunningElsewhere: boolean;
+  /**
+   * Another tab has text of the account that was signed in before, which has to
+   * be stored before this one's entries are opened.
+   */
+  isWaitingForOtherTab: boolean;
   /** Why the last try failed. */
   failure: LogoutFailure | null;
   /** What LogoutWarning tells. */
@@ -49,6 +54,7 @@ export interface LogoutState {
 const initialState: LogoutState = {
   isRunning: false,
   isRunningElsewhere: false,
+  isWaitingForOtherTab: false,
   failure: null,
   unsynced: null,
   isWarningOpen: false,
@@ -74,6 +80,9 @@ export const logoutSlice = createSlice({
     setRunningElsewhere: (state, action: PayloadAction<boolean>) => {
       state.isRunningElsewhere = action.payload;
     },
+    setWaitingForOtherTab: (state, action: PayloadAction<boolean>) => {
+      state.isWaitingForOtherTab = action.payload;
+    },
     logoutFailed: (state, action: PayloadAction<LogoutFailure>) => {
       state.isRunning = false;
       state.failure = action.payload;
@@ -93,6 +102,7 @@ export const {
   hidePages,
   logoutFailed,
   setRunningElsewhere,
+  setWaitingForOtherTab,
   startLogout,
   warnBeforeLogout,
 } = logoutSlice.actions;

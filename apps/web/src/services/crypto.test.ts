@@ -43,6 +43,19 @@ const mocks = vi.hoisted(() => {
           []
       ),
     },
+    logoutTabs: {
+      runLogout: (task: () => Promise<void>) => task(),
+      /** Another tab has text that it can't store. */
+      isTextLeft: false,
+      // The first is for a browser with locks, and the second for one without.
+      hasTextElsewhere: async () => mocks.logoutTabs.isTextLeft,
+      saveInOtherTabs: async () => ({
+        tabs: [],
+        unsavedIds: [],
+        isComplete: !mocks.logoutTabs.isTextLeft,
+      }),
+      closeOtherTabs: vi.fn(async () => true),
+    },
     getTestJournals: vi.fn(async (): Promise<any[]> => []),
   };
 });
@@ -61,6 +74,7 @@ vi.mock("src/services/rpc", () => ({
 vi.mock("src/store", () => ({ store: { dispatch: mocks.dispatch } }));
 vi.mock("src/services/sync/account", () => mocks.account);
 vi.mock("src/services/journal", () => ({ clearJournals: mocks.clearJournals }));
+vi.mock("src/services/logoutTabs", () => mocks.logoutTabs);
 
 const { cryptoStore, session } = mocks;
 const { startAccount, stopAccount } = mocks.account;
@@ -73,7 +87,8 @@ const userWithSalt = (salt: Uint8Array) => ({
 });
 
 /** Stores a password's key as the current one, as entering it does. */
-async function storeKey(password: string) {
+async function storeKey(password: string, userId = "user") {
+  await keyring.setKeysOwner(userId);
   const salt = newSalt();
   await keyring.saveKey(await cipher.deriveKey(password, salt), salt);
   return salt;
@@ -178,8 +193,7 @@ describe("setKey", () => {
   // Encrypting with it would save entries that nothing could decrypt after a
   // logout, because the server never gets its salt.
   it("asks for a new password when the server has no salt for the stored key", async () => {
-    await storeKey("another account's password");
-    const entry = await keyring.encryptEntry("text");
+    await storeKey("password");
     session.user = { id: "user" };
 
     await setKey();
@@ -188,7 +202,6 @@ describe("setKey", () => {
     expect(passwordIsAskedFor()).toBe(true);
     expect(isKeySet()).toBe(false);
     expect(startAccount).not.toHaveBeenCalled();
-    await expect(keyring.decryptEntry(entry)).resolves.toBe("text");
   });
 
   it("leaves no key usable when a refresh ends signed out", async () => {
@@ -228,6 +241,87 @@ describe("setKey", () => {
     expect(isKeySet()).toBe(false);
     expect(mocks.refreshSession).not.toHaveBeenCalled();
   });
+});
+
+describe("setKey, with the keys of another account on this device", () => {
+  const other = () => ({ ...userWithSalt(newSalt()), id: "another" });
+  const keys = () =>
+    [...cryptoStore.items.keys()].filter((name) => name !== "owner");
+  const isBlocked = () =>
+    mocks.dispatch.mock.calls
+      .map(([action]) => action)
+      .filter(({ type }) => type === "logout/setWaitingForOtherTab")
+      .pop()?.payload ?? null;
+  beforeEach(async () => {
+    await storeKey("password");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => void vi.useRealTimers());
+
+  it("removes them before it asks for the password", async () => {
+    const entry = await keyring.encryptEntry("text");
+    session.user = other();
+    await setKey();
+    expect(passwordIsAskedFor()).toBe(true);
+    expect(keys()).toEqual([]);
+    await expect(keyring.decryptEntry(entry)).rejects.toThrow(
+      keyring.UnknownKeyError
+    );
+    expect(await keyring.getKeysOwner()).toBe("another");
+  });
+
+  it("keeps them, unused, until the server has said who is signed in", async () => {
+    vi.useFakeTimers();
+    const entry = await keyring.encryptEntry("text");
+    keyring.forgetKeys();
+    const before = keys();
+    const mine = session.user;
+    session.user = other();
+    mocks.refreshSession.mockResolvedValueOnce(false);
+    const call = setKey();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(keys()).toEqual(before);
+    await expect(keyring.decryptEntry(entry)).rejects.toThrow();
+
+    // It only looked like another one.
+    mocks.refreshSession.mockImplementation(async () => {
+      session.user = mine;
+      return true;
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    await call;
+    expect(keys()).toEqual(before);
+    expect(await keyring.getKeysOwner()).toBe("user");
+  });
+
+  it("says that another tab has text of that account, and tries again soon", async () => {
+    vi.useFakeTimers();
+    const before = keys();
+    session.user = other();
+    mocks.logoutTabs.isTextLeft = true;
+    await setKey();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(isBlocked()).toBe(true);
+    expect(passwordIsAskedFor()).toBe(false);
+    expect(keys()).toEqual(before);
+
+    mocks.logoutTabs.isTextLeft = false;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(isBlocked()).toBe(false);
+    expect(passwordIsAskedFor()).toBe(true);
+    expect(keys()).toEqual([]);
+  });
+});
+
+it("doesn't store a key once another account has taken over in another tab", async () => {
+  const salt = newSalt();
+  session.user = userWithSalt(salt);
+  await setKey();
+  vi.resetModules();
+  const otherTab = await import("./keyring");
+  await otherTab.setKeysOwner("another");
+  await expect(createKey("password")).rejects.toThrow();
+  expect([...cryptoStore.items.keys()]).toEqual(["owner"]);
 });
 
 describe("unlockAgain, when the server says that the key is stale", () => {
@@ -352,6 +446,7 @@ describe("while the password is asked for", () => {
     const key = await cipher.deriveKey("password", salt);
     vi.resetModules();
     const otherTab = await import("./keyring");
+    await otherTab.loadKeys();
     await otherTab.saveKey(key, salt);
 
     focus();

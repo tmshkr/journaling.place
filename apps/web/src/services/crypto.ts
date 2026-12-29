@@ -1,5 +1,5 @@
 import { store } from "src/store";
-import { closeLogoutWarning } from "src/store/logout";
+import { closeLogoutWarning, setWaitingForOtherTab } from "src/store/logout";
 import { setModal } from "src/store/modal";
 import {
   NetworkStatus,
@@ -11,12 +11,14 @@ import {
   adoptKeyFor,
   forgetKeys,
   getCurrentKey,
+  getKeysOwner,
   getStoredSalt,
   isKeyStored,
   loadKeys,
   saveKey,
   unsetCurrentKey,
 } from "src/services/keyring";
+import { OtherAccountTextError, takeOverKeys } from "src/services/keysOwner";
 import {
   openPasswordChanges,
   refreshServerSalt,
@@ -37,6 +39,9 @@ const loadAccount = () => import("src/services/sync/account");
 export function isKeySet() {
   return !!getCurrentKey();
 }
+
+/** How long to wait before looking again whether another tab has saved. */
+const OTHER_TAB_TIME = 2000;
 
 let latestSetKey = 0;
 /** The user that setKey() was last called for. */
@@ -81,6 +86,7 @@ function closeEntries() {
   store.dispatch(closeLogoutWarning());
   isAskingForPassword = false;
   store.dispatch(setWaitingForServer(false));
+  store.dispatch(setWaitingForOtherTab(false));
   const closed = closing.then(async () => {
     // The editor saves what it still has when it closes, with the old key.
     await waitForSaves();
@@ -99,6 +105,7 @@ function closeEntries() {
  * Makes the key for the server's salt the current one and opens the account's
  * entries, or asks for the password if this device doesn't have that key. If
  * that fails, it's tried again in the background, and writes fail until then.
+ * If another account's keys are on this device, they are removed first.
  */
 export function setKey() {
   return openWithKey({ isStale: false });
@@ -131,6 +138,7 @@ async function openWithKey({ isStale }: { isStale: boolean }) {
 
   const call = ++latestSetKey;
   const isOvertaken = () => call !== latestSetKey;
+  let isWaitingForOtherTab = false;
 
   async function attempt() {
     try {
@@ -138,6 +146,8 @@ async function openWithKey({ isStale }: { isStale: boolean }) {
       return true;
     } catch (error) {
       if (isOvertaken()) return true;
+      isWaitingForOtherTab = error instanceof OtherAccountTextError;
+      store.dispatch(setWaitingForOtherTab(isWaitingForOtherTab));
       console.error("Unable to open the entries", (error as Error)?.name);
       setOpenFailed(error as Error);
       store.dispatch(setNetworkStatus(NetworkStatus.failed));
@@ -147,7 +157,7 @@ async function openWithKey({ isStale }: { isStale: boolean }) {
 
   async function keepTrying() {
     for (let delay = 1000; ; delay = Math.min(delay * 2, 30_000)) {
-      await waitOrOnline(delay);
+      await waitOrOnline(isWaitingForOtherTab ? OTHER_TAB_TIME : delay);
       if (isOvertaken() || !getSessionUser()) return;
       if (await attempt()) return;
     }
@@ -175,7 +185,8 @@ async function findKey({
   if (isOvertaken()) return;
   // Nothing may be encrypted while it isn't known which key to use
   unsetCurrentKey();
-  await loadKeys();
+  // Another account's aren't even read.
+  if ((await getKeysOwner()) === getSessionUser()!.id) await loadKeys();
 
   const storedSalt = await getStoredSalt();
   let serverSalt = getServerSalt();
@@ -187,7 +198,6 @@ async function findKey({
     if (!isFresh) return void store.dispatch(setWaitingForServer(false));
     await closeOtherAccount();
     if (isOvertaken()) return;
-    await loadKeys();
     serverSalt = getServerSalt();
     // The server refuses some calls on a connection from before the change, such
     // as the one that checks a new password. Calls wait for the new connection
@@ -201,6 +211,12 @@ async function findKey({
   if (isOvertaken()) return;
   // A call that this one has overtaken may have been waiting.
   store.dispatch(setWaitingForServer(false));
+
+  // By now the server has said who is signed in, or the stored salt is theirs.
+  await takeOverKeys({ userId: getSessionUser()!.id, serverSalt });
+  if (isOvertaken()) return;
+  store.dispatch(setWaitingForOtherTab(false));
+  await loadKeys();
 
   // Only a key whose salt the server has may encrypt: with another, nothing
   // could decrypt the entries after a logout. Earlier keys are kept, to decrypt

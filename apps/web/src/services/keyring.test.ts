@@ -433,6 +433,31 @@ describe("keyring", () => {
       expect(items.size).toBe(0);
     });
 
+    it("isn't stored among another account's, by a tab that still has it", async () => {
+      await keyring.setKeysOwner("a");
+      const salt = await usePassword("password");
+      const entry = await keyring.encryptEntry("a's text");
+      vi.resetModules();
+      const otherTab = await import("./keyring");
+      await otherTab.removeKeysExcept(new Set());
+      await otherTab.setKeysOwner("b");
+      const bytes = newSalt();
+      await otherTab.saveKey(await deriveKey("b's password", bytes), bytes);
+      const stored = [...items.keys()];
+
+      await keyring.keepKeyStored(salt);
+      await expect(usePassword("another password")).rejects.toThrow();
+      const change = { userId: "a", from: salt, salt: base64(newSalt()) };
+      const key = await deriveKey("new password", newSalt());
+      await expect(keyring.addPendingKey(change, key)).rejects.toThrow();
+      const keyNames = () =>
+        [...items.keys()].filter((name) => !name.startsWith("change:"));
+      expect(keyNames()).toEqual(stored);
+      expect(await keyring.getStoredSalt()).toBe(base64(bytes));
+      // The tab can still read what it has.
+      await expect(keyring.decryptEntry(entry)).resolves.toBe("a's text");
+    });
+
     it("can be put back by the tab that dropped it", async () => {
       const [unused, used] = [
         await usePassword("first"),

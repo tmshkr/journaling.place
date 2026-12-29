@@ -8,12 +8,15 @@ import { logoutFailures } from "./logoutFailures";
 const linkStyle = "font-medium text-pen underline";
 const noticeStyle = "bg-paper-shade px-[22px] py-3 text-sm md:px-10";
 
-/** Tells on every page if the session has expired, or logging out failed. */
+/**
+ * Tells on every page if the session has expired, another account's text keeps
+ * the entries from being opened, or logging out failed.
+ */
 export function SessionNotices() {
   const dispatch = useAppDispatch();
   const { asPath } = useRouter();
   const { status } = useSession();
-  const { failure } = useAppSelector(selectLogout);
+  const { failure, isWaitingForOtherTab } = useAppSelector(selectLogout);
 
   return (
     <>
@@ -28,6 +31,13 @@ export function SessionNotices() {
             sign in again
           </Link>
           .
+        </p>
+      )}
+      {isWaitingForOtherTab && (
+        <p role="alert" data-test="other-account-text" className={noticeStyle}>
+          Another tab has text that isn&apos;t saved yet, from the account that
+          was signed in before. Open that tab to save the text, or close it if
+          you don&apos;t need the text. Your journal opens after that.
         </p>
       )}
       {failure && (

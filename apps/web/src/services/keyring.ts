@@ -4,7 +4,8 @@
 //
 // cryptoStore holds each key in an item of its own, because two tabs writing
 // one list would overwrite each other's. Its `key` and `salt` items are the
-// current key, which older versions of the app read.
+// current key, which older versions of the app read. Its `owner` item is the
+// account that all of them belong to (keysOwner.ts).
 import { decrypt, deriveKey, encrypt } from "./cipher";
 import { cryptoStore } from "./localForage";
 
@@ -19,6 +20,10 @@ export class UnknownKeyError extends Error {
   }
 }
 
+const OWNER = "owner";
+/** The account whose keys this tab uses. Another tab can have changed that. */
+let owner: string | null = null;
+
 const keys = new Map<string, CryptoKey>();
 let current: { key: CryptoKey; salt: string } | null = null;
 
@@ -32,10 +37,32 @@ const fromBase64 = (text: string) =>
   new Uint8Array(Buffer.from(text, "base64"));
 
 /**
+ * The id of the user whose keys are stored on this device, or null if none are,
+ * or if an older version of the app stored them.
+ */
+export async function getKeysOwner() {
+  return cryptoStore.getItem<string>(OWNER);
+}
+
+/** Notes whose keys are stored from now on, by this tab too. */
+export async function setKeysOwner(userId: string) {
+  await cryptoStore.setItem(OWNER, userId);
+  owner = userId;
+}
+
+/** Whether the stored keys are still those of the account in this tab. */
+const isStillOwner = async () => (await getKeysOwner()) === owner;
+
+/**
  * Stores a key without making it current. The password it was derived from must
  * have been checked, because it replaces any key already stored for the salt.
+ *
+ * @throws If another account has signed in since, in another tab.
  */
 export async function addKey(salt: string, key: CryptoKey) {
+  if (!(await isStillOwner())) {
+    throw new Error("The keys are another account's");
+  }
   await cryptoStore.setItem(itemName(salt), key);
   keys.set(salt, key);
 }
@@ -103,7 +130,7 @@ export async function addPendingKey(change: PasswordChange, key: CryptoKey) {
   await addKey(change.salt, key);
 }
 
-/** Removes the key of a password change that didn't happen. */
+/** Removes a key, such as that of a password change that didn't happen. */
 export async function discardKey(salt: string) {
   keys.delete(salt);
   await cryptoStore.removeItem(itemName(salt));
@@ -145,8 +172,33 @@ async function listStoredSalts() {
     .filter((salt) => !items.has(changeName(salt)));
 }
 
+/** The salts of all stored keys, whatever they are for. */
+export async function listAllSalts() {
+  const salts = (await cryptoStore.keys())
+    .filter((name) => name.startsWith(ITEM_PREFIX))
+    .map((name) => name.slice(ITEM_PREFIX.length));
+  const storedSalt = await getStoredSalt();
+  return [...new Set(storedSalt ? [...salts, storedSalt] : salts)];
+}
+
+/**
+ * Removes the keys for all other salts from this device and this tab. What is
+ * stored about password changes stays, for the user who asked for them.
+ */
+export async function removeKeysExcept(salts: Set<string>) {
+  const storedSalt = await getStoredSalt();
+  for (const salt of await listAllSalts()) {
+    if (!salts.has(salt)) await discardKey(salt);
+  }
+  if (!storedSalt || salts.has(storedSalt)) return;
+  // In this order, so that the salt still tells of the key if it's interrupted.
+  await cryptoStore.removeItem("key");
+  await cryptoStore.removeItem("salt");
+}
+
 /** Reads every stored key, without making one current. */
 export async function loadKeys() {
+  owner = await getKeysOwner();
   await keepStoredKey();
   for (const salt of await listStoredSalts()) {
     const key = await cryptoStore.getItem<CryptoKey>(itemName(salt));
@@ -180,6 +232,7 @@ export function unsetCurrentKey() {
 export function forgetKeys() {
   keys.clear();
   current = null;
+  owner = null;
 }
 
 export function getCurrentKey() {
@@ -361,6 +414,8 @@ export async function keepKeyStored(salt: string) {
 
 async function storeAgain(salt: string, key: CryptoKey) {
   if (await isKeyStored(salt)) return;
-  // Without a current key, the keys were removed on purpose, as by a logout.
-  if (await getStoredSalt()) await addKey(salt, key);
+  // The keys were removed on purpose: without a current key by a logout, and
+  // otherwise because another account has signed in.
+  if (!(await getStoredSalt()) || !(await isStillOwner())) return;
+  await addKey(salt, key);
 }

@@ -2,7 +2,11 @@
 // entries that aren't synced are counted, and close the entries before the
 // database is removed. If the tab in which the user logs out is closed too soon,
 // they, or the next page, find out how it ended.
-import { getSessionId, refreshSession } from "src/services/authClient";
+import {
+  getAccountUser,
+  getSessionId,
+  refreshSession,
+} from "src/services/authClient";
 import { closeJournal } from "src/services/crypto";
 import { getStoredSalt } from "src/services/keyring";
 import {
@@ -46,7 +50,13 @@ const LOGOUT_LOCK = "logout";
 type Message =
   | { type: "save"; request: string }
   /** `loggedOutAt` is the time in milliseconds. */
-  | { type: "close"; request: string; loggedOutAt: number }
+  | {
+      type: "close";
+      request: string;
+      loggedOutAt: number;
+      /** Tabs with this account's entries stay open. */
+      exceptUserId?: string;
+    }
   /** A tab is there, and is doing it. */
   | { type: "heard"; request: string; tab: string }
   | { type: "done"; request: string; tab: string; unsavedIds: string[] }
@@ -97,7 +107,9 @@ type Question = Extract<Message, { type: "save" | "close" }>;
 async function answer(question: Question) {
   const about = { request: question.request, tab: thisTab };
   if (question.type === "close") {
-    const isClosed = await closeTab(question.loggedOutAt);
+    const { exceptUserId } = question;
+    const isKept = exceptUserId && getAccountUser()?.id === exceptUserId;
+    const isClosed = isKept || (await closeTab(question.loggedOutAt));
     if (isClosed) send({ ...about, type: "done", unsavedIds: [] });
     return;
   }
@@ -202,16 +214,25 @@ export async function saveInOtherTabs(userId: string | undefined) {
   };
 }
 
+interface CloseOptions {
+  /** The account that has signed in, whose tabs stay open. */
+  exceptUserId?: string;
+}
+
 /**
- * Has the other tabs close the entries and leave, once noteLogout() was called.
+ * Has the other tabs close the entries and leave, once noteLogout() was called
+ * or another account has signed in.
  *
  * @param tabs The tabs to wait for, as saveInOtherTabs() found them.
  * @returns Whether all of them have closed the entries.
  */
-export async function closeOtherTabs(tabs: string[]) {
+export async function closeOtherTabs(
+  tabs: string[],
+  { exceptUserId }: CloseOptions = {}
+) {
   const request = crypto.randomUUID();
   const { isComplete } = await ask(
-    { type: "close", request, loggedOutAt: Date.now() },
+    { type: "close", request, loggedOutAt: Date.now(), exceptUserId },
     { expected: tabs, areOthersExpected: false }
   );
   return isComplete;
@@ -226,8 +247,8 @@ let hasLeft = false;
 let closing: Promise<boolean> | null = null;
 
 /**
- * Runs a logout in this tab. If one is under way in another tab, it does
- * nothing: this tab already waits for that one.
+ * Runs a logout in this tab, or what takeOverKeys() does like one. If one is
+ * under way in another tab, it does nothing: this tab already waits for that one.
  *
  * What this tab ignores meanwhile is looked at when it's over. If the user is
  * logged out by then, because another tab found that out, this one closes too.

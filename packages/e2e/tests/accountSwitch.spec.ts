@@ -482,6 +482,44 @@ test("a link for the same account still works", async ({ browser }) => {
   expect(await storedKeys(page)).toEqual(keys);
 });
 
+test("after another account signed in, the first one's keys are gone, and its entries open again with its password", async ({
+  browser,
+}) => {
+  skipWithoutMailpit();
+  const page = await openDevice(browser);
+  await blockSync(page);
+  const text = `before another account signed in ${Date.now()}`;
+  const id = await writeEntry(page, text);
+  const isKey = (name: string) => name.startsWith("keyring:");
+  const firstKeys = (await storedKeys(page)).filter(isKey);
+  expect(firstKeys).toHaveLength(1);
+
+  // The session is over, but nobody has logged out.
+  await sessions().deleteMany({ token: await tokenOf(page) });
+  await unblockSync(page);
+  await expect(modal(page, "session-expired")).toBeVisible({ timeout: 15_000 });
+  expect((await storedKeys(page)).filter(isKey)).toEqual(firstKeys);
+
+  const otherTab = await page.context().newPage();
+  await signInAsSomeoneElse(otherTab);
+  await expect(status(otherTab, "succeeded")).toBeVisible();
+  const keys = (await storedKeys(otherTab)).filter(isKey);
+  expect(keys).toHaveLength(1);
+  expect(keys).not.toEqual(firstKeys);
+  await expect(listed(page, text)).toHaveCount(0);
+  await navigate(otherTab, "/journal");
+  await expect(listed(otherTab, text)).toHaveCount(0);
+  expect(await isOnServer(id)).toBe(false);
+
+  await clickLogOut(otherTab);
+  await expect(signedOutPage(otherTab)).toBeVisible({ timeout: 15_000 });
+  await signIn(otherTab, mongoClient);
+  await enterJournalPassword(otherTab, { saveSession: false });
+  await waitUntilOnServer(id);
+  await navigate(otherTab, "/journal");
+  await expect(listed(otherTab, text)).toHaveCount(1);
+});
+
 test("the dialog that asks for the password has a way out", async ({
   browser,
 }) => {
