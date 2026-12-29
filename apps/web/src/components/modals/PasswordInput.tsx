@@ -3,6 +3,9 @@ import { Dialog } from "@headlessui/react";
 import { useSession } from "src/services/authClient";
 import { createKey, unlockAgain } from "src/services/crypto";
 import { useForm } from "react-hook-form";
+import { useAppSelector } from "src/store";
+import { selectIsLoggingOut } from "src/store/logout";
+import { LogoutFromDialog } from "./LogoutFromDialog";
 
 enum PasswordInputState {
   CreatePassword,
@@ -115,15 +118,17 @@ export function PasswordInput() {
         )}
       </div>
       <InputDescription {...{ errors, hasErrors, passwordInputState }} />
-      <SubmitButton
-        {...{
-          errors,
-          passwordInputState,
-          hasErrors,
-          reset,
-          setPasswordInputState,
-        }}
-      />
+      <div className="flex flex-wrap gap-2.5">
+        <SubmitButton
+          {...{
+            passwordInputState,
+            hasErrors,
+            reset,
+            setPasswordInputState,
+          }}
+        />
+        <LogoutFromDialog />
+      </div>
     </form>
   );
 }
@@ -172,18 +177,20 @@ function InputDescription({ passwordInputState, errors, hasErrors }) {
 
 function SubmitButton({
   passwordInputState,
-  errors,
   hasErrors,
   reset,
   setPasswordInputState,
 }) {
+  // A key that is stored now would stay after the logout.
+  const isLoggingOut = useAppSelector(selectIsLoggingOut);
   switch (passwordInputState) {
     case PasswordInputState.CreatePassword:
       return (
         <button
           id="password_submit"
           type="submit"
-          className="btn-primary self-start"
+          disabled={isLoggingOut}
+          className="btn-primary"
         >
           Next
         </button>
@@ -197,7 +204,8 @@ function SubmitButton({
             setPasswordInputState(PasswordInputState.CreatePassword);
             reset();
           }}
-          className="btn-primary self-start"
+          disabled={isLoggingOut}
+          className="btn-primary"
         >
           Try Again
         </button>
@@ -205,7 +213,8 @@ function SubmitButton({
         <button
           id="password_submit"
           type="submit"
-          className="btn-primary self-start"
+          disabled={isLoggingOut}
+          className="btn-primary"
         >
           Submit
         </button>
@@ -215,7 +224,8 @@ function SubmitButton({
         <button
           id="password_submit"
           type="submit"
-          className="btn-primary self-start"
+          disabled={isLoggingOut}
+          className="btn-primary"
         >
           Submit
         </button>

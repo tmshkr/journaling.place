@@ -1,8 +1,7 @@
 import { Dialog } from "@headlessui/react";
 import { logout } from "src/services/auth";
 import { useAppDispatch, useAppSelector } from "src/store";
-import { selectLogout } from "src/store/logout";
-import { setModal } from "src/store/modal";
+import { closeLogoutWarning, selectLogout } from "src/store/logout";
 import { logoutFailures } from "../logoutFailures";
 import { logoutWarningText } from "./logoutWarningText";
 
@@ -40,7 +39,7 @@ export function LogoutWarning() {
         {/* First, so that it has the focus when the dialog opens. */}
         <button
           type="button"
-          onClick={() => dispatch(setModal({ isVisible: false }))}
+          onClick={() => dispatch(closeLogoutWarning())}
           className="btn-primary"
         >
           Stay logged in

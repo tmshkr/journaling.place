@@ -22,8 +22,6 @@ const mocks = vi.hoisted(() => {
     needsCleanup: false,
     /** A sign-out whose end isn't known. */
     isPending: false,
-    /** The dialog that is open. */
-    modal: { name: null as string | null, isVisible: false, keepOpen: false },
     passwordChange: "none",
     dispatch: vi.fn(),
     cryptoStore: { clear: step("clear keys") },
@@ -88,10 +86,7 @@ vi.mock("src/services/rpc", () => ({
 vi.mock("src/services/sync/account", () => mocks);
 vi.mock("src/services/sync/database", () => mocks);
 vi.mock("src/store", () => ({
-  store: {
-    dispatch: mocks.dispatch,
-    getState: () => ({ modal: mocks.modal }),
-  },
+  store: { dispatch: mocks.dispatch },
 }));
 
 const actions = (type: string) =>
@@ -100,10 +95,7 @@ const actions = (type: string) =>
     .filter((action) => action.type === `logout/${type}`);
 const warning = () => actions("warnBeforeLogout").pop()?.payload;
 const failure = () => actions("logoutFailed").pop()?.payload;
-const isWarningOpen = () =>
-  mocks.dispatch.mock.calls.some(
-    ([{ payload }]) => payload?.name === "LogoutWarning" && payload.isVisible
-  );
+const isWarningOpen = () => actions("warnBeforeLogout").length > 0;
 
 function expectNothingChanged() {
   expect(mocks.done).not.toContain("note logout");
@@ -122,7 +114,6 @@ beforeEach(() => {
   mocks.isConnected = true;
   mocks.needsCleanup = false;
   mocks.isPending = false;
-  mocks.modal = { name: null, isVisible: false, keepOpen: false };
   mocks.passwordChange = "none";
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.stubGlobal("navigator", { onLine: true });
@@ -444,20 +435,6 @@ describe("logout, around a password change", () => {
     await logout({ force: true });
     expect(mocks.leavePage).toHaveBeenCalled();
   });
-});
-
-it("doesn't put the warning over a dialog that needs an answer", async () => {
-  mocks.countUnsynced.mockResolvedValue({ edits: 1, setAside: 0 });
-  mocks.modal = { name: "PasswordInput", isVisible: true, keepOpen: true };
-  await logout();
-  expect(isWarningOpen()).toBe(false);
-  expect(failure()).toBe("dialog");
-  expectNothingChanged();
-
-  mocks.modal = { name: "LogoutWarning", isVisible: true, keepOpen: false };
-  await logout();
-  expect(isWarningOpen()).toBe(true);
-  mocks.countUnsynced.mockResolvedValue({ edits: 0, setAside: 0 });
 });
 
 describe("finishLogout", () => {

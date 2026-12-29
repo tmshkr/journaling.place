@@ -35,7 +35,6 @@ import {
   type Unsynced,
   warnBeforeLogout,
 } from "src/store/logout";
-import { setModal } from "src/store/modal";
 
 // They bring RxDB along, which a visitor who isn't signed in doesn't need.
 const loadAccount = () => import("src/services/sync/account");
@@ -137,7 +136,8 @@ async function tryLogout(force: boolean) {
   const { otherTabs, ...found } = await findUnsynced({ waitForSync: !force });
   const unsynced = { ...found, isPasswordUnknown: passwordChange === "unknown" };
   if (hasToWarn({ unsynced, force })) {
-    warn(unsynced);
+    told = unsynced;
+    store.dispatch(warnBeforeLogout(unsynced));
     return;
   }
 
@@ -179,20 +179,6 @@ function hasToWarn({
     );
   }
   return edits + setAside > 0 || !isCertain || isPasswordUnknown;
-}
-
-function warn(unsynced: Unsynced) {
-  const { modal } = store.getState();
-  // One that asks for the password would be gone for good.
-  if (modal.isVisible && modal.keepOpen) {
-    store.dispatch(logoutFailed("dialog"));
-    return;
-  }
-  told = unsynced;
-  store.dispatch(warnBeforeLogout(unsynced));
-  store.dispatch(
-    setModal({ name: "LogoutWarning", isVisible: true, keepOpen: false })
-  );
 }
 
 /**

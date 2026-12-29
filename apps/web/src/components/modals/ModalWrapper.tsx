@@ -1,8 +1,9 @@
-import { Fragment, useRef } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { clsx } from "clsx";
 import { Dialog, Transition } from "@headlessui/react";
 
 import { useAppDispatch, useAppSelector } from "src/store";
+import { closeLogoutWarning } from "src/store/logout";
 import { selectModal, setModal } from "src/store/modal";
 import { CreateNewEntryModal } from "./CreateNewEntryModal";
 import { DecryptionError } from "./DecryptionError";
@@ -29,6 +30,17 @@ export function Modal() {
   const shownName = useRef(modal.name);
   if (modal.isVisible) shownName.current = modal.name;
   const name = shownName.current;
+
+  // Headless UI only does this when a dialog opens, and not when another one
+  // takes its place.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!panel.current || panel.current.contains(document.activeElement)) return;
+    panel.current
+      .querySelector<HTMLElement>("input, button:not(:disabled)")
+      ?.focus();
+  }, [name]);
+
   if (!name) return null;
   // Render the modal as its own component. Passing the function itself as
   // Dialog.Panel's child makes Headless UI call it as a render prop, so its
@@ -45,7 +57,8 @@ export function Modal() {
         className="relative z-50"
         onClose={() => {
           if (modal.keepOpen) return;
-          dispatch(setModal({ isVisible: false }));
+          if (name === "LogoutWarning") dispatch(closeLogoutWarning());
+          else dispatch(setModal({ isVisible: false }));
         }}
       >
         <Transition.Child
@@ -77,6 +90,7 @@ export function Modal() {
               leaveTo="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
             >
               <Dialog.Panel
+                ref={panel}
                 className={clsx(
                   "sheet relative w-full max-w-[480px] overflow-hidden transition-all",
                   isSheet

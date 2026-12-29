@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { Dialog } from "@headlessui/react";
 import { useForm } from "react-hook-form";
 import { useAppSelector } from "src/store";
+import { selectIsLoggingOut } from "src/store/logout";
 import { selectModal } from "src/store/modal";
+import { LogoutFromDialog } from "./LogoutFromDialog";
 import { skippingText } from "./skippingText";
 
 // It brings RxDB along, which a visitor who isn't signed in doesn't need.
@@ -20,7 +22,8 @@ export function PreviousPassword() {
   const { register, handleSubmit, formState, setError, setFocus, reset } =
     useForm({ defaultValues: { password: "" } });
   const { errors, isSubmitting } = formState;
-  const isBusy = isSubmitting || isSkipping;
+  const isLoggingOut = useAppSelector(selectIsLoggingOut);
+  const isBusy = isSubmitting || isSkipping || isLoggingOut;
 
   useEffect(() => {
     if (lockedEdits.count) setShownEdits(lockedEdits);
@@ -117,6 +120,7 @@ export function PreviousPassword() {
         >
           Skip for now
         </button>
+        <LogoutFromDialog />
       </div>
     </form>
   );

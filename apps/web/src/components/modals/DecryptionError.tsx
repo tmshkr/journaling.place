@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import { Dialog } from "@headlessui/react";
 import { clearLocalData, hasUnsyncedEntries } from "src/services/auth";
+import { useAppSelector } from "src/store";
+import { selectIsLoggingOut } from "src/store/logout";
+import { LogoutFromDialog } from "./LogoutFromDialog";
 
 export function DecryptionError() {
+  const isLoggingOut = useAppSelector(selectIsLoggingOut);
   // Null until it's known.
   const [keepEntries, setKeepEntries] = useState<boolean | null>(null);
 
@@ -44,14 +48,17 @@ export function DecryptionError() {
         )}
         <p>After that, you&apos;ll need to re-enter your password.</p>
       </div>
-      <button
-        type="button"
-        onClick={clearAndReload}
-        disabled={keepEntries === null}
-        className="btn-primary"
-      >
-        Clear Local Data
-      </button>
+      <div className="flex flex-wrap gap-2.5">
+        <button
+          type="button"
+          onClick={clearAndReload}
+          disabled={keepEntries === null || isLoggingOut}
+          className="btn-primary"
+        >
+          Clear Local Data
+        </button>
+        <LogoutFromDialog />
+      </div>
     </>
   );
 }

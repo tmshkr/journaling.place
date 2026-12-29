@@ -1,4 +1,5 @@
 import { store } from "src/store";
+import { closeLogoutWarning } from "src/store/logout";
 import { setModal } from "src/store/modal";
 import {
   NetworkStatus,
@@ -77,6 +78,7 @@ function closeEntries() {
   // At once, so that the next user never sees them.
   clearJournals();
   store.dispatch(setModal({ isVisible: false }));
+  store.dispatch(closeLogoutWarning());
   isAskingForPassword = false;
   store.dispatch(setWaitingForServer(false));
   const closed = closing.then(async () => {

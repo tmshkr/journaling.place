@@ -11,6 +11,4 @@ export const logoutFailures: Record<LogoutFailure, string> = {
     "You couldn't be logged out, so you're still logged in. Nothing was removed from this device. Please try again.",
   passwordChange:
     "You weren't logged out, because your password is being changed. Please try again once that's done.",
-  dialog:
-    "You weren't logged out, because the app needs an answer from you first. Please try again after that.",
 };

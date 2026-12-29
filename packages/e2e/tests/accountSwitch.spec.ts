@@ -423,6 +423,37 @@ test("closing the tab while logging out still removes the keys, if the session e
   await expect.poll(() => storedKeys(lastTab)).toEqual([]);
 });
 
+test("the dialog that asks for the password has a way out", async ({
+  browser,
+}) => {
+  const page = await openDevice(browser);
+  await blockSync(page);
+  const text = `kept while the password is asked for ${Date.now()}`;
+  const id = await writeEntry(page, text);
+  await logOutAnyway(page);
+  await signIn(page, mongoClient);
+  await expect(passwordInput(page)).toBeVisible();
+
+  const logOut = page.getByRole("button", { name: "Log out", exact: true });
+  await logOut.click();
+  const warning = modal(page, "LogoutWarning");
+  await expect(warning).toContainText("1 entry hasn't synced yet");
+  const stay = page.getByRole("button", { name: "Stay logged in" });
+  await expect(stay).toBeFocused();
+  await stay.click();
+  await expect(warning).toHaveCount(0);
+  await expect(passwordInput(page)).toBeFocused();
+
+  await logOut.click();
+  await page.getByRole("button", { name: "Log out anyway" }).click();
+  await expect(signedOutPage(page)).toBeVisible({ timeout: 15_000 });
+
+  await unblockSync(page);
+  await signIn(page, mongoClient);
+  await enterJournalPassword(page, { saveSession: false });
+  await waitUntilOnServer(id);
+});
+
 test("a tab that is too busy to answer may have text, which the user is told", async ({
   browser,
 }) => {

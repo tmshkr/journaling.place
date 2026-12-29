@@ -23,15 +23,14 @@ export interface Unsynced {
 
 /**
  * Why logging out failed: there is no connection, the server didn't confirm it,
- * the server says that the user is still signed in, the password is being
- * changed, or a dialog needed an answer.
+ * the server says that the user is still signed in, or the password is being
+ * changed.
  */
 export type LogoutFailure =
   | "offline"
   | "server"
   | "signedIn"
-  | "passwordChange"
-  | "dialog";
+  | "passwordChange";
 
 export interface LogoutState {
   isRunning: boolean;
@@ -41,6 +40,8 @@ export interface LogoutState {
   failure: LogoutFailure | null;
   /** What LogoutWarning tells. */
   unsynced: Unsynced | null;
+  /** LogoutWarning is open, over any other dialog. */
+  isWarningOpen: boolean;
   /** The user has logged out, and nothing of the entries may be shown. */
   arePagesHidden: boolean;
 }
@@ -50,6 +51,7 @@ const initialState: LogoutState = {
   isRunningElsewhere: false,
   failure: null,
   unsynced: null,
+  isWarningOpen: false,
   arePagesHidden: false,
 };
 
@@ -64,6 +66,10 @@ export const logoutSlice = createSlice({
     warnBeforeLogout: (state, action: PayloadAction<Unsynced>) => {
       state.isRunning = false;
       state.unsynced = action.payload;
+      state.isWarningOpen = true;
+    },
+    closeLogoutWarning: (state) => {
+      state.isWarningOpen = false;
     },
     setRunningElsewhere: (state, action: PayloadAction<boolean>) => {
       state.isRunningElsewhere = action.payload;
@@ -82,6 +88,7 @@ export const logoutSlice = createSlice({
 });
 
 export const {
+  closeLogoutWarning,
   dismissLogoutFailure,
   hidePages,
   logoutFailed,

@@ -47,19 +47,30 @@ export const modalSlice = createSlice({
 
 export const { setLockedEdits, setModal } = modalSlice.actions;
 /**
- * The dialog to show. The one that asks for an earlier password waits until no
- * other is open, such as the one that asks for the current password.
+ * The dialog to show. The warning before a logout covers any other one, also
+ * one that can't be closed, which is there again afterwards. The dialog that
+ * asks for an earlier password waits until no other is open, such as the one
+ * that asks for the current password.
  */
 export const selectModal = createSelector(
   (state: AppState) => state.modal,
-  (modal): ModalState =>
-    modal.isVisible || !modal.lockedEdits.count
-      ? modal
-      : {
-          ...modal,
-          name: "PreviousPassword",
-          isVisible: true,
-          keepOpen: true,
-        }
+  (state: AppState) => state.logout.isWarningOpen,
+  (modal, isWarningOpen): ModalState => {
+    if (isWarningOpen) {
+      return {
+        ...modal,
+        name: "LogoutWarning",
+        isVisible: true,
+        keepOpen: false,
+      };
+    }
+    if (modal.isVisible || !modal.lockedEdits.count) return modal;
+    return {
+      ...modal,
+      name: "PreviousPassword",
+      isVisible: true,
+      keepOpen: true,
+    };
+  }
 );
 export default modalSlice.reducer;
