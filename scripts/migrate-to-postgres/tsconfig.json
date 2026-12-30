@@ -1,0 +1,4 @@
+{
+  "extends": "../../apps/trpc-server/tsconfig.json",
+  "include": ["."]
+}

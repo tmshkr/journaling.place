@@ -83,6 +83,20 @@ export const variables = {
     "For tests only: the throwaway Postgres they create and drop databases in. `pnpm run test:postgres` starts one and sets it.",
   ),
 
+  // The move to Postgres
+  MONGO_URI: matching(
+    /^mongodb(\+srv)?:\/\//,
+    "must start with mongodb:// or mongodb+srv://",
+  ).describe(
+    "The MongoDB database that scripts/migrate-to-postgres copies from. Nothing else reads it.",
+  ),
+  TEST_MONGO_URI: matching(
+    /^mongodb(\+srv)?:\/\//,
+    "must start with mongodb:// or mongodb+srv://",
+  ).describe(
+    "For the tests of that script only: a throwaway MongoDB, which `pnpm run test:migration` starts.",
+  ),
+
   // The e2e tests
   BASE_URL: text()
     .url("must be a URL")
@@ -161,6 +175,8 @@ export const apps = {
     "NODE_ENV",
   ],
   "postgres-tests": ["TEST_DATABASE_URL"],
+  "migrate-to-postgres": ["MONGO_URI", "DATABASE_URL"],
+  "migration-tests": ["TEST_MONGO_URI", "TEST_DATABASE_URL"],
   e2e: [
     "BASE_URL",
     "NGROK_URL",

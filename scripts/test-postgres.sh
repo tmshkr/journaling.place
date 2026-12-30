@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the tests that need a real Postgres against a throwaway one in Docker.
-# Arguments go to Vitest.
+# Arguments go to Vitest, and VITEST_CONFIG names another config than its own.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,4 +31,4 @@ wait_until_ready() {
 wait_until_ready
 
 TEST_DATABASE_URL="postgresql://postgres:test-only@127.0.0.1:$port/postgres" \
-  pnpm exec vitest run --config vitest.postgres.config.mts "$@"
+  pnpm exec vitest run --config "${VITEST_CONFIG:-vitest.postgres.config.mts}" "$@"

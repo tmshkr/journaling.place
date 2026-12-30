@@ -23,6 +23,7 @@
     "test": "vitest run",
     "postinstall": "test ! -f prisma/schema.prisma || prisma generate",
     "test:postgres": "./scripts/test-postgres.sh",
+    "test:migration": "./scripts/test-migration.sh",
     "test:watch": "vitest",
     "update-dockerfiles": "./scripts/update-dockerfiles.mjs Dockerfile Dockerfile.dev"
   },
@@ -38,7 +39,6 @@
     "express": "^4.18.2",
     "http-errors": "^2.0.0",
     "jose": "^4.15.9",
-    "mongodb": "^6.2.0",
     "nodemailer": "^6.9.7",
     "prettier": "latest",
     "pg": "^8.16.3",
