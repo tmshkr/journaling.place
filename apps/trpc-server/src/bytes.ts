@@ -29,3 +29,7 @@ export function withBytesJson<
 function toBytesJson(bytes: Uint8Array | null): BytesJson | null {
   return bytes && Buffer.from(bytes).toJSON();
 }
+
+/** Base64 as the bytes that Prisma takes. */
+export const fromBase64 = (text: string) =>
+  new Uint8Array(Buffer.from(text, "base64"));

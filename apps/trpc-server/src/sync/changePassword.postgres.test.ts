@@ -1,14 +1,15 @@
+import { createId } from "common/ids.ts";
 import type { SyncEntry } from "common/sync/schemas.ts";
-import { Binary, ObjectId } from "mongodb";
 import { describe, expect, it } from "vitest";
-import { createMongoTest } from "../mongoTest.ts";
+import { createPostgresTest } from "../postgresTest.ts";
+import { CHANGE_TIMEOUT_MS } from "./changePassword.ts";
 
-const { users, journals, createUser, insertJournal, createClient } =
-  createMongoTest();
+const { prisma, createUser, insertJournal, createClient } =
+  createPostgresTest();
 
 const salt = Buffer.alloc(16, 1).toString("base64");
 const newSalt = Buffer.alloc(16, 2).toString("base64");
-const binary = (base64: string) => new Binary(Buffer.from(base64, "base64"));
+const bytes = (base64: string) => new Uint8Array(Buffer.from(base64, "base64"));
 
 const base64 = (text: string) => Buffer.from(text).toString("base64");
 const ivOf = (fill: number) => Buffer.alloc(12, fill).toString("base64");
@@ -21,8 +22,8 @@ const checkOf = (fill: number) => ({
 const keyCheck = checkOf(2);
 
 /** As the device re-encrypts an entry. */
-const reencrypted = (id: string | ObjectId) => ({
-  id: id.toString(),
+const reencrypted = (id: string) => ({
+  id,
   ciphertext: base64("new key"),
   iv: ivOf(2),
 });
@@ -30,7 +31,7 @@ const reencrypted = (id: string | ObjectId) => ({
 /** A new entry, encrypted with the old key, as a device pushes it. */
 function newRow() {
   const entry: SyncEntry = {
-    id: new ObjectId().toHexString(),
+    id: createId(),
     contentId: "pushed",
     status: "ACTIVE",
     ciphertext: base64("old key"),
@@ -51,19 +52,17 @@ function newRow() {
  */
 async function account() {
   const user = await createUser({
-    salt: binary(salt),
-    keyCheck: {
-      ciphertext: new Binary(Buffer.alloc(32, 1)),
-      iv: binary(ivOf(1)),
-    },
+    salt: bytes(salt),
+    keyCheckCiphertext: new Uint8Array(32).fill(1),
+    keyCheckIv: bytes(ivOf(1)),
   });
   const updatedAt = new Date("2026-01-01T00:00:00.000Z");
-  const active = await insertJournal(user._id, { updatedAt });
-  const trashed = await insertJournal(user._id, {
+  const active = await insertJournal(user.id, { updatedAt });
+  const trashed = await insertJournal(user.id, {
     status: "TRASHED",
     updatedAt,
   });
-  const deleted = await insertJournal(user._id, {
+  const deleted = await insertJournal(user.id, {
     status: "DELETED",
     ciphertext: null,
     iv: null,
@@ -72,10 +71,7 @@ async function account() {
   const client = createClient(user);
   const pull = () => client.sync.pull({ after: 0, limit: 20 });
   const { checkpoint } = await pull();
-  const change = (
-    ids: (string | ObjectId)[] = [active._id, trashed._id],
-    at = checkpoint,
-  ) =>
+  const change = (ids: string[] = [active.id, trashed.id], at = checkpoint) =>
     client.sync.changePassword({
       salt,
       newSalt,
@@ -88,10 +84,15 @@ async function account() {
 }
 
 /** Everything that a password change writes to. */
-const stored = async (authorId: ObjectId) => ({
-  user: await users.findOne({ _id: authorId }),
-  entries: await journals.find({ authorId }).sort({ _id: 1 }).toArray(),
+const stored = async (authorId: string) => ({
+  user: await prisma.user.findUniqueOrThrow({ where: { id: authorId } }),
+  entries: await prisma.journal.findMany({
+    where: { authorId },
+    orderBy: { id: "asc" },
+  }),
 });
+const find = (id: string) =>
+  prisma.journal.findUniqueOrThrow({ where: { id } });
 
 const outOfDate = { code: "CONFLICT", data: { reason: "OUT_OF_DATE" } };
 
@@ -99,7 +100,7 @@ describe("sync.changePassword", () => {
   it("replaces every entry's ciphertext, keeps its contentId and updatedAt, and numbers it again", async () => {
     const { user, pull, change, checkpoint, deleted } = await account();
     const before = await pull();
-    const storedDeleted = await journals.findOne({ _id: deleted._id });
+    const storedDeleted = await find(deleted.id);
 
     const result = await change();
 
@@ -121,11 +122,11 @@ describe("sync.changePassword", () => {
           version: entry.version + 1,
         })),
     );
-    const { entries } = await stored(user._id);
+    const { entries } = await stored(user.id);
     for (const entry of entries.filter(({ status }) => status !== "DELETED")) {
       expect(entry.syncSeq).toBeGreaterThan(checkpoint);
     }
-    expect(await journals.findOne({ _id: deleted._id })).toEqual(storedDeleted);
+    expect(await find(deleted.id)).toEqual(storedDeleted);
   });
 
   it("replaces the check together with the salt", async () => {
@@ -135,9 +136,9 @@ describe("sync.changePassword", () => {
       salt: newSalt,
       keyCheck,
     });
-    expect((await stored(user._id)).user!.keyCheck).toEqual({
-      ciphertext: binary(keyCheck.ciphertext),
-      iv: binary(keyCheck.iv),
+    expect((await stored(user.id)).user).toMatchObject({
+      keyCheckCiphertext: bytes(keyCheck.ciphertext),
+      keyCheckIv: bytes(keyCheck.iv),
     });
   });
 
@@ -155,9 +156,7 @@ describe("sync.changePassword", () => {
     });
     const page = await other.sync.pull({ after: 0, limit: 20 });
     expect(page.salt).toBe(newSalt);
-    expect(
-      page.entries.find(({ id }) => id === active._id.toString()),
-    ).toMatchObject({
+    expect(page.entries.find(({ id }) => id === active.id)).toMatchObject({
       ciphertext: base64("new key"),
       iv: ivOf(2),
       salt: newSalt,
@@ -167,23 +166,23 @@ describe("sync.changePassword", () => {
   it("refuses with CONFLICT OUT_OF_DATE if anything was written after the checkpoint", async () => {
     const { user, client, change } = await account();
     await client.sync.push({ salt, rows: [newRow()] });
-    const before = await stored(user._id);
+    const before = await stored(user.id);
 
     await expect(change()).rejects.toMatchObject(outOfDate);
 
-    expect(await stored(user._id)).toEqual(before);
+    expect(await stored(user.id)).toEqual(before);
   });
 
   // As after the database is restored from a backup.
   it("refuses with CONFLICT OUT_OF_DATE a checkpoint that the user hasn't reached", async () => {
     const { user, change, checkpoint } = await account();
-    const before = await stored(user._id);
+    const before = await stored(user.id);
 
     await expect(change(undefined, checkpoint + 1)).rejects.toMatchObject(
       outOfDate,
     );
 
-    expect(await stored(user._id)).toEqual(before);
+    expect(await stored(user.id)).toEqual(before);
   });
 
   it.each([
@@ -192,7 +191,7 @@ describe("sync.changePassword", () => {
     ["as other base64 of the same bytes", salt.replace("Q==", "R==")],
   ])("refuses a new salt that's the old one, written %s", async (_, same) => {
     const { user, client, checkpoint, active, trashed } = await account();
-    const before = await stored(user._id);
+    const before = await stored(user.id);
 
     await expect(
       client.sync.changePassword({
@@ -200,58 +199,58 @@ describe("sync.changePassword", () => {
         newSalt: same,
         keyCheck,
         checkpoint,
-        entries: [active._id, trashed._id].map(reencrypted),
+        entries: [active.id, trashed.id].map(reencrypted),
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-    expect(await stored(user._id)).toEqual(before);
+    expect(await stored(user.id)).toEqual(before);
   });
 
   it("refuses if an entry that isn't deleted is missing", async () => {
     const { user, change, active, trashed } = await account();
-    const before = await stored(user._id);
+    const before = await stored(user.id);
 
-    for (const id of [active._id, trashed._id]) {
+    for (const id of [active.id, trashed.id]) {
       await expect(change([id])).rejects.toMatchObject({ code: "BAD_REQUEST" });
     }
 
-    expect(await stored(user._id)).toEqual(before);
+    expect(await stored(user.id)).toEqual(before);
   });
 
   it.each(["unknown", "another user's", "deleted", "repeated"])(
     "refuses an id that's %s",
     async (kind) => {
       const { user, change, active, trashed, deleted } = await account();
-      const theirs = await insertJournal((await createUser())._id);
+      const theirs = await insertJournal((await createUser()).id);
       const id = {
-        unknown: new ObjectId(),
-        "another user's": theirs._id,
-        deleted: deleted._id,
-        repeated: active._id,
+        unknown: createId(),
+        "another user's": theirs.id,
+        deleted: deleted.id,
+        repeated: active.id,
       }[kind]!;
-      const before = await stored(user._id);
+      const before = await stored(user.id);
 
-      await expect(change([active._id, trashed._id, id])).rejects.toMatchObject(
-        { code: "BAD_REQUEST" },
-      );
+      await expect(change([active.id, trashed.id, id])).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
 
-      expect(await stored(user._id)).toEqual(before);
-      expect(await journals.findOne({ _id: theirs._id })).toEqual(theirs);
+      expect(await stored(user.id)).toEqual(before);
+      expect(await find(theirs.id)).toEqual(theirs);
     },
   );
 
   it("doesn't require an entry that has no text", async () => {
     const { user, pull, change } = await account();
-    const empty = await insertJournal(user._id, { ciphertext: null, iv: null });
+    const empty = await insertJournal(user.id, { ciphertext: null, iv: null });
     const { checkpoint } = await pull();
 
     await change(undefined, checkpoint);
 
-    expect((await journals.findOne({ _id: empty._id }))!.ciphertext).toBeNull();
+    expect((await find(empty.id)).ciphertext).toBeNull();
   });
 
   it("changes the salt of a user with no entries", async () => {
-    const user = await createUser({ salt: binary(salt) });
+    const user = await createUser({ salt: bytes(salt) });
 
     await expect(
       createClient(user).sync.changePassword({
@@ -263,14 +262,12 @@ describe("sync.changePassword", () => {
       }),
     ).resolves.toEqual({ checkpoint: 0 });
 
-    expect((await users.findOne({ _id: user._id }))!.salt).toEqual(
-      binary(newSalt),
-    );
+    expect((await stored(user.id)).user.salt).toEqual(bytes(newSalt));
   });
 
   it("refuses a salt that isn't the user's as STALE_KEY", async () => {
     const { user, client, checkpoint, active, trashed } = await account();
-    const before = await stored(user._id);
+    const before = await stored(user.id);
 
     await expect(
       client.sync.changePassword({
@@ -278,14 +275,14 @@ describe("sync.changePassword", () => {
         newSalt,
         keyCheck,
         checkpoint,
-        entries: [active._id, trashed._id].map(reencrypted),
+        entries: [active.id, trashed.id].map(reencrypted),
       }),
     ).rejects.toMatchObject({
       code: "CONFLICT",
       data: { reason: "STALE_KEY" },
     });
 
-    expect(await stored(user._id)).toEqual(before);
+    expect(await stored(user.id)).toEqual(before);
   });
 
   it.each([
@@ -299,7 +296,7 @@ describe("sync.changePassword", () => {
     ],
   ])("refuses %s", async (_, { entry, ...fields }: any) => {
     const { user, client, checkpoint, active, trashed } = await account();
-    const before = await stored(user._id);
+    const before = await stored(user.id);
 
     await expect(
       client.sync.changePassword({
@@ -308,14 +305,14 @@ describe("sync.changePassword", () => {
         keyCheck,
         checkpoint,
         entries: [
-          { ...reencrypted(active._id), ...entry },
-          reencrypted(trashed._id),
+          { ...reencrypted(active.id), ...entry },
+          reencrypted(trashed.id),
         ],
         ...fields,
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-    expect(await stored(user._id)).toEqual(before);
+    expect(await stored(user.id)).toEqual(before);
   });
 
   it("a push with the old salt, sent at the same moment, either lands before and fails the change, or is refused", async () => {
@@ -332,21 +329,21 @@ describe("sync.changePassword", () => {
       if (run % 2) results.reverse();
       const [push, changed] = results;
 
-      const { user: saved, entries } = await stored(user._id);
+      const { user: saved, entries } = await stored(user.id);
       const texts = entries.flatMap(({ ciphertext }) =>
-        ciphertext ? [Buffer.from(ciphertext.buffer).toString()] : [],
+        ciphertext ? [Buffer.from(ciphertext).toString()] : [],
       );
       if (changed.status === "fulfilled") {
         expect(push).toMatchObject({
           status: "rejected",
           reason: { code: "CONFLICT", data: { reason: "STALE_KEY" } },
         });
-        expect(saved!.salt).toEqual(binary(newSalt));
+        expect(saved.salt).toEqual(bytes(newSalt));
         expect(texts).toEqual(["new key", "new key"]);
       } else {
         expect(changed.reason).toMatchObject(outOfDate);
         expect(push.status).toBe("fulfilled");
-        expect(saved!.salt).toEqual(binary(salt));
+        expect(saved.salt).toEqual(bytes(salt));
         expect(texts).toContain("old key");
         expect(texts).not.toContain("new key");
       }
@@ -365,14 +362,14 @@ describe("sync.changePassword", () => {
           newSalt,
           keyCheck,
           checkpoint,
-          entries: [active._id, trashed._id].map(reencrypted),
+          entries: [active.id, trashed.id].map(reencrypted),
         });
 
       const results = await Promise.allSettled(salts.map(change));
 
       const done = results.findIndex(({ status }) => status === "fulfilled");
-      const { user: saved } = await stored(user._id);
-      expect(saved!.salt).toEqual(binary(salts[done]));
+      const { user: saved } = await stored(user.id);
+      expect(saved.salt).toEqual(bytes(salts[done]));
       const staleKey = {
         code: "CONFLICT",
         data: { reason: "STALE_KEY" },
@@ -398,9 +395,80 @@ describe("sync.changePassword", () => {
       },
     );
 
-    expect((await stored(user._id)).user!.salt).toEqual(binary(newSalt));
+    expect((await stored(user.id)).user.salt).toEqual(bytes(newSalt));
     expect(
-      await journals.findOne({ _id: new ObjectId(row.entry.id) }),
+      await prisma.journal.findUnique({ where: { id: row.entry.id } }),
     ).toBeNull();
   });
+
+  // About the largest journal that the web app can send: 75 MiB, which is 100 MiB
+  // of base64 in one message. Prisma alone would give up after 5 seconds.
+  it("changes a journal of 75 MiB within its limit", async () => {
+    const user = await createUser({ salt: bytes(salt) });
+    const large = new Uint8Array(15 * 1024 * 1024).fill(1);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      ids.push((await insertJournal(user.id, { ciphertext: large })).id);
+    }
+    const ciphertext = Buffer.alloc(large.length, 2).toString("base64");
+    const started = performance.now();
+
+    await createClient(user).sync.changePassword({
+      salt,
+      newSalt,
+      keyCheck,
+      checkpoint: 5,
+      entries: ids.map((id) => ({ id, ciphertext, iv: ivOf(2) })),
+    });
+
+    const took = performance.now() - started;
+    console.log(`Changing 75 MiB took ${Math.round(took)} ms`);
+    // At most a third, to leave room for a slower server.
+    expect(took).toBeLessThan(CHANGE_TIMEOUT_MS / 3);
+    for (const id of ids) {
+      expect(Buffer.compare((await find(id)).ciphertext!, large)).toBe(1);
+    }
+  }, 120_000);
+
+  it("changes a journal of many entries", async () => {
+    const user = await createUser({ salt: bytes(salt), syncSeq: 3000 });
+    const entries = Array.from({ length: 3000 }, (_, i) => ({
+      id: createId(),
+      authorId: user.id,
+      ciphertext: bytes(base64("old key")),
+      iv: bytes(ivOf(1)),
+      syncSeq: i + 1,
+      contentId: `content ${i}`,
+    }));
+    await prisma.journal.createMany({ data: entries });
+
+    await expect(
+      createClient(user).sync.changePassword({
+        salt,
+        newSalt,
+        keyCheck,
+        checkpoint: 3000,
+        entries: entries.map(({ id }) => reencrypted(id)),
+      }),
+    ).resolves.toEqual({ checkpoint: 6000 });
+
+    const changed = await prisma.journal.findMany({
+      where: { authorId: user.id },
+      orderBy: { syncSeq: "asc" },
+    });
+    expect(
+      changed.map(({ id, contentId, syncSeq }) => [id, contentId, syncSeq]),
+    ).toEqual(
+      entries.map(({ id, contentId, syncSeq }) => [
+        id,
+        contentId,
+        syncSeq + 3000,
+      ]),
+    );
+    expect(
+      changed.every(({ ciphertext }) =>
+        Buffer.from(ciphertext!).equals(Buffer.from("new key")),
+      ),
+    ).toBe(true);
+  }, 60_000);
 });

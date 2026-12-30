@@ -1,32 +1,26 @@
-import { ObjectId } from "mongodb";
 import { NotificationTopic } from "common/prisma/generated/client.ts";
+import { setEmailNotification } from "common/setEmailNotification.ts";
 import { z } from "zod";
 import { authorizedProcedure } from "../index.ts";
-import type { UserDocument } from "../sync/documents.ts";
 
+/** Subscribes the user to a topic, or unsubscribes them. */
 export const updateNotifications = authorizedProcedure
   .input(
     z.object({
       field: z.enum(["emailNotifications"]),
-      topic: z.enum(Object.keys(NotificationTopic) as any),
+      topic: z.nativeEnum(NotificationTopic),
       subscribe: z.boolean(),
     })
   )
   .handler(async ({ context, input }) => {
-    const { user, mongoClient } = context;
-    const { field, topic, subscribe } = input;
+    const { user, prisma } = context;
+    const { topic, subscribe } = input;
 
-    const result = await mongoClient
-      .db()
-      .collection<UserDocument>("User")
-      .updateOne(
-        {
-          _id: new ObjectId(user.id),
-        },
-        subscribe
-          ? { $addToSet: { [field]: topic } }
-          : { $pull: { [field]: topic } }
-      );
-
-    return result;
+    await setEmailNotification({
+      prisma,
+      user: { id: user.id },
+      topic,
+      subscribe,
+    });
+    return "OK";
   });

@@ -1,15 +1,15 @@
 import { ORPCError } from "@orpc/server";
+import type { Journal } from "common/prisma/generated/client.ts";
 import {
   base64Schema,
   MAX_CIPHERTEXT_BYTES,
   pushRowSchema,
   type PushRow,
 } from "common/sync/schemas.ts";
-import { Binary, type MongoClient, ObjectId } from "mongodb";
 import { z } from "zod";
+import { fromBase64 } from "../bytes.ts";
 import { sessionProcedure } from "../index.ts";
 import { decidePush } from "./decidePush.ts";
-import type { JournalDocument, PromptDocument } from "./documents.ts";
 import { toSyncEntries } from "./toSyncEntries.ts";
 import { userWrite, type UserTransaction } from "./userWrite.ts";
 
@@ -33,18 +33,16 @@ export const push = sessionProcedure
     }),
   )
   .handler(async ({ context, input }) => {
-    const { user, mongoClient } = context;
+    const { user, prisma } = context;
     const { salt, rows } = input;
     // A row encrypted with another key would be saved as if it were this one.
     const key = Buffer.from(salt, "base64");
     if (
-      rows.some(
-        ({ entry }) => !key.equals(Buffer.from(entry.salt, "base64")),
-      )
+      rows.some(({ entry }) => !key.equals(Buffer.from(entry.salt, "base64")))
     ) {
       throw new ORPCError("CONFLICT", { data: { reason: "STALE_KEY" } });
     }
-    // The database would fail the whole batch without saying which entry it was.
+    // The devices have the same limit, and would refuse such an entry.
     const tooLarge = rows.find(
       ({ entry }) =>
         Buffer.byteLength(entry.ciphertext ?? "", "base64") >
@@ -56,100 +54,89 @@ export const push = sessionProcedure
       });
     }
 
-    const conflicts = await userWrite(
-      mongoClient,
-      user.id,
+    const conflicts = await userWrite({
+      prisma,
+      userId: user.id,
       salt,
-      async (tx) => {
-        const conflicting: JournalDocument[] = [];
+      write: async (transaction) => {
+        const conflicting: Journal[] = [];
         for (const row of rows) {
-          const current = await applyRow(mongoClient, tx, row);
+          const current = await applyRow(transaction, row);
           if (current) conflicting.push(current);
         }
         // `salt` is the user's current one, or userWrite would have refused.
-        return toSyncEntries(mongoClient, tx.session, conflicting, salt);
+        return toSyncEntries(transaction.tx, conflicting, salt);
       },
-    );
+    });
     return { conflicts };
   });
 
 /** Returns the server's version of the entry if the row conflicts with it. */
-async function applyRow(
-  mongoClient: MongoClient,
-  tx: UserTransaction,
-  row: PushRow,
-) {
-  const { session, journals, user, nextSeq } = tx;
-  const _id = new ObjectId(row.entry.id);
+async function applyRow(transaction: UserTransaction, row: PushRow) {
+  const { tx, user, nextSeq } = transaction;
+  const { id } = row.entry;
 
-  const current = await journals.findOne({ _id }, { session });
-  if (current && !current.authorId.equals(user._id)) {
-    throw new ORPCError("NOT_FOUND", { data: { id: row.entry.id } });
+  const current = await tx.journal.findUnique({ where: { id } });
+  if (current && current.authorId !== user.id) {
+    throw new ORPCError("NOT_FOUND", { data: { id } });
   }
 
-  const decision = decidePush(
-    current && { contentId: current.contentId!, status: current.status },
-    row,
-  );
+  const decision = decidePush(current, row);
   switch (decision) {
     case "conflict":
       return current;
     case "acknowledge":
       // A new number, so that the device pulls it and sees that it's saved.
-      await journals.updateOne(
-        { _id },
-        { $set: { syncSeq: nextSeq() } },
-        { session },
-      );
+      await tx.journal.update({
+        where: { id },
+        data: { syncSeq: nextSeq() },
+        select: { id: true },
+      });
       return;
     case "insert":
-      return insertEntry(mongoClient, tx, row.entry);
+      return insertEntry(transaction, row.entry);
     case "update":
-      return updateEntry(tx, row.entry, current!, 1);
+      return updateEntry(transaction, row.entry, current!, 1);
     case "trashThenDelete":
       // Trashing and deleting are two writes.
-      return updateEntry(tx, row.entry, current!, 2);
+      return updateEntry(transaction, row.entry, current!, 2);
   }
 }
 
 async function insertEntry(
-  mongoClient: MongoClient,
-  { session, journals, user, nextSeq }: UserTransaction,
+  { tx, user, nextSeq }: UserTransaction,
   entry: PushRow["entry"],
 ) {
   const now = new Date();
+  const isDeleted = entry.status === "DELETED";
   const updatedAt = notAfter(entry.updatedAt, now);
-  const trashedAt =
-    trashedAtOf(entry, now) ??
-    (entry.status === "TRASHED" ? updatedAt : undefined);
   // The prompt may be gone, which mustn't keep the entry from being saved.
   const prompt =
-    entry.status !== "DELETED" && entry.prompt
-      ? await mongoClient
-          .db()
-          .collection<PromptDocument>("Prompt")
-          .findOne(
-            { _id: new ObjectId(entry.prompt.id) },
-            { session, projection: { _id: 1 } },
-          )
+    !isDeleted && entry.prompt
+      ? await tx.prompt.findUnique({
+          where: { id: entry.prompt.id },
+          select: { id: true },
+        })
       : null;
 
-  await journals.insertOne(
-    {
-      _id: new ObjectId(entry.id),
-      authorId: user._id,
-      ...(prompt && { promptId: prompt._id }),
-      ...(entry.status !== "DELETED" && newText(entry)),
+  await tx.journal.create({
+    data: {
+      id: entry.id,
+      authorId: user.id,
+      promptId: prompt?.id,
+      ...(!isDeleted && newText(entry)),
       status: entry.status,
-      ...(trashedAt && { trashedAt }),
+      trashedAt:
+        trashedAtOf(entry, now) ??
+        (entry.status === "TRASHED" ? updatedAt : null),
       createdAt: notAfter(entry.createdAt, now),
       updatedAt,
       version: 1,
       syncSeq: nextSeq(),
       contentId: entry.contentId,
     },
-    { session },
-  );
+    select: { id: true },
+  });
 }
 
 /**
@@ -157,61 +144,54 @@ async function insertEntry(
  * the server has, and, unless the entry is deleted, the prompt.
  */
 async function updateEntry(
-  { session, journals, nextSeq }: UserTransaction,
+  { tx, nextSeq }: UserTransaction,
   entry: PushRow["entry"],
-  current: JournalDocument,
+  current: Journal,
   writes: number,
 ) {
   const now = new Date();
   const updatedAt = notAfter(entry.updatedAt, now);
   const trashedAt = trashedAtOf(entry, now) ?? current.trashedAt;
-  const fields = {
-    status: entry.status,
-    contentId: entry.contentId,
-    updatedAt,
-    syncSeq: nextSeq(),
+  const changes = {
+    ACTIVE: () => ({ ...textOf(entry, current), trashedAt: null }),
+    TRASHED: () => ({
+      ...textOf(entry, current),
+      trashedAt: trashedAt ?? updatedAt,
+    }),
+    DELETED: () => ({ ciphertext: null, iv: null, promptId: null, trashedAt }),
   };
 
-  let update;
-  if (entry.status === "DELETED") {
-    update = {
-      $set: { ...fields, ...(trashedAt && { trashedAt }) },
-      $unset: { ciphertext: "", iv: "", promptId: "" } as const,
-    };
-  } else {
-    // The same contentId means the same text, so a change of status can't
-    // erase or replace it.
-    const text = entry.contentId === current.contentId ? {} : newText(entry);
-    update =
-      entry.status === "TRASHED"
-        ? {
-            $set: { ...fields, ...text, trashedAt: trashedAt ?? updatedAt },
-          }
-        : {
-            $set: { ...fields, ...text },
-            $unset: { trashedAt: "" } as const,
-          };
-  }
-  await journals.updateOne(
-    { _id: current._id },
-    { ...update, $inc: { version: writes } },
-    { session },
-  );
+  await tx.journal.update({
+    where: { id: current.id },
+    data: {
+      ...changes[entry.status](),
+      status: entry.status,
+      contentId: entry.contentId,
+      updatedAt,
+      syncSeq: nextSeq(),
+      version: { increment: writes },
+    },
+    select: { id: true },
+  });
 }
+
+/**
+ * What to write of the entry's text: nothing for the same contentId, which means
+ * the same text, so that a change of status can't erase or replace it.
+ */
+const textOf = (entry: PushRow["entry"], current: Journal) =>
+  entry.contentId === current.contentId ? {} : newText(entry);
 
 /** The pushed text, for a version of it that the server doesn't have yet. */
 function newText({ id, ciphertext, iv }: PushRow["entry"]) {
-  const ivBytes = iv && Buffer.from(iv, "base64");
+  const ivBytes = iv && fromBase64(iv);
   if (!ciphertext || !ivBytes || ivBytes.length !== 12) {
     throw new ORPCError("BAD_REQUEST", {
       message: "New text needs a ciphertext and a 12-byte iv",
       data: { id },
     });
   }
-  return {
-    ciphertext: new Binary(Buffer.from(ciphertext, "base64")),
-    iv: new Binary(ivBytes),
-  };
+  return { ciphertext: fromBase64(ciphertext), iv: ivBytes };
 }
 
 const trashedAtOf = ({ status, trashedAt }: PushRow["entry"], now: Date) =>

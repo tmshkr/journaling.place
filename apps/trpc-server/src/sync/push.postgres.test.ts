@@ -1,26 +1,20 @@
+import { createId } from "common/ids.ts";
 import {
   MAX_CIPHERTEXT_BYTES,
   type PushRow,
   type SyncEntry,
 } from "common/sync/schemas.ts";
-import { Binary, ObjectId } from "mongodb";
 import { describe, expect, it } from "vitest";
-import { createMongoTest } from "../mongoTest.ts";
+import { createPostgresTest } from "../postgresTest.ts";
 
-const {
-  mongoClient,
-  users,
-  journals,
-  createUser,
-  insertJournal,
-  createClient,
-} = createMongoTest();
+const { prisma, createUser, insertJournal, createClient } =
+  createPostgresTest();
 
 const salt = Buffer.from([1, 2, 3]).toString("base64");
 
 async function account() {
   const user = await createUser({
-    salt: new Binary(Buffer.from(salt, "base64")),
+    salt: new Uint8Array(Buffer.from(salt, "base64")),
   });
   const client = createClient(user);
   const push = (...rows: PushRow[]) => client.sync.push({ salt, rows });
@@ -30,12 +24,13 @@ async function account() {
 }
 
 const base64 = (text: string) => Buffer.from(text).toString("base64");
+const bytesOf = (text: string) => new Uint8Array(Buffer.from(text));
 const ivOf = (fill: number) => Buffer.alloc(12, fill).toString("base64");
 
 /** A new entry, as a device makes it. */
 function newEntry(fields: Partial<SyncEntry> = {}): SyncEntry {
   return {
-    id: new ObjectId().toHexString(),
+    id: createId(),
     contentId: "first",
     status: "ACTIVE",
     ciphertext: base64("text"),
@@ -65,17 +60,15 @@ const deletion = {
   trashedAt: "2026-01-03T00:00:00.000Z",
 };
 
-const find = async (id: string) =>
-  (await journals.findOne({ _id: new ObjectId(id) }))!;
+const lookUp = (id: string) => prisma.journal.findUnique({ where: { id } });
+const find = (id: string) =>
+  prisma.journal.findUniqueOrThrow({ where: { id } });
 
-const syncSeqOf = async (userId: ObjectId) =>
-  (await users.findOne({ _id: userId }))!.syncSeq;
+const syncSeqOf = async (id: string) =>
+  (await prisma.user.findUniqueOrThrow({ where: { id } })).syncSeq;
 
-async function insertPrompt(text: string) {
-  const _id = new ObjectId();
-  await mongoClient.db().collection("Prompt").insertOne({ _id, text });
-  return _id.toHexString();
-}
+const insertPrompt = async (text: string) =>
+  (await prisma.prompt.create({ data: { id: createId(), text } })).id;
 
 describe("sync.push", () => {
   it("creates an entry with the id the client chose", async () => {
@@ -85,16 +78,18 @@ describe("sync.push", () => {
     await expect(push(create(entry))).resolves.toEqual({ conflicts: [] });
 
     expect(await find(entry.id)).toEqual({
-      _id: new ObjectId(entry.id),
-      authorId: user._id,
-      ciphertext: new Binary(Buffer.from("text")),
-      iv: new Binary(Buffer.alloc(12, 1)),
+      id: entry.id,
+      authorId: user.id,
+      promptId: null,
+      ciphertext: bytesOf("text"),
+      iv: new Uint8Array(12).fill(1),
       status: "ACTIVE",
       createdAt: new Date(entry.createdAt),
       updatedAt: new Date(entry.updatedAt),
       version: 1,
       syncSeq: 1,
       contentId: "first",
+      trashedAt: null,
     });
   });
 
@@ -111,11 +106,12 @@ describe("sync.push", () => {
     expect((await find(trashed.id)).trashedAt).toEqual(
       new Date(trashed.trashedAt!),
     );
-    const tombstone = await find(deleted.id);
-    expect(tombstone).toMatchObject({ status: "DELETED" });
-    for (const field of ["ciphertext", "iv", "promptId"]) {
-      expect(tombstone).not.toHaveProperty(field);
-    }
+    expect(await find(deleted.id)).toMatchObject({
+      status: "DELETED",
+      ciphertext: null,
+      iv: null,
+      promptId: null,
+    });
   });
 
   it("takes the prompt's text from the database, and drops an unknown one", async () => {
@@ -123,15 +119,13 @@ describe("sync.push", () => {
     const promptId = await insertPrompt("What made you laugh?");
     const known = newEntry({ prompt: { id: promptId, text: "not this" } });
     const unknown = newEntry({
-      prompt: { id: new ObjectId().toHexString(), text: "nor this" },
+      prompt: { id: createId(), text: "nor this" },
     });
 
     await push(create(known), create(unknown));
 
-    expect(await find(known.id)).toMatchObject({
-      promptId: new ObjectId(promptId),
-    });
-    expect(await find(unknown.id)).not.toHaveProperty("promptId");
+    expect(await find(known.id)).toMatchObject({ promptId });
+    expect(await find(unknown.id)).toMatchObject({ promptId: null });
     const prompts = (await pull()).map(({ prompt }) => prompt);
     expect(prompts).toEqual([
       { id: promptId, text: "What made you laugh?" },
@@ -158,8 +152,8 @@ describe("sync.push", () => {
 
     expect(await find(entry.id)).toMatchObject({
       contentId: "second",
-      ciphertext: new Binary(Buffer.from("new text")),
-      promptId: new ObjectId(promptId),
+      ciphertext: bytesOf("new text"),
+      promptId,
       createdAt: new Date(entry.createdAt),
       updatedAt: new Date("2026-01-05T00:00:00.000Z"),
       version: 2,
@@ -178,17 +172,17 @@ describe("sync.push", () => {
 
     await push(trashed);
     const whileTrashed = await find(entry.id);
-    await push(
-      change(trashed.entry, { status: "ACTIVE", trashedAt: null }),
-    );
+    await push(change(trashed.entry, { status: "ACTIVE", trashedAt: null }));
 
     expect(whileTrashed).toMatchObject({
       status: "TRASHED",
       trashedAt: new Date("2026-01-03T00:00:00.000Z"),
     });
-    const restored = await find(entry.id);
-    expect(restored).toMatchObject({ status: "ACTIVE", version: 3 });
-    expect(restored).not.toHaveProperty("trashedAt");
+    expect(await find(entry.id)).toMatchObject({
+      status: "ACTIVE",
+      trashedAt: null,
+      version: 3,
+    });
   });
 
   it("applies the same batch twice with one entry and no conflict", async () => {
@@ -202,9 +196,11 @@ describe("sync.push", () => {
     // A new number, so that the client pulls it and sees that it's synced.
     expect(await find(entry.id)).toEqual({
       ...first,
-      syncSeq: first.syncSeq! + 1,
+      syncSeq: first.syncSeq + 1,
     });
-    expect(await journals.countDocuments({ authorId: user._id })).toBe(1);
+    expect(await prisma.journal.count({ where: { authorId: user.id } })).toBe(
+      1,
+    );
   });
 
   it("returns the current entry as a conflict and leaves it unchanged", async () => {
@@ -258,15 +254,14 @@ describe("sync.push", () => {
       conflicts: [],
     });
 
-    const deleted = await find(entry.id);
-    expect(deleted).toMatchObject({
+    expect(await find(entry.id)).toMatchObject({
       status: "DELETED",
+      ciphertext: null,
+      iv: null,
+      promptId: null,
       trashedAt: new Date(deletion.trashedAt),
       version: 3,
     });
-    for (const field of ["ciphertext", "iv", "promptId"]) {
-      expect(deleted).not.toHaveProperty(field);
-    }
   });
 
   it("refuses the whole batch with STALE_KEY when the salt is old", async () => {
@@ -286,36 +281,36 @@ describe("sync.push", () => {
       data: { reason: "STALE_KEY" },
     });
 
-    expect(await find(created.id)).toBeNull();
+    expect(await lookUp(created.id)).toBeNull();
     expect(await find(entry.id)).toEqual(before);
-    expect(await syncSeqOf(user._id)).toBe(1);
+    expect(await syncSeqOf(user.id)).toBe(1);
   });
 
   it("refuses an id that belongs to another user", async () => {
     const { user, push } = await account();
     const other = await createUser();
-    const theirs = await insertJournal(other._id);
+    const theirs = await insertJournal(other.id);
     const mine = newEntry();
 
     await expect(
-      push(create(mine), create(newEntry({ id: theirs._id.toString() }))),
+      push(create(mine), create(newEntry({ id: theirs.id }))),
     ).rejects.toMatchObject({
       code: "NOT_FOUND",
-      data: { id: theirs._id.toString() },
+      data: { id: theirs.id },
     });
 
-    expect(await find(mine.id)).toBeNull();
-    expect(await find(theirs._id.toString())).toEqual(theirs);
-    expect(await syncSeqOf(user._id)).toBeUndefined();
+    expect(await lookUp(mine.id)).toBeNull();
+    expect(await find(theirs.id)).toEqual(theirs);
+    expect(await syncSeqOf(user.id)).toBe(0);
   });
 
   // Old data has entries like these, which mustn't block a device's sync.
   it.each([
     ["no text", { ciphertext: null, iv: null }],
-    ["an iv that isn't 12 bytes", { iv: new Binary(Buffer.alloc(16, 7)) }],
+    ["an iv that isn't 12 bytes", { iv: new Uint8Array(16).fill(7) }],
   ])("trashes and restores an old entry with %s", async (_, fields) => {
     const { user, push, pull } = await account();
-    const inserted = await insertJournal(user._id, fields);
+    const inserted = await insertJournal(user.id, fields);
     const [old] = await pull();
     const trashed = change(old, {
       status: "TRASHED",
@@ -383,10 +378,10 @@ describe("sync.push", () => {
       });
     }
 
-    expect(await find(good.id)).toBeNull();
-    expect(await find(bad.id)).toBeNull();
+    expect(await lookUp(good.id)).toBeNull();
+    expect(await lookUp(bad.id)).toBeNull();
     expect(await find(entry.id)).toEqual(before);
-    expect(await syncSeqOf(user._id)).toBe(1);
+    expect(await syncSeqOf(user.id)).toBe(1);
   });
 
   it("refuses the whole batch with STALE_KEY when an entry has another salt", async () => {
@@ -399,9 +394,9 @@ describe("sync.push", () => {
       data: { reason: "STALE_KEY" },
     });
 
-    expect(await find(good.id)).toBeNull();
-    expect(await find(bad.id)).toBeNull();
-    expect(await syncSeqOf(user._id)).toBeUndefined();
+    expect(await lookUp(good.id)).toBeNull();
+    expect(await lookUp(bad.id)).toBeNull();
+    expect(await syncSeqOf(user.id)).toBe(0);
   });
 
   it("saves a large entry, and sends it back as it was", async () => {
@@ -421,7 +416,7 @@ describe("sync.push", () => {
   const ofBytes = (length: number) =>
     Buffer.alloc(length, "image").toString("base64");
 
-  it("refuses text too large for the database, naming the entry", async () => {
+  it("refuses text that is too large, naming the entry", async () => {
     const { user, push } = await account();
     const good = newEntry();
     const large = newEntry({
@@ -433,9 +428,9 @@ describe("sync.push", () => {
       data: { reason: "TOO_LARGE", id: large.id },
     });
 
-    expect(await find(good.id)).toBeNull();
-    expect(await find(large.id)).toBeNull();
-    expect(await syncSeqOf(user._id)).toBeUndefined();
+    expect(await lookUp(good.id)).toBeNull();
+    expect(await lookUp(large.id)).toBeNull();
+    expect(await syncSeqOf(user.id)).toBe(0);
   });
 
   it("saves text of exactly the largest size, new and edited", async () => {
@@ -452,7 +447,7 @@ describe("sync.push", () => {
 
     const saved = await find(entry.id);
     expect(saved.contentId).toBe("second");
-    expect(saved.ciphertext!.length()).toBe(MAX_CIPHERTEXT_BYTES);
+    expect(saved.ciphertext!.length).toBe(MAX_CIPHERTEXT_BYTES);
   });
 
   it("gives a trashed entry without trashedAt its updatedAt", async () => {
@@ -461,9 +456,7 @@ describe("sync.push", () => {
 
     await push(create(entry));
 
-    expect((await find(entry.id)).trashedAt).toEqual(
-      new Date(entry.updatedAt),
-    );
+    expect((await find(entry.id)).trashedAt).toEqual(new Date(entry.updatedAt));
   });
 
   // What pull sends for an entry of a user without a salt.
@@ -530,7 +523,7 @@ describe("sync.push", () => {
         create({ ...entry, id: entry.id.toUpperCase(), contentId: "second" }),
       ),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(await find(entry.id)).toBeNull();
+    expect(await lookUp(entry.id)).toBeNull();
   });
 
   it("refuses more than 20 rows", async () => {

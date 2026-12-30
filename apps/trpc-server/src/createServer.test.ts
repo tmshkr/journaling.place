@@ -7,11 +7,16 @@ import type { RouterClient } from "@orpc/server";
 import type { User } from "common/prisma/generated/client.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import "common/mongo/mock.ts";
-import { prismaMock } from "common/prisma/mock.ts";
 import { createServer } from "./createServer.ts";
 import type { AppRouter } from "./router.ts";
 import { getSession } from "./session.ts";
+
+const { prisma, createUser } = await vi.hoisted(async () => {
+  const { createPgliteTest } = await import("common/prisma/pgliteTest.ts");
+  return createPgliteTest();
+});
+
+vi.mock("common/prisma/client.ts", () => ({ prisma }));
 
 vi.mock("./session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./session.ts")>()),
@@ -37,10 +42,7 @@ const closeClients: (() => void)[] = [];
 
 beforeEach(async () => {
   consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
-  prismaMock.journal.findMany.mockResolvedValue([]);
-  user = await prismaMock.user.create({
-    data: { email: "test@journaling.place" },
-  });
+  user = await createUser();
   vi.mocked(getSession)
     .mockReset()
     .mockResolvedValue({ userId: user.id, salt: null });
@@ -135,7 +137,7 @@ describe("/orpc", () => {
 
   it("logs an unexpected error, and hides its message", async () => {
     const error = new Error("database is down");
-    prismaMock.journal.findMany.mockRejectedValue(error);
+    vi.spyOn(prisma.journal, "findMany").mockRejectedValueOnce(error);
     await expect(connect().journal.getTestJournals()).rejects.toMatchObject({
       code: "INTERNAL_SERVER_ERROR",
       message: "Internal server error",

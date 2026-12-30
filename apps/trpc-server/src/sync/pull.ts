@@ -1,14 +1,15 @@
-import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { sessionProcedure } from "../index.ts";
-import type { JournalDocument, UserDocument } from "./documents.ts";
-import { toSyncEntries } from "./toSyncEntries.ts";
+import { toBase64, toSyncEntries } from "./toSyncEntries.ts";
 
 /**
  * The most entries in a reply. Each can have 22 MiB of base64, and the reply is
  * one string, which Node can't make longer than 512 MiB.
  */
 const MAX_PAGE = 20;
+
+/** In ms. Prisma's own 5 seconds are too short for a page of large entries. */
+const TIMEOUT_MS = 60_000;
 
 /**
  * The user's entries written after the checkpoint `after`, in the order they
@@ -24,48 +25,43 @@ export const pull = sessionProcedure
     }),
   )
   .handler(async ({ context, input }) => {
-    const { user, mongoClient } = context;
+    const { user, prisma } = context;
     const { after, limit } = input;
-    const db = mongoClient.db();
-    const _id = new ObjectId(user.id);
 
-    const session = mongoClient.startSession();
-    try {
+    return prisma.$transaction(
+      async (tx) => {
+        const current = await tx.user.findUnique({
+          where: { id: user.id },
+          select: { salt: true, syncSeq: true },
+        });
+        if (!current) throw new Error(`No user ${user.id}`);
+        const latest = current.syncSeq;
+        // A checkpoint past the user's last number is from before the database
+        // was restored. Entries that the device doesn't have may have got any
+        // of the numbers since then, so it gets all of them.
+        const from = after > latest ? 0 : after;
+        const entries = await tx.journal.findMany({
+          where: { authorId: user.id, syncSeq: { gt: from } },
+          orderBy: { syncSeq: "asc" },
+          take: limit,
+        });
+
+        const salt = toBase64(current.salt);
+        // A full page may not be the last one.
+        const isLast = entries.length < limit;
+        return {
+          entries: await toSyncEntries(tx, entries, salt),
+          checkpoint: isLast ? latest : entries[entries.length - 1].syncSeq,
+          isLast,
+          salt,
+        };
+      },
       // One snapshot, so that the salt, the checkpoint and the entries belong
       // together.
-      return await session.withTransaction(
-        async () => {
-          const current = await db
-            .collection<UserDocument>("User")
-            .findOne({ _id }, { session });
-          if (!current) throw new Error(`No user ${user.id}`);
-          const latest = current.syncSeq ?? 0;
-          // A checkpoint past the user's last number is from before the database
-          // was restored. Entries that the device doesn't have may have got any
-          // of the numbers since then, so it gets all of them.
-          const from = after > latest ? 0 : after;
-          const entries = await db
-            .collection<JournalDocument>("Journal")
-            .find({ authorId: _id, syncSeq: { $gt: from } }, { session })
-            .sort({ syncSeq: 1 })
-            .limit(limit)
-            .toArray();
-
-          const salt = current.salt
-            ? Buffer.from(current.salt.buffer).toString("base64")
-            : null;
-          // A full page may not be the last one.
-          const isLast = entries.length < limit;
-          return {
-            entries: await toSyncEntries(mongoClient, session, entries, salt),
-            checkpoint: isLast ? latest : entries[entries.length - 1].syncSeq!,
-            isLast,
-            salt,
-          };
-        },
-        { readConcern: { level: "snapshot" } },
-      );
-    } finally {
-      await session.endSession();
-    }
+      {
+        isolationLevel: "RepeatableRead",
+        timeout: TIMEOUT_MS,
+        maxWait: TIMEOUT_MS,
+      },
+    );
   });

@@ -1,8 +1,8 @@
-import { Binary } from "mongodb";
+import type { User } from "common/prisma/generated/client.ts";
 import { describe, expect, it } from "vitest";
-import { createMongoTest } from "../mongoTest.ts";
+import { createPostgresTest } from "../postgresTest.ts";
 
-const { users, createUser, createClient } = createMongoTest();
+const { prisma, createUser, createClient } = createPostgresTest();
 
 const base64 = (length: number, fill: number) =>
   Buffer.alloc(length, fill).toString("base64");
@@ -11,14 +11,14 @@ const checkOf = (fill: number) => ({
   iv: base64(12, fill),
 });
 
-const setSalt = (user: Awaited<ReturnType<typeof createUser>>, byte: number) =>
+const setSalt = (user: User, byte: number) =>
   createClient(user).user.setSalt({
     salt: Buffer.from([byte]).toJSON(),
     keyCheck: checkOf(byte),
   });
 
-const saltOf = async (user: Awaited<ReturnType<typeof createUser>>) =>
-  (await users.findOne({ _id: user._id }))!.salt;
+const find = ({ id }: User) => prisma.user.findUniqueOrThrow({ where: { id } });
+const saltOf = async (user: User) => (await find(user)).salt;
 
 describe("setSalt", () => {
   it("sets the salt of a user who has none", async () => {
@@ -26,7 +26,7 @@ describe("setSalt", () => {
 
     await expect(setSalt(user, 1)).resolves.toBe("OK");
 
-    expect(await saltOf(user)).toEqual(new Binary(Buffer.from([1])));
+    expect(await saltOf(user)).toEqual(new Uint8Array([1]));
   });
 
   it("sets only one of two salts sent at the same time", async () => {
@@ -42,7 +42,7 @@ describe("setSalt", () => {
       "rejected",
     ]);
     const winner = results[0].status === "fulfilled" ? 1 : 2;
-    expect(await saltOf(user)).toEqual(new Binary(Buffer.from([winner])));
+    expect(await saltOf(user)).toEqual(new Uint8Array([winner]));
   });
 
   it("saves the check with the salt", async () => {
@@ -53,12 +53,10 @@ describe("setSalt", () => {
       keyCheck: checkOf(3),
     });
 
-    const salt = new Binary(Buffer.alloc(16, 1));
-    const saved = (await users.findOne({ _id: user._id }))!;
-    expect(saved.salt).toEqual(salt);
-    expect(saved.keyCheck).toEqual({
-      ciphertext: new Binary(Buffer.alloc(32, 3)),
-      iv: new Binary(Buffer.alloc(12, 3)),
+    await expect(find(user)).resolves.toMatchObject({
+      salt: new Uint8Array(16).fill(1),
+      keyCheckCiphertext: new Uint8Array(32).fill(3),
+      keyCheckIv: new Uint8Array(12).fill(3),
     });
   });
 
@@ -70,7 +68,7 @@ describe("setSalt", () => {
         salt: Buffer.alloc(16, 1).toJSON(),
       } as any),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(await users.findOne({ _id: user._id })).toEqual(user);
+    expect(await find(user)).toEqual(user);
   });
 
   // Of two devices that create a password at once.
@@ -103,6 +101,6 @@ describe("setSalt", () => {
         keyCheck: { ...checkOf(3), ciphertext: base64(100, 3) },
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    expect(await users.findOne({ _id: user._id })).toEqual(user);
+    expect(await find(user)).toEqual(user);
   });
 });

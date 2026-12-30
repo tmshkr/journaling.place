@@ -11,8 +11,9 @@ const objectId = z
 const date = z.string().datetime();
 /**
  * The most bytes, decoded from base64, that an entry's ciphertext can have.
- * MongoDB refuses a document over 16 MiB, so this leaves 16 KiB of that for
- * the entry's other fields.
+ * Devices have the same limit built in, and a page of entries is sent as one
+ * string, which Node limits, so it can't just be raised. It dates from when a
+ * MongoDB document, with 16 KiB for the other fields, had to hold an entry.
  */
 export const MAX_CIPHERTEXT_BYTES = 16 * 1024 * 1024 - 16 * 1024;
 // Not zod's base64(), whose regex overflows the stack on a few million

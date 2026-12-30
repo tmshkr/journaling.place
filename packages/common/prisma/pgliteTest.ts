@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { PrismaPGlite } from "pglite-prisma-adapter";
-import { afterAll, afterEach, beforeAll } from "vitest";
+import { afterAll, afterEach, beforeAll, vi } from "vitest";
 import { PrismaClient } from "./generated/client.ts";
 import { testRows } from "./testRows.ts";
 
@@ -20,6 +20,8 @@ const root = fileURLToPath(new URL("../../../", import.meta.url));
  */
 export function createPgliteTest() {
   let database: PGlite;
+  // Postgres and the test share a thread, also with a busy image build.
+  vi.setConfig({ testTimeout: 20_000 });
   const prisma = new PrismaClient({
     adapter: {
       provider: "postgres",
@@ -30,6 +32,9 @@ export function createPgliteTest() {
 
   beforeAll(async () => {
     database = await loadMigrated();
+    // The first query takes seconds on a busy computer, which would count
+    // against the first test.
+    await prisma.user.count();
   }, 60_000);
 
   afterEach(async () => {
