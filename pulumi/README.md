@@ -526,8 +526,17 @@ pulumi -C pulumi/app config set --stack pi-k3s jp:versionLabel $tag
 pulumi -C pulumi/app up --stack pi-k3s
 ```
 
-Mailpit is reachable only from the cluster, because its inbox holds sign-in
-links. (Links for `TEST_USER_EMAIL` go to the `TestSignInLink` table instead.)
+Mailpit's inbox holds sign-in links. (Links for `TEST_USER_EMAIL` go to the
+`TestSignInLink` table instead.) On `pi-k3s` it's on the tailnet, as
+`https://jp-mailpit-pi.<tailnet>.ts.net`:
+
+```bash
+pulumi -C mailpit config set --stack pi-k3s jp:tailscaleHostname jp-mailpit-pi
+pulumi -C mailpit up --stack pi-k3s
+```
+
+⚠️ Whoever can reach it can sign in as anyone who asks for a link there. So never set
+this where people have real accounts. Without it, only the cluster can reach Mailpit:
 
 ```bash
 kubectl -n journaling-place port-forward svc/mailpit 8026:8025
@@ -561,6 +570,7 @@ apply to every project; the rest are the app's. The others take:
 | `postgres` | `backupSchedule` | no | `0 9 * * *` (UTC) |
 | `postgres` | `awsCliImage` | no | a pinned `amazon/aws-cli` |
 | `mailpit` | `mailpitImage` | no | `axllent/mailpit` |
+| `mailpit` | `tailscaleHostname` | no | — (opens the inbox to the tailnet under this name) |
 
 The app's:
 

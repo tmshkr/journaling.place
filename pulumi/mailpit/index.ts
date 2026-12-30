@@ -36,7 +36,8 @@ const deployment = new k8s.apps.v1.Deployment(
   opts,
 );
 
-// Only the cluster can reach it: its inbox holds sign-in links.
+// Only the cluster can reach it, unless `tailscaleHostname` is set: its inbox
+// holds sign-in links.
 const service = new k8s.core.v1.Service(
   name,
   {
@@ -51,6 +52,25 @@ const service = new k8s.core.v1.Service(
   },
   { ...opts, dependsOn: [deployment] },
 );
+
+// Puts the inbox, but not SMTP, on the tailnet as https://<hostname>.<tailnet>.ts.net.
+const tailscaleHostname = config.get("tailscaleHostname");
+if (tailscaleHostname) {
+  new k8s.networking.v1.Ingress(
+    name,
+    {
+      metadata: { name, namespace },
+      spec: {
+        ingressClassName: "tailscale",
+        defaultBackend: {
+          service: { name: service.metadata.name, port: { number: HTTP_PORT } },
+        },
+        tls: [{ hosts: [tailscaleHostname] }],
+      },
+    },
+    opts,
+  );
+}
 
 /** The app's `emailServer`. */
 export const emailServer = pulumi.interpolate`smtp://${service.metadata.name}.${namespace}.svc.cluster.local:${SMTP_PORT}`;
