@@ -317,7 +317,12 @@ Postgres. Before it, going back means starting the MongoDB version again.
 - Count the tabs from before local-first sync (`docs/old-clients.md` in the last
   MongoDB version says how). Such a tab can't connect to the new version, and what is
   typed in it isn't saved.
-- Deploy the `postgres` stack, with its backups, and check that one arrives.
+- Deploy the `postgres` stack, with its backups, and check that one arrives. Its objects
+  have the same names in every stack, so where `staging` and `production` share a
+  cluster, give each a namespace of its own: set `jp:namespace` to
+  `journaling-place-<stack>` in the `namespace` and `postgres` stacks, and deploy
+  `namespace` first. The app stays where it is. Add `-n journaling-place-<stack>` to
+  the commands here that use `postgres-0` or `postgres-backup`.
 - Set `databaseUrl` in the app's stack. Leave `mongoUri` until the end: the MongoDB
   version needs it.
 - Set `tailscaleHostname` in the `postgres` stack, let `tag:ci` reach that name on
