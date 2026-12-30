@@ -1,15 +1,14 @@
-import { env } from "@repo/env";
 import { test, expect, Page } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import { Database } from "../utils/database";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { typeInEditor } from "../utils/typeInEditor";
 
-let mongoClient: MongoClient;
+let database: Database;
 test.beforeAll(async () => {
-  mongoClient = await new MongoClient(env.MONGO_URI).connect();
+  database = new Database();
 });
-test.afterAll(() => mongoClient?.close());
+test.afterAll(() => database?.close());
 
 const isDark = (page: Page) =>
   page.evaluate(() => document.documentElement.classList.contains("dark"));
@@ -33,7 +32,7 @@ test("follows the system by default, including while open", async ({
 test("a saved choice beats the system and survives a reload", async ({
   browser,
 }) => {
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   await page.emulateMedia({ colorScheme: "dark" });
   await page.goto("/settings");
   await expect(page.getByRole("radio", { name: "System" })).toBeChecked();
@@ -72,21 +71,13 @@ test("works when localStorage can't be read", async ({ browser }) => {
 });
 
 test("nothing scrolls sideways on a small phone", async ({ browser }) => {
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   await page.setViewportSize({ width: 320, height: 700 });
   const pageWidth = () =>
     page.evaluate(() => document.documentElement.scrollWidth);
 
-  const prompt = await mongoClient
-    .db()
-    .collection("Prompt")
-    .aggregate([
-      { $addFields: { length: { $strLenCP: "$text" } } },
-      { $sort: { length: -1 } },
-      { $limit: 1 },
-    ])
-    .next();
-  await page.goto(`/prompt/${prompt!._id}`);
+  const prompt = await database.findLongestPrompt();
+  await page.goto(`/prompt/${prompt.id}`);
   await page.waitForSelector('[data-test="network-pending"]');
   await page.waitForSelector('[data-test="network-succeeded"]');
   const word = "a".repeat(200);

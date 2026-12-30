@@ -1,5 +1,5 @@
 # What the dev and test stacks share: the app on http://localhost:8080, a local
-# Mongo replica set and Mailpit. It doesn't run by itself, because each stack
+# Postgres and Mailpit. It doesn't run by itself, because each stack
 # brings its own app image. Layer one on top, as these do:
 #   pnpm run docker:dev:up (docker-compose.dev.yml)
 #   pnpm run docker:test   (docker-compose.test.yml)
@@ -26,29 +26,24 @@ services:
       retries: 5
   jpdb:
     attach: false
-    build:
-      context: ./mongo/
-    # `up` would otherwise keep using an image built before mongo/ changed.
-    pull_policy: build
+    image: postgres:19
     container_name: jpdb
-    # Mongo sets the password only when it creates its data; changing it later
+    # Postgres sets the password only when it creates its data; changing it later
     # means changing it in the database too, or deleting the volume.
     environment:
-      MONGO_INITDB_ROOT_USERNAME: root
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:-local-password}
+      POSTGRES_DB: jp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-password}
     # Only on this machine.
     ports:
-      - "127.0.0.1:27018:27017"
-    # The replica set config in it names the host, so renaming this service
-    # breaks existing data.
+      - "127.0.0.1:5433:5432"
     volumes:
-      - mongodb_data:/data/db
+      - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: |
-        test $$(mongosh --quiet -u root -p "$$MONGO_INITDB_ROOT_PASSWORD" --eval "try { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'jpdb' }] }).ok } catch (_) { rs.status().ok }") -eq 1
+      # Over TCP, which it only takes once it has set itself up.
+      test: pg_isready -q -h 127.0.0.1 -U postgres -d jp
       interval: 10s
       start_period: 30s
-      start_interval: 2s
+      start_interval: 1s
   mailpit:
     image: axllent/mailpit
     container_name: mailpit
@@ -58,4 +53,4 @@ services:
       - "127.0.0.1:8025:8025"
 
 volumes:
-  mongodb_data:
+  postgres_data:

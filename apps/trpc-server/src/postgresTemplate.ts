@@ -28,8 +28,10 @@ export async function runOnServer(statement: string) {
 /** Vitest's global setup: makes the template as a deployment does. */
 export default async function setup() {
   await runOnServer(`CREATE DATABASE ${TEMPLATE}`);
-  await promisify(execFile)("pnpm", ["exec", "prisma", "migrate", "deploy"], {
-    cwd: fileURLToPath(new URL("../../../", import.meta.url)),
-    env: { ...process.env, DATABASE_URL: testDatabaseUrl(TEMPLATE) },
-  });
+  const command = "pnpm exec prisma migrate deploy".split(" ");
+  await promisify(execFile)(
+    "env",
+    [`DATABASE_URL=${testDatabaseUrl(TEMPLATE)}`, ...command],
+    { cwd: fileURLToPath(new URL("../../../", import.meta.url)) },
+  );
 }

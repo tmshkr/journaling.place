@@ -9,7 +9,7 @@ PATH="$PWD/node_modules/.bin:$PATH"
 # database is changed, and because pm2-runtime exits with 0 if it fails there.
 node pm2/ecosystem.dev.config.js
 
-prisma db push
+prisma migrate deploy
 prisma db seed
 
 # Prints the site's address once it answers, after the apps' own startup logs.

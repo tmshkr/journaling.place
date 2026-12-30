@@ -1,9 +1,10 @@
+// Not beside the page, because Next.js would build it as one.
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { fileURLToPath } from "node:url";
 import { createUnsubscribeToken } from "mailer/unsubscribeToken";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
-import handler from "./unsubscribe";
+import handler from "src/pages/api/email/unsubscribe";
 
 const { prisma, createUser } = await vi.hoisted(async () => {
   const { createPgliteTest } = await import("common/prisma/pgliteTest");
@@ -20,7 +21,7 @@ let server: Server;
 beforeAll(async () => {
   vi.stubEnv("EMAIL_SECRET", "unit-test-secret-0123456789-0123456789");
   // The templates are found from the app's folder.
-  const app = fileURLToPath(new URL("../../../..", import.meta.url));
+  const app = fileURLToPath(new URL("../..", import.meta.url));
   vi.spyOn(process, "cwd").mockReturnValue(app);
 
   // Adds what Next.js does to a request and its response.

@@ -1,6 +1,6 @@
 import { env } from "@repo/env";
 import { test, expect, Browser, Page } from "@playwright/test";
-import { MongoClient, ObjectId } from "mongodb";
+import { Database } from "../utils/database";
 import {
   changePassword,
   submitPasswordChange,
@@ -9,14 +9,13 @@ import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { navigate } from "../utils/navigate";
 import { newDevice } from "../utils/newDevice";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MONGO_URI, TEST_USER_EMAIL } = env;
+const { TEST_USER_EMAIL } = env;
 
-let mongoClient: MongoClient;
+let database: Database;
 let pages: Page[] = [];
 
 test.beforeAll(async () => {
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
 });
 
 test.beforeEach(() => {
@@ -28,7 +27,7 @@ test.afterEach(async () => {
 });
 
 test.afterAll(async () => {
-  await mongoClient?.close();
+  await database?.close();
 });
 
 const status = (page: Page, name: string) =>
@@ -54,10 +53,9 @@ async function writeEntry(page: Page, text: string) {
   await typeInEditor(page, text);
   await navigate(page, "/journal");
   const href = await listed(page, text).getAttribute("href");
-  const id = new ObjectId(href!.split("/").pop()!);
-  const journals = mongoClient.db().collection("Journal");
-  await expect.poll(() => journals.countDocuments({ _id: id })).toBe(1);
-  return id.toString();
+  const id = href!.split("/").pop()!;
+  await expect.poll(() => database.journals.count({ id })).toBe(1);
+  return id;
 }
 
 /** Checks that the entries are readable for someone who enters the password. */
@@ -255,9 +253,8 @@ async function loseReplyToChange(page: Page) {
 }
 
 const getSalt = async () => {
-  const users = mongoClient.db().collection("User");
-  const user = await users.findOne({ email: TEST_USER_EMAIL });
-  return user!.salt.toString("base64");
+  const user = await database.users.find({ email: TEST_USER_EMAIL });
+  return user!.salt!.toString("base64");
 };
 
 const notice = (page: Page) =>

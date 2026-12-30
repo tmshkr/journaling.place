@@ -1,5 +1,5 @@
 import { Browser } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import { Database } from "./database";
 import { enterJournalPassword } from "./enterJournalPassword";
 import { newSignedOutContext } from "./newSignedOutContext";
 import { signIn } from "./signIn";
@@ -10,11 +10,11 @@ import { signIn } from "./signIn";
 // ending the one saved in storageState.json.
 export async function newSignedInPage(
   browser: Browser,
-  mongoClient: MongoClient,
+  database: Database,
 ) {
   const context = await newSignedOutContext(browser);
   const page = await context.newPage();
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   // Waits for the password modal to close, so it fails if the password
   // is rejected.
   await enterJournalPassword(page);

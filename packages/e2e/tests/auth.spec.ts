@@ -1,35 +1,33 @@
 import { env } from "@repo/env";
 import { test, expect } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import { Database } from "../utils/database";
 import { changePassword } from "../utils/changePassword";
 import { newDevice } from "../utils/newDevice";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { requestMagicLink } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MONGO_URI, TEST_USER_EMAIL } = env;
+const { TEST_USER_EMAIL } = env;
 
-let mongoClient: MongoClient;
+let database: Database;
 
 test.beforeAll(async () => {
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
 });
 
 test.afterAll(async () => {
-  await mongoClient?.close();
+  await database?.close();
 });
 
 async function countJournals() {
-  const db = mongoClient.db();
-  const user = await db.collection("User").findOne({ email: TEST_USER_EMAIL });
-  return db.collection("Journal").countDocuments({ authorId: user?._id });
+  const user = await database.users.find({ email: TEST_USER_EMAIL });
+  return database.journals.count({ authorId: user!.id });
 }
 
 test("a magic link works only once", async ({ browser }) => {
   const context = await newSignedOutContext(browser);
   const page = await context.newPage();
-  const link = await requestMagicLink(page, mongoClient);
+  const link = await requestMagicLink(page, database);
   await expect(page.locator('[data-test="sign-in-sent"]')).toBeVisible();
 
   await page.goto(link);
@@ -46,26 +44,24 @@ test("a magic link works only once", async ({ browser }) => {
   await otherContext.close();
 });
 
-// NextAuth stored the date it verified the address, and Better Auth's own
-// field is missing. Such a user takes a different path through the sign-in.
-test("a user from before Better Auth can sign in", async ({ browser }) => {
-  const users = mongoClient.db().collection("User");
-  const before = await users.findOneAndUpdate(
-    { email: TEST_USER_EMAIL },
-    { $set: { emailVerified: new Date() }, $unset: { isEmailVerified: "" } }
-  );
+// Such a user takes a different path through the sign-in.
+test("a user whose address isn't verified yet can sign in", async ({
+  browser,
+}) => {
+  const before = await database.users.find({ email: TEST_USER_EMAIL });
+  await database.unverifyEmail(before!.id);
 
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   await expect(page.locator('[data-test="app-shell"]')).toBeVisible();
 
-  const after = await users.findOne({ email: TEST_USER_EMAIL });
-  expect(after?._id).toEqual(before?._id);
-  expect(after?.isEmailVerified).toBe(true);
+  const after = await database.users.find({ email: TEST_USER_EMAIL });
+  expect(after?.id).toEqual(before?.id);
+  expect(after?.emailVerified).toBe(true);
   await page.context().close();
 });
 
 test("logging out ends the session on the server", async ({ browser }) => {
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   const cookies = await page.context().cookies();
   const cookie = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
   const getSession = async () => {
@@ -90,7 +86,7 @@ test("a tab opened before a password change saves with the new key", async ({
   browser,
 }) => {
   test.setTimeout(45 * 1000);
-  const openTab = await newSignedInPage(browser, mongoClient);
+  const openTab = await newSignedInPage(browser, database);
   await openTab.goto("/new");
   await openTab.waitForSelector('[data-test="network-succeeded"]');
 

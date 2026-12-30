@@ -1,19 +1,18 @@
-import { env } from "@repo/env";
 import { test, expect } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import { Database } from "../utils/database";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { typeInEditor } from "../utils/typeInEditor";
 
 const LINE = 32;
 
-let mongoClient: MongoClient;
+let database: Database;
 test.beforeAll(async () => {
-  mongoClient = await new MongoClient(env.MONGO_URI).connect();
+  database = new Database();
 });
-test.afterAll(() => mongoClient?.close());
+test.afterAll(() => database?.close());
 
 test("lines stay evenly spaced whatever is in them", async ({ browser }) => {
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   await page.goto("/new");
   await page.waitForSelector('[data-test="network-succeeded"]');
   const editor = page.locator('[data-test="editor"] .ql-editor');
@@ -65,7 +64,7 @@ test("lines stay evenly spaced whatever is in them", async ({ browser }) => {
 test("the phone menu closes when you follow a link in it", async ({
   browser,
 }) => {
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   await page.setViewportSize({ width: 390, height: 800 });
   await page.goto("/journal");
   await page.getByRole("button", { name: "Open sidebar" }).click();

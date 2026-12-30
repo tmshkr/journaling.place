@@ -9,7 +9,7 @@ You can use it at https://journaling.place or self-host.
 ### Local development with Docker
 
 Install Docker with Compose and [pnpm](https://pnpm.io/installation).
-Docker starts the app, a MongoDB replica set, and Mailpit.
+Docker starts the app, Postgres, and Mailpit.
 
 1. Start the stack from the repository root.
 
@@ -27,12 +27,12 @@ which is used instead when it exists:
 cp .env.example .env.docker
 ```
 
-If you already have a MongoDB data volume, set `MONGO_PASSWORD` there to its
-existing root password. MongoDB only sets it when it initializes the volume.
+Postgres only sets the password (`POSTGRES_PASSWORD`) when it creates its data
+volume, so keep the one that you started with.
 
 > [!NOTE]
-> If you set `TEST_USER_EMAIL`, sign-in links for that address go to MongoDB’s
-> `testing` collection instead (used in e2e tests).
+> If you set `TEST_USER_EMAIL`, sign-in links for that address go to the
+> `TestSignInLink` table instead (used in e2e tests).
 
 > [!TIP]
 > After changing dependencies, rebuild the image and refresh the `node_modules` volumes:

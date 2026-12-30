@@ -5,7 +5,7 @@ on:
       BASE_URL:
         type: string
         required: true
-      MONGO_URI:
+      DATABASE_URL:
         type: string
         required: true
       SSH_HOST_PUBLIC_KEY:
@@ -41,7 +41,7 @@ jobs:
         env:
           BASE_URL: ${{ inputs.BASE_URL }}
           VERSION_LABEL: test-${{ github.sha }}
-          MONGO_URI: ${{ inputs.MONGO_URI }}
+          DATABASE_URL: ${{ inputs.DATABASE_URL }}
           TEST_USER_EMAIL: ${{ vars.TEST_USER_EMAIL }}
       - name: Stop test server
         if: always()

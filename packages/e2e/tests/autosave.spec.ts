@@ -1,9 +1,9 @@
 import { env } from "@repo/env";
 import { test, expect, Page } from "@playwright/test";
-import { MongoClient, ObjectId } from "mongodb";
+import { Database } from "../utils/database";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { typeInEditor } from "../utils/typeInEditor";
-const { CF_SKIP_TOKEN, MONGO_URI } = env;
+const { CF_SKIP_TOKEN } = env;
 
 // Slows down the server's replies, so that a test can act during a save.
 async function delayReplies(page: Page, delay: number) {
@@ -198,14 +198,10 @@ test("an entry is only deleted from the trash, along with its last edit", async 
   await expect(row).toHaveCount(0);
   await page.waitForTimeout(2000);
 
-  const mongoClient = await new MongoClient(MONGO_URI).connect();
-  const entry = await mongoClient
-    .db()
-    .collection("Journal")
-    .findOne({ _id: new ObjectId(path.split("/").pop()) });
-  await mongoClient.close();
+  const database = new Database();
+  const entry = await database.journals.find({ id: path.split("/").pop() });
+  await database.close();
   expect(entry?.status).toBe("DELETED");
-  // Absent, or null as older code leaves them.
-  expect(entry?.ciphertext ?? null).toBeNull();
-  expect(entry?.iv ?? null).toBeNull();
+  expect(entry?.ciphertext).toBeNull();
+  expect(entry?.iv).toBeNull();
 });

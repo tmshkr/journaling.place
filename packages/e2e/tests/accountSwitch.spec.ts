@@ -7,7 +7,7 @@ import {
   Page,
   Request,
 } from "@playwright/test";
-import { MongoClient, ObjectId } from "mongodb";
+import { Database } from "../utils/database";
 import {
   blockSync,
   makeSyncBlockable,
@@ -22,14 +22,13 @@ import { requestMailedLink } from "../utils/requestMailedLink";
 import { setText } from "../utils/setText";
 import { requestMagicLink, signIn } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MAILPIT_URL, MONGO_URI, TEST_USER_EMAIL } = env;
+const { MAILPIT_URL, TEST_USER_EMAIL } = env;
 
-let mongoClient: MongoClient;
+let database: Database;
 const contexts: BrowserContext[] = [];
 
 test.beforeAll(async () => {
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
 });
 
 test.beforeEach(() => {
@@ -41,7 +40,7 @@ test.afterEach(async () => {
   for (const context of contexts.splice(0)) await context.close();
 });
 
-test.afterAll(() => mongoClient?.close());
+test.afterAll(() => database?.close());
 
 let testCount = 0;
 
@@ -61,9 +60,6 @@ async function useOwnAddress(context: BrowserContext) {
   );
 }
 
-const journals = () => mongoClient.db().collection("Journal");
-const users = () => mongoClient.db().collection("User");
-const sessions = () => mongoClient.db().collection("Session");
 
 const status = (page: Page, name: string) =>
   page.locator(`[data-test="network-${name}"]`);
@@ -82,7 +78,7 @@ async function openDevice(browser: Browser) {
   await useOwnAddress(context);
   await makeSyncBlockable(context);
   const page = await context.newPage();
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   // Not saved, because the session ends with the logout.
   await enterJournalPassword(page, { saveSession: false });
   await expect(status(page, "succeeded")).toBeVisible();
@@ -104,7 +100,7 @@ async function writeEntry(page: Page, text: string) {
   await typeInEditor(page, text);
   await navigate(page, "/journal");
   const href = await listed(page, text).getAttribute("href");
-  return new ObjectId(href!.split("/").pop()!);
+  return href!.split("/").pop()!;
 }
 
 const clickLogOut = (page: Page) =>
@@ -138,9 +134,9 @@ const storedKeys = (page: Page) =>
       })
   );
 
-const isOnServer = async (id: ObjectId) =>
-  (await journals().countDocuments({ _id: id })) === 1;
-const waitUntilOnServer = (id: ObjectId) =>
+const isOnServer = async (id: string) =>
+  (await database.journals.count({ id })) === 1;
+const waitUntilOnServer = (id: string) =>
   expect.poll(() => isOnServer(id), { timeout: 15_000 }).toBe(true);
 
 /** Opens a page in another browser, where nobody is signed in. */
@@ -156,8 +152,8 @@ async function signInAsSomeoneElse(page: Page) {
   const email = `second-${Date.now()}@example.com`;
   await page.goto(await requestMailedLink(page, email));
   await enterJournalPassword(page, { saveSession: false });
-  const user = await users().findOne({ email });
-  return user!._id;
+  const user = await database.users.find({ email });
+  return user!.id;
 }
 
 function skipWithoutMailpit() {
@@ -187,7 +183,7 @@ test("edits kept at logout sync after the same account logs in again", async ({
   expect(await isOnServer(id)).toBe(false);
 
   await unblockSync(page);
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page, { saveSession: false });
   await waitUntilOnServer(id);
   await expect(modal(page, "PreviousPassword")).toHaveCount(0);
@@ -214,12 +210,12 @@ test("another account on the same device never sees or sends them", async ({
   await expect(listed(page, othersText)).toHaveCount(1);
   await expect(listed(page, text)).toHaveCount(0);
   expect(await isOnServer(id)).toBe(false);
-  expect(await journals().countDocuments({ authorId: otherUser })).toBe(1);
+  expect(await database.journals.count({ authorId: otherUser })).toBe(1);
 
   // Everything of the second account is synced, so nothing asks.
   await clickLogOut(page);
   await expect(signedOutPage(page)).toBeVisible({ timeout: 15_000 });
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page, { saveSession: false });
   await waitUntilOnServer(id);
   await navigate(page, "/journal");
@@ -242,7 +238,7 @@ test("after the password changed elsewhere, the previous password recovers them"
   await expect(status(other, "succeeded")).toBeVisible();
   await changePassword(other);
 
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page, { saveSession: false });
   const prompt = modal(page, "PreviousPassword");
   await expect(prompt).toContainText("1 entry on this device");
@@ -267,9 +263,9 @@ test("switching accounts during a sync leaves no entry in the wrong account", as
 }) => {
   skipWithoutMailpit();
   const page = await openDevice(browser);
-  const user = await users().findOne({ email: TEST_USER_EMAIL });
+  const user = await database.users.find({ email: TEST_USER_EMAIL });
   await blockSync(page);
-  const ids: ObjectId[] = [];
+  const ids: string[] = [];
   for (const name of ["one", "two", "three"]) {
     ids.push(await writeEntry(page, `switching ${name} ${Date.now()}`));
   }
@@ -277,7 +273,7 @@ test("switching accounts during a sync leaves no entry in the wrong account", as
   // The session is over, but the first tab still has the entries open. It
   // syncs again, with the cookies of whoever is signed in by then, while the
   // second account signs in in another tab.
-  await sessions().deleteMany({ userId: user!._id, token: await tokenOf(page) });
+  await database.sessions.delete({ userId: user!.id, token: await tokenOf(page) });
   const otherTab = await page.context().newPage();
   const email = `second-${Date.now()}@example.com`;
   const link = await requestMailedLink(otherTab, email);
@@ -291,18 +287,16 @@ test("switching accounts during a sync leaves no entry in the wrong account", as
     await expect(status(tab, "succeeded")).toBeVisible();
     await expect(listed(tab, "switching")).toHaveCount(0);
   }
-  const otherUser = await users().findOne({ email });
-  expect(await journals().countDocuments({ authorId: otherUser!._id })).toBe(0);
-  for (const { authorId } of await journals()
-    .find({ _id: { $in: ids } })
-    .toArray()) {
-    expect(authorId).toEqual(user!._id);
+  const otherUser = await database.users.find({ email });
+  expect(await database.journals.count({ authorId: otherUser!.id })).toBe(0);
+  for (const { authorId } of await database.journals.findAll({ id: ids })) {
+    expect(authorId).toEqual(user!.id);
   }
 
   // None is lost either.
   await clickLogOut(page);
   await expect(signedOutPage(page)).toBeVisible({ timeout: 15_000 });
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page, { saveSession: false });
   for (const id of ids) await waitUntilOnServer(id);
 });
@@ -358,7 +352,7 @@ test("writing goes on after the session expires, and syncs after signing in agai
   browser,
 }) => {
   const page = await openDevice(browser);
-  await sessions().deleteMany({ token: await tokenOf(page) });
+  await database.sessions.delete({ token: await tokenOf(page) });
   // The connection keeps the session that it was opened with.
   await blockSync(page);
   await unblockSync(page);
@@ -375,7 +369,7 @@ test("writing goes on after the session expires, and syncs after signing in agai
   await expect(page.locator('[data-test="update-password"]')).toBeDisabled();
   await page.getByRole("link", { name: "sign in again" }).click();
   await expect(page.getByLabel("Email")).toBeVisible();
-  await page.goto(await requestMagicLink(page, mongoClient));
+  await page.goto(await requestMagicLink(page, database));
   await waitUntilOnServer(id);
   await expect(passwordInput(page)).toHaveCount(0);
 });
@@ -438,7 +432,7 @@ test("closing the tab while logging out still removes the keys, if the session e
   await waitUntilOnServer(await writeEntry(page, text));
 
   const token = await tokenOf(page);
-  const countSessions = () => sessions().countDocuments({ token });
+  const countSessions = () => database.sessions.count({ token });
 
   /** Logs out, and closes the tab before it has the server's answer. */
   async function closeWhileLoggingOut(tab: Page, { isSent }: { isSent: boolean }) {
@@ -498,8 +492,8 @@ test("a link for another account is refused while signed in, and works after log
   await page.reload();
   await expect(message).toContainText(both);
   expect(await tokenOf(page)).toBe(token);
-  expect(await sessions().countDocuments({ token })).toBe(1);
-  expect(await users().countDocuments({ email })).toBe(0);
+  expect(await database.sessions.count({ token })).toBe(1);
+  expect(await database.users.count({ email })).toBe(0);
   await page.getByRole("link", { name: "Back to my journal" }).click();
   await page.waitForURL("**/journal");
   await expect(status(page, "succeeded")).toBeVisible();
@@ -523,7 +517,7 @@ test("a link for another account is refused while signed in, and works after log
 
   await page.goto(link);
   await enterJournalPassword(page, { saveSession: false });
-  expect(await users().countDocuments({ email })).toBe(1);
+  expect(await database.users.count({ email })).toBe(1);
   await page.goto(refusedUrl);
   await expect(message).toContainText("This sign-in link is no longer valid");
 });
@@ -533,7 +527,7 @@ test("a link for the same account still works", async ({ browser }) => {
   const keys = await storedKeys(page);
   const token = await tokenOf(page);
   await page.goto(
-    await requestMagicLink(await openSignedOut(browser), mongoClient)
+    await requestMagicLink(await openSignedOut(browser), database)
   );
   await expect(status(page, "succeeded")).toBeVisible();
   expect(await tokenOf(page)).not.toBe(token);
@@ -554,7 +548,7 @@ test("after another account signed in, the first one's keys are gone, and its en
   expect(firstKeys).toHaveLength(1);
 
   // The session is over, but nobody has logged out.
-  await sessions().deleteMany({ token: await tokenOf(page) });
+  await database.sessions.delete({ token: await tokenOf(page) });
   await unblockSync(page);
   await expect(modal(page, "session-expired")).toBeVisible({ timeout: 15_000 });
   expect((await storedKeys(page)).filter(isKey)).toEqual(firstKeys);
@@ -572,7 +566,7 @@ test("after another account signed in, the first one's keys are gone, and its en
 
   await clickLogOut(otherTab);
   await expect(signedOutPage(otherTab)).toBeVisible({ timeout: 15_000 });
-  await signIn(otherTab, mongoClient);
+  await signIn(otherTab, database);
   await enterJournalPassword(otherTab, { saveSession: false });
   await waitUntilOnServer(id);
   await navigate(otherTab, "/journal");
@@ -612,7 +606,7 @@ async function openWithUnsavedText(browser: Browser, text: string) {
   await typeInEditor(page, text);
   await expect(page.getByText("aren't saved yet")).toBeVisible();
 
-  await sessions().deleteMany({ token: await tokenOf(page) });
+  await database.sessions.delete({ token: await tokenOf(page) });
   const otherTab = await page.context().newPage();
   const email = `second-${Date.now()}@example.com`;
   await otherTab.goto(await requestMailedLink(otherTab, email));
@@ -659,7 +653,7 @@ test("a tab keeps its account's text on screen while it can't be saved, though a
 
   await clickLogOut(otherTab);
   await expect(signedOutPage(otherTab)).toBeVisible({ timeout: 15_000 });
-  await signIn(otherTab, mongoClient);
+  await signIn(otherTab, database);
   await enterJournalPassword(otherTab, { saveSession: false });
   await navigate(otherTab, "/journal");
   await expect(listed(otherTab, text)).toHaveCount(1);
@@ -680,7 +674,7 @@ test("text of the last account can be discarded, after asking once more", async 
   await expect(editor(page)).toHaveText(text);
   await keep.click();
   await expect(modal(page, "LogoutWarning")).toHaveCount(0);
-  expect(await sessions().countDocuments({ token })).toBe(1);
+  expect(await database.sessions.count({ token })).toBe(1);
 
   await notice.getByRole("button", { name: "Discard the text" }).click();
   await expect(notice).toContainText("can't be brought back");
@@ -737,7 +731,7 @@ test("an account whose journal never opened isn't told that its text is saved", 
 }) => {
   skipWithoutMailpit();
   const { otherTab } = await openWithUnsavedText(browser, `kept ${Date.now()}`);
-  await sessions().deleteMany({ token: await tokenOf(otherTab) });
+  await database.sessions.delete({ token: await tokenOf(otherTab) });
   await otherTab.waitForTimeout(5500);
   await otherTab.bringToFront();
   await otherTab.evaluate(() =>
@@ -758,7 +752,7 @@ test("the dialog that asks for the password has a way out", async ({
   const text = `kept while the password is asked for ${Date.now()}`;
   const id = await writeEntry(page, text);
   await logOutAnyway(page);
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await expect(passwordInput(page)).toBeVisible();
 
   const logOut = page.getByRole("button", { name: "Log out", exact: true });
@@ -794,7 +788,7 @@ test("the dialog that asks for the password has a way out", async ({
   await expect(signedOutPage(page)).toBeVisible({ timeout: 15_000 });
 
   await unblockSync(page);
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page, { saveSession: false });
   await waitUntilOnServer(id);
 

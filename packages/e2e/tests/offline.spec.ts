@@ -1,12 +1,10 @@
-import { env } from "@repo/env";
 import { test, expect, Page } from "@playwright/test";
-import { MongoClient, ObjectId } from "mongodb";
+import { Database } from "../utils/database";
 import { navigate } from "../utils/navigate";
 import { newDevice } from "../utils/newDevice";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MONGO_URI } = env;
 
-let mongoClient: MongoClient;
+let database: Database;
 // Two devices of the same user, which all the tests share.
 let one: Page;
 let other: Page;
@@ -15,8 +13,7 @@ test.describe.configure({ mode: "serial" });
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(60 * 1000);
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
   one = await newDevice(browser);
   other = await newDevice(browser);
 });
@@ -24,7 +21,7 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
   await one?.context().close();
   await other?.context().close();
-  await mongoClient?.close();
+  await database?.close();
 });
 
 test.beforeEach(async () => {
@@ -39,10 +36,7 @@ const editor = (page: Page) => page.locator(".ql-editor");
 const listed = (page: Page, text: string) =>
   page.locator('[data-test="JournalList-entry"]', { hasText: text });
 const findJournal = (id: string) =>
-  mongoClient
-    .db()
-    .collection("Journal")
-    .findOne({ _id: new ObjectId(id) });
+  database.journals.find({ id });
 
 /** Loads the pages that the tests use, as their code can't be loaded offline. */
 async function loadPages(page: Page) {
@@ -123,7 +117,7 @@ test("trash, restore and delete work offline", async () => {
 
   await context.setOffline(false);
   await expect.poll(async () => (await findJournal(id))?.status).toBe("DELETED");
-  expect((await findJournal(id))?.ciphertext ?? null).toBeNull();
+  expect((await findJournal(id))?.ciphertext).toBeNull();
   await expect(status(one, "succeeded")).toBeVisible();
 });
 
