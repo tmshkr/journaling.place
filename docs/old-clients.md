@@ -2,13 +2,17 @@
 
 A tab that was opened before the web app kept entries on the device goes on working until it's reloaded. It calls the `journal` and `user` procedures, over `/trpc` or, if it's from after the move to oRPC, over `/orpc`. This lists what is only there for such tabs, and for a rollback to that code, and the order to remove it in.
 
-**Start once no such tab is left and no rollback to before `keyCheck` is planned.** The server logs one line for each connection of such a tab, without saying whose it is: `Old client: /trpc`, or `Old client: ` and the procedure that it called over `/orpc`. Count them in the log of the app's pods, which ends with the pod:
+**Start once no such tab is left and no rollback to before `keyCheck` is planned.** The server logs one line for each connection of such a tab, without saying whose it is: `Old client: /trpc`, or `Old client: ` and the procedure that it called over `/orpc`. Count them in the log of the app's pods:
 
 ```sh
 kubectl logs --namespace <namespace> --selector app.kubernetes.io/instance=jp-<stack> --tail=-1 | grep -c "Old client:"
 ```
 
-A tab that reconnects is counted again, and one that is open but does nothing over `/orpc` isn't counted, so look at more than a few days. A tab that is refused shows an error until it's reloaded, and what is typed in it isn't saved, so rather wait too long.
+⚠️ **Finding none doesn't prove that none is left.** This log starts again with each pod and each restart of a container, and `kubectl logs` only shows its newest file (10 MiB by default). So count several times over some weeks, and check how far back the log goes. A tab that is open but does nothing over `/orpc` isn't counted either.
+
+The number can also be too high. A tab that reconnects is counted again, and anything that opens `/trpc` counts, such as a bot, or a tab whose session has expired.
+
+A tab that is refused shows an error until it's reloaded, and what is typed in it isn't saved, so rather wait too long.
 
 **A tab from before local-first sync can't change the password any more.** `user.updatePassword` refuses it and changes nothing, because such a change could write an older text over a newer one, and another old tab could go on saving with the old key. The tab says "Password could not be updated. Please try again.", which doesn't help: the server's own message, to reload the page, is only in the browser's console. The old password stays valid. Until it's reloaded, the tab also shows the entries it opens as "couldn't be decrypted", and read-only, because it has already encrypted its copies with the new password. Nothing is wrong with them on the server. Setting the first password of a new account still works.
 
@@ -24,6 +28,7 @@ The move to Postgres is planned to do steps 1 to 3 in one go: it stops all write
 - `journal.createJournal`, `updateJournal`, `updateJournalStatus` and `getJournals`, with their tests
 - `user.updatePassword`, which already refuses every call, with its tests
 - In `sync/userWrite.ts`, the `legacySalt` kind of `WriterKey`, and the check of `User.legacyWritesBlocked`
+- `oldClients.ts` and its two uses in `createServer.ts`, with their tests
 - In `user.setSalt`, make `keyCheck` required, and drop the `$unset`
 
 ### 2. Number every entry of every user
