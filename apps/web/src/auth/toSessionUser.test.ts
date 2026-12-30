@@ -1,4 +1,4 @@
-import type { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client";
 import { expect, it } from "vitest";
 import { toSessionUser } from "./toSessionUser";
 
@@ -8,7 +8,8 @@ const user = {
   email: "user@example.com",
   emailNotifications: ["prompt_of_the_day"],
   salt,
-  keyCheck: { ciphertext: Buffer.alloc(32), iv: Buffer.alloc(12) },
+  keyCheckCiphertext: new Uint8Array(32),
+  keyCheckIv: new Uint8Array(12),
   name: "Name",
   syncSeq: 5,
   addedLater: "secret",

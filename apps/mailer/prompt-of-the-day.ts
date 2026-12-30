@@ -1,13 +1,11 @@
 // Sends the prompt of the day to everyone who subscribed to it, then exits.
 // Kubernetes runs it once a day: see the CronJob in pulumi/app/stack.ts.
-import { PrismaClient, NotificationTopic } from "@prisma/client";
 import { appEnv } from "@repo/env";
+import { prisma } from "common/prisma/client";
 import { sendPromptOfTheDay } from "./index";
 
 // pm2 doesn't start this script, so it checks its own environment.
 appEnv("prompt-of-the-day");
-
-const prisma = new PrismaClient();
 
 async function run() {
   const prompt = await getRandomPrompt();
@@ -15,7 +13,7 @@ async function run() {
 
   const users = await prisma.user.findMany({
     where: {
-      emailNotifications: { has: NotificationTopic.prompt_of_the_day },
+      emailNotifications: { has: "prompt_of_the_day" },
     },
   });
 

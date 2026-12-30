@@ -1,10 +1,14 @@
 // How the Prisma CLI finds the schema, the migrations and the database.
+import { existsSync } from "node:fs";
 import { defineConfig } from "prisma/config";
 import { env } from "./packages/env/index.ts";
 
+// Prisma no longer reads it by itself. Variables that are set already win.
+if (existsSync(".env")) process.loadEnvFile(".env");
+
 export default defineConfig({
   schema: "prisma/schema.prisma",
-  migrations: { path: "prisma/migrations" },
+  migrations: { path: "prisma/migrations", seed: "node scripts/seed.mjs" },
   datasource: { url: databaseUrl() },
 });
 

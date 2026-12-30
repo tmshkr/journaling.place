@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { useQuery } from "react-query";
-import type { JournalStatus } from "@prisma/client";
+import type { JournalStatus } from "common/prisma/generated/client";
 
 import type { JournalCache } from "src/services/journal";
 

@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "build": "turbo run build --filter='./apps/*' --cache-dir=.turbo --env-mode=loose",
-    "dev": "pnpm run download-webllm --optional && prisma db push && prisma db seed && turbo run dev --env-mode=loose",
+    "dev": "pnpm run download-webllm --optional && prisma migrate deploy && prisma db seed && turbo run dev --env-mode=loose",
     "dev:web": "pnpm run download-webllm --optional && turbo run dev --filter=web --filter=trpc-server --env-mode=loose",
     "download-webllm": "node scripts/download-webllm-runtime.mjs",
     "docker:dev:up": "./scripts/docker-dev.sh up",
@@ -31,7 +31,6 @@
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@types/node": "^22.20.8",
-    "@vercel/ncc": "^0.38.1",
     "dayjs": "^1.11.10",
     "eslint": "8.52.0",
     "eslint-config-custom": "workspace:*",
@@ -51,9 +50,6 @@
   },
   "engines": {
     "node": ">=22.18.0"
-  },
-  "prisma": {
-    "seed": "node scripts/seed.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.4",

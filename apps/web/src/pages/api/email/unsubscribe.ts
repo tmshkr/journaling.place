@@ -1,11 +1,12 @@
-import { mongoClient } from "src/lib/mongo";
+import { setEmailNotification } from "common/setEmailNotification";
+import createError from "http-errors";
 import { readUnsubscribeToken } from "mailer/unsubscribeToken";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createRouter } from "next-connect";
 import { z } from "zod";
 import path from "path";
-const createError = require("http-errors");
-const pug = require("pug");
+import pug from "pug";
+import { prisma } from "src/lib/prisma";
 
 const router = createRouter<NextApiRequest, NextApiResponse>();
 router.get(handleGet).post(handlePost);
@@ -37,10 +38,10 @@ async function handleGet(req: NextApiRequest, res: NextApiResponse) {
 
   const { email } = await handleToken(req.query.token as string);
 
-  const user = await mongoClient
-    .db()
-    .collection("User")
-    .findOne({ email }, { projection: { emailNotifications: 1 } });
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: { emailNotifications: true },
+  });
 
   if (!user) throw createError.NotFound("User not found");
 
@@ -75,14 +76,16 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
   if (!topic) throw createError.BadRequest("Invalid topic");
   const { email } = await handleToken(req.query.token as string);
 
-  if (req.body.resubscribe) {
-    const { matchedCount } = await mongoClient
-      .db()
-      .collection("User")
-      .updateOne({ email }, { $addToSet: { emailNotifications: topic.key } });
+  const subscribe = !!req.body.resubscribe;
+  const isUser = await setEmailNotification({
+    prisma,
+    user: { email },
+    topic: topic.key,
+    subscribe,
+  });
+  if (!isUser) throw createError.NotFound("User not found");
 
-    if (!matchedCount) throw createError.NotFound("User not found");
-
+  if (subscribe) {
     return res.send(
       pug.renderFile(
         path.resolve(process.cwd(), "src/pages/api/email/resubscribed.pug"),
@@ -90,13 +93,6 @@ async function handlePost(req: NextApiRequest, res: NextApiResponse) {
       )
     );
   } else {
-    const { matchedCount } = await mongoClient
-      .db()
-      .collection("User")
-      .updateOne({ email }, { $pull: { emailNotifications: topic.key } });
-
-    if (!matchedCount) throw createError.NotFound("User not found");
-
     return res.send(
       pug.renderFile(
         path.resolve(process.cwd(), "src/pages/api/email/unsubscribed.pug"),

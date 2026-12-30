@@ -3,7 +3,7 @@ import { getAccountUser } from "src/services/authClient";
 import { saveText } from "src/services/autosave";
 import { loadEntry } from "src/services/sync/entries";
 import { createText, findUnsaved, noteUnsaved } from "src/services/unsaved";
-import { createObjectId } from "src/utils/objectId";
+import { createId } from "common/ids";
 
 export type EntryState = "loading" | "editable" | "undecryptable" | "deleted";
 
@@ -44,7 +44,7 @@ export function openEntry({
   isComposing,
 }: EntryEditingOptions) {
   // Before the first save, so that a slow one can't create a second entry.
-  const id = existingId ?? createObjectId();
+  const id = existingId ?? createId();
   const userId = getAccountUser()?.id;
   const unsaved = findUnsaved({ userId, id });
   const text = unsaved ?? createText({ userId, id });

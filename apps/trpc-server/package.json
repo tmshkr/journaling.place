@@ -26,7 +26,6 @@
   "license": "ISC",
   "devDependencies": {
     "@types/pg": "^8.16.0",
-    "@types/ws": "^8.18.1",
-    "esbuild": "^0.28.2"
+    "@types/ws": "^8.18.1"
   }
 }

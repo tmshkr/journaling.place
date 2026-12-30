@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { RxStorageInstanceDexie } from "rxdb/plugins/storage-dexie";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createObjectId } from "../../utils/objectId";
+import { createId } from "common/ids";
 import { type LocalEntry } from "./database";
 import {
   deleteEntryForever,
@@ -38,7 +38,7 @@ let tab: Tab;
 
 const save = (fields: Partial<Parameters<typeof saveEntry>[0]> = {}) =>
   saveEntry({
-    id: createObjectId(),
+    id: createId(),
     plaintext: "text",
     prompt: null,
     baseContentId: null,
@@ -73,8 +73,8 @@ describe("on this device", () => {
   });
 
   it("creates the entry with its final id, before any network call", async () => {
-    const id = createObjectId();
-    const prompt = { id: createObjectId(), text: "How was it?" };
+    const id = createId();
+    const prompt = { id: createId(), text: "How was it?" };
 
     const { contentId } = await save({ id, prompt, plaintext: "mine" });
 
@@ -131,7 +131,7 @@ describe("on this device", () => {
   });
 
   it("gives new text a new contentId, and keeps it when the status changes", async () => {
-    const id = createObjectId();
+    const id = createId();
     const first = await save({ id });
     const second = await save({ id, baseContentId: first.contentId });
     expect(second.contentId).not.toBe(first.contentId);
@@ -158,7 +158,7 @@ describe("on this device", () => {
   });
 
   it("keeps an entry in the trash when its text is saved", async () => {
-    const id = createObjectId();
+    const id = createId();
     const { contentId: baseContentId } = await save({ id });
     await trashEntry(id);
     await save({ id, baseContentId, plaintext: "edited" });
@@ -174,8 +174,8 @@ describe("on this device", () => {
   });
 
   it("deleting clears ciphertext, iv and prompt on the device", async () => {
-    const id = createObjectId();
-    await save({ id, prompt: { id: createObjectId(), text: "Why?" } });
+    const id = createId();
+    await save({ id, prompt: { id: createId(), text: "Why?" } });
     await trashEntry(id);
     const { trashedAt } = (await tab.find(id))!;
 
@@ -195,7 +195,7 @@ describe("on this device", () => {
   });
 
   it("doesn't bring a deleted entry back, but keeps what was typed", async () => {
-    const id = createObjectId();
+    const id = createId();
     const { contentId: baseContentId } = await save({ id });
     await trashEntry(id);
     await deleteEntryForever(id);
@@ -210,7 +210,7 @@ describe("on this device", () => {
 
   it("saves what was typed before the account was open", async () => {
     setNotReady();
-    const id = createObjectId();
+    const id = createId();
     const saving = save({ id, plaintext: "typed early" });
     // The save has got as far as it can when this one is waiting too.
     const settled = vi.fn();
@@ -225,7 +225,7 @@ describe("on this device", () => {
   });
 
   it("can leave a stored text in place that was typed later", async () => {
-    const id = createObjectId();
+    const id = createId();
     const { contentId: baseContentId } = await save({ id, plaintext: "base" });
     const newer = await save({ id, plaintext: "newer", baseContentId });
     const minuteAgo = new Date(Date.now() - 60_000).toISOString();
@@ -246,7 +246,7 @@ describe("on this device", () => {
   it("compares when the texts were typed, and not when the entry changed", async () => {
     const minutesAgo = (minutes: number) =>
       new Date(Date.now() - minutes * 60_000).toISOString();
-    const id = createObjectId();
+    const id = createId();
     const { contentId: baseContentId } = await save({ id, plaintext: "base" });
     const older = { id, plaintext: "older", typedAt: minutesAgo(2) };
     await save({ ...older, baseContentId });
@@ -264,7 +264,7 @@ describe("on this device", () => {
   });
 
   it("replaces a newer text, setting it aside, unless it's told otherwise", async () => {
-    const id = createObjectId();
+    const id = createId();
     const { contentId: baseContentId } = await save({ id, plaintext: "base" });
     await save({ id, plaintext: "newer", baseContentId });
     const minuteAgo = new Date(Date.now() - 60_000).toISOString();

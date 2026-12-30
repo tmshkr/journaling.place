@@ -1,4 +1,4 @@
-import { NotificationTopic } from "@prisma/client";
+import { NotificationTopic } from "common/prisma/generated/enums";
 import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { clsx } from "clsx";

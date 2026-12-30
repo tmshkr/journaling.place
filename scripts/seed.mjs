@@ -1,5 +1,6 @@
-import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+// Adds the journaling prompts in data/prompts.json, and updates their tags.
+import { createId } from "../packages/common/ids.ts";
+import { prisma } from "../packages/common/prisma/client.ts";
 
 async function seed() {
   const { default: prompts } = await import("../data/prompts.json", {
@@ -22,6 +23,7 @@ async function seed() {
       await prisma.prompt
         .create({
           data: {
+            id: createId(),
             text: prompt,
             tags,
             stub,
