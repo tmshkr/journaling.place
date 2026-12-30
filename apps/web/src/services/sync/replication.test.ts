@@ -166,6 +166,48 @@ describe("pulling", () => {
   });
 });
 
+// A call that was under way when the connection was lost fails, often only once
+// it's back. Waiting then would keep "Syncing" on the screen for no reason.
+describe("when the connection returns", () => {
+  it.each(["pull", "push", "changes"] as const)(
+    "makes a lost call again without waiting: %s",
+    async (lost) => {
+      const [elsewhere] = await onServer("before");
+      const tab = await openTab();
+      const { pull, push, changes } = server.connect(tab.connection);
+      const api: SyncApi = { pull, push, changes };
+      let isLost = true;
+      const { firstPull, resync, stop } = startReplication(
+        tab.db,
+        {
+          ...api,
+          [lost]: async (...args: [any, any]) => {
+            if (isLost) throw new Error("connection lost");
+            return api[lost](...args);
+          },
+        },
+        tab.on,
+        { retryTime: 60_000 }
+      );
+      if (lost !== "pull") await firstPull;
+      const here = await tab.create("written here");
+      await until(() => expect(tab.on.error).toHaveBeenCalled());
+
+      isLost = false;
+      resync();
+      await until(() => expect(tab.on.error).toHaveBeenLastCalledWith(null));
+      await firstPull;
+      await untilClean(tab.db);
+      expect(await textOnServer(here)).toBe("written here");
+      await editElsewhere(elsewhere, "edited elsewhere");
+      await until(async () =>
+        expect(await read(await tab.find(elsewhere))).toBe("edited elsewhere")
+      );
+      await stop();
+    }
+  );
+});
+
 describe("pushing", () => {
   it("sends an offline edit when the connection returns, once, and marks it clean", async () => {
     const [id] = await onServer("before");
