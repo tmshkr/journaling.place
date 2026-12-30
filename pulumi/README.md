@@ -224,15 +224,17 @@ To make one right away: `kubectl create job --from=cronjob/postgres-backup backu
 ### Setting up the bucket
 
 Once for all environments. The job's user can only add files, so whoever has its key
-can't read or delete a backup.
+can't read a backup, nor destroy one: the bucket keeps what is overwritten. (In
+`us-east-1`, leave `--create-bucket-configuration` out.)
 
 ```bash
 aws s3api create-bucket --bucket <bucket> --region <region> \
   --create-bucket-configuration LocationConstraint=<region>
 aws s3api put-public-access-block --bucket <bucket> --public-access-block-configuration \
   BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-versioning --bucket <bucket> --versioning-configuration Status=Enabled
 aws s3api put-bucket-lifecycle-configuration --bucket <bucket> --lifecycle-configuration \
-  '{"Rules":[{"ID":"expire","Status":"Enabled","Filter":{"Prefix":"postgres/"},"Expiration":{"Days":30}}]}'
+  '{"Rules":[{"ID":"expire","Status":"Enabled","Filter":{"Prefix":"postgres/"},"Expiration":{"Days":30},"NoncurrentVersionExpiration":{"NoncurrentDays":30}}]}'
 
 aws iam create-user --user-name journaling-place-backup
 aws iam put-user-policy --user-name journaling-place-backup --policy-name upload --policy-document \
@@ -316,8 +318,13 @@ Postgres. Before it, going back means starting the MongoDB version again.
   MongoDB version says how). Such a tab can't connect to the new version, and what is
   typed in it isn't saved.
 - Deploy the `postgres` stack, with its backups, and check that one arrives.
-- Set `databaseUrl` in the app's stack, and `TEST_DATABASE_URL` in the GitHub
-  environment. Leave `mongoUri` until the end: the MongoDB version needs it.
+- Set `databaseUrl` in the app's stack. Leave `mongoUri` until the end: the MongoDB
+  version needs it.
+- Set `tailscaleHostname` in the `postgres` stack, let `tag:ci` reach that name on
+  port 5432 in the tailnet's policy, and set `TEST_DATABASE_URL` in the GitHub
+  environment to `postgresql://jp:<password>@<tailscaleHostname>.<tailnet>.ts.net:5432/jp`.
+  ⚠️ Otherwise each deploy goes live, but its browser tests fail and it isn't tagged.
+- Let `tag:ci` reach `jp-<stack>.<tailnet>.ts.net` on port 443 too, for step 5.
 - Have two checkouts with `pnpm install` done: this version, and the last MongoDB
   version (`<old>` below).
 
@@ -338,7 +345,8 @@ Postgres. Before it, going back means starting the MongoDB version again.
    ```bash
    kubectl patch cronjob jp-<stack>-prompt-of-the-day -p '{"spec":{"suspend":true}}'
    kubectl scale deployment jp-<stack> --replicas=0
-   kubectl wait --for=delete pod -l app.kubernetes.io/instance=jp-<stack> --timeout=120s
+   kubectl wait --for=delete pod --timeout=120s \
+     -l app.kubernetes.io/instance=jp-<stack>,app.kubernetes.io/name=journaling-place
    ```
 
 3. **Number the last entries.** An entry that code from before local-first sync wrote
@@ -372,30 +380,63 @@ Postgres. Before it, going back means starting the MongoDB version again.
    **Go on only if it ends with "Everything is in Postgres".** It prints no text, salt,
    token or address, only ids.
 
-5. **Start the new version where only you can reach it:**
+5. **Start the new version where only you can reach it.** Commands from here on are
+   from the repo root.
 
    ```bash
-   pulumi -C app config set --stack <stack> jp:ingressClassName tailscale
-   pulumi -C app config set --stack <stack> jp:domain jp-<stack>.<tailnet>.ts.net
-   pulumi -C app config set --stack <stack> jp:promptOfTheDayEmail false
+   git -C pulumi/stacks switch main && git -C pulumi/stacks pull
+   pulumi -C pulumi/app config set --stack <stack> jp:ingressClassName tailscale
+   pulumi -C pulumi/app config set --stack <stack> jp:domain jp-<stack>.<tailnet>.ts.net
+   pulumi -C pulumi/app config set --stack <stack> jp:promptOfTheDayEmail false
+   pulumi -C pulumi/app config get --stack <stack> jp:betterAuthUrl   # if set, change it too
+   git -C pulumi/stacks commit -am "Open <stack> on the tailnet only"
+   pulumi -C pulumi/app preview --diff --stack <stack> -c jp:versionLabel=preview
+   git -C pulumi/stacks restore .   # the preview wrote its versionLabel there
    ```
 
-   Then deploy this version as usual, which also scales it up again. (On `staging`,
-   check that it does: Pulumi may report a conflict over `replicas` or `suspend`,
-   which `kubectl` changed. Never settle that by scaling up first, because that would
-   start the old version.)
-   The public address goes on answering with an
-   error, because its Ingress is gone.
+   ⚠️ **The preview has to delete the Ingress of the public domain,** and create
+   `jp-<stack>` instead. The workflow uses only the *pinned* configuration, and with
+   the old one it would open the site to everyone. So push the commit, pin it, and
+   push that too ("Changing a value"). Then:
 
-6. **Check it.** `kubectl logs` shows no errors, `/api/info` reports the new version,
-   and on the tailnet address your own account opens with its password and has its
-   entries. You have to sign in there, because the session's cookie belongs to the
-   public address. Run the browser tests with the test account.
+   ```bash
+   git ls-tree HEAD pulumi/stacks; git -C pulumi/stacks rev-parse HEAD   # the same commit
+   gh variable set TARGET_DOMAIN --env <stack> --body jp-<stack>.<tailnet>.ts.net
+   ```
 
-   To go back instead, undo the three settings, deploy the MongoDB version, and
-   empty Postgres before the next attempt.
+   Run the deploy workflow from that branch. It also runs the browser tests, against
+   the tailnet address. (On `staging`, check that it scales the app up again: Pulumi
+   may report a conflict over `replicas` or `suspend`, which `kubectl` changed. Never
+   settle that by scaling up first, because that would start the old version.)
 
-7. **Open the site:** undo the three settings of step 5 and deploy again. Then open a browser that was signed in before: it still is, asks for no password,
+6. **Decide.** All of these have to be true:
+
+   - The comparison in step 4 found nothing, and the workflow's browser tests passed.
+   - `kubectl get ingress` doesn't list the public domain, and the log has no errors.
+   - Your own account opens on the tailnet address with its password, and has its
+     entries. You have to sign in there: the browser keeps the session's cookie for
+     the public address.
+   - A session from before still works. Copy the `Cookie` header from a browser that
+     was signed in on the public address. This has to print an id, not `null`:
+
+     ```bash
+     read -rs COOKIE   # paste it; it isn't shown, or kept in the shell's history
+     curl -s https://jp-<stack>.<tailnet>.ts.net/api/auth/get-session \
+       -H @- <<< "Cookie: $COOKIE" | jq '.user | {id}'
+     ```
+
+   **To go back instead,** set `TARGET_DOMAIN` to the public domain again, and run the
+   workflow of the last MongoDB version, from its `production-*` tag: that commit pins
+   the configuration that belongs to it. Before the next attempt, put the copy aside:
+
+   ```bash
+   kubectl exec postgres-0 -- psql -U postgres -v ON_ERROR_STOP=1 \
+     -c 'ALTER DATABASE jp RENAME TO jp_first_attempt' -c 'CREATE DATABASE jp OWNER jp'
+   ```
+
+7. **Open the site.** Undo the settings of step 5 in the same way: change them, look at
+   the preview, commit, pin and push, set `TARGET_DOMAIN` back, and run the workflow.
+   Then open a browser that was signed in before: it still is, asks for no password,
    and what was written while the site was closed arrives.
 
 8. **Make a backup right away** (see [Backups](#backups)).
@@ -513,6 +554,7 @@ apply to every project; the rest are the app's. The others take:
 | `postgres` | `postgresAppPassword` | yes (secret) | — (of the app's user, `jp`, who owns the database `jp`) |
 | `postgres` | `postgresStorageSize` | no | `5Gi` |
 | `postgres` | `postgresImage` | no | `postgres:19` |
+| `postgres` | `tailscaleHostname` | for the browser tests | — (opens the database to the tailnet under this name) |
 | `postgres` | `backups` | no | `true` |
 | `postgres` | `backupBucket`, `backupRegion` | with `backups` | — |
 | `postgres` | `backupAccessKeyId`, `backupSecretAccessKey` | with `backups` (secrets) | — |

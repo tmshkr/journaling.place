@@ -64,6 +64,29 @@ const service = new k8s.core.v1.Service(
 
 const host = pulumi.interpolate`${name}-0.${name}.${namespace}.svc.cluster.local`;
 
+// For the browser tests, which GitHub's runners run over the tailnet. The
+// tailnet's policy has to let them in.
+const tailscaleHostname = config.get("tailscaleHostname");
+if (tailscaleHostname) {
+  new k8s.core.v1.Service(
+    `${name}-tailscale`,
+    {
+      metadata: {
+        name: `${name}-tailscale`,
+        namespace,
+        annotations: { "tailscale.com/hostname": tailscaleHostname },
+      },
+      spec: {
+        type: "LoadBalancer",
+        loadBalancerClass: "tailscale",
+        selector: labels,
+        ports: [{ port: PORT }],
+      },
+    },
+    opts,
+  );
+}
+
 const passwordFrom = (key: "superuserPassword" | "appPassword") => ({
   secretKeyRef: { name: secret.metadata.name, key },
 });
