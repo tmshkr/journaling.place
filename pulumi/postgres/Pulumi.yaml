@@ -1,0 +1,11 @@
+name: journaling-place-postgres
+description: Postgres for the journaling.place app, with nightly backups to S3.
+main: index.ts
+# In the private submodule: see "Stack configuration" in ../README.md.
+stackConfigDir: ../stacks/postgres
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
+    typescript: false
+    nodeargs: "--import tsx"

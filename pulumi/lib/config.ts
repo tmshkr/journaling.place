@@ -1,8 +1,7 @@
 import * as pulumi from "@pulumi/pulumi";
 
 /**
- * Settings are read from a short `jp:` namespace rather than the project's own,
- * the same one the oci-k3s `databases/mongodb` project uses.
+ * Settings are read from a short `jp:` namespace rather than the project's own.
  */
 export const config = new pulumi.Config("jp");
 

@@ -1,19 +1,21 @@
 # Pulumi deployment
 
-The app on Kubernetes, as four Pulumi projects. Each has its own state and
+The app on Kubernetes, as Pulumi projects. Each has its own state and
 stacks, and is deployed on its own:
 
 | Directory | Project | What it is |
 | --- | --- | --- |
 | [`app/`](app) | `journaling-place` | The app. The only one GitHub Actions deploys |
-| [`mongodb/`](mongodb) | `journaling-place-mongodb` | A single-node MongoDB replica set, for a cluster with no database |
+| [`postgres/`](postgres) | `journaling-place-postgres` | The app's Postgres, with nightly backups |
 | [`mailpit/`](mailpit) | `journaling-place-mailpit` | Mailpit, which catches a test deployment's mail |
 | [`namespace/`](namespace) | `journaling-place-namespace` | The namespace the others deploy into, when it isn't `default` |
 
 They share `lib/`, `package.json` and `node_modules`, so run `npm install` once,
 here. No project reads another's state: what the app needs from the others, it
-gets as config (see [A whole environment](#a-whole-environment)). `staging` and
-`production` use only `app`; their databases belong to oci-k3s.
+gets as config (see [A whole environment](#a-whole-environment)).
+
+`mongodb/` is what the app used before Postgres. It stays until the old data is
+deleted (see [Moving to Postgres](#moving-to-postgres)).
 
 ## The app
 
@@ -53,7 +55,7 @@ Outputs: `image`, `versionLabel`, `namespace`, `deploymentName`, `serviceName`,
   this stack: to roll back that far, deploy from that commit.
 
 The image is still built and pushed to Docker Hub by the workflow, not by
-Pulumi. The database is not part of this project: `mongoUri` is a connection
+Pulumi. The database is not part of this project: `databaseUrl` is a connection
 string.
 
 ## Stack configuration
@@ -121,7 +123,7 @@ read it, the job uses:
   `tmshkr` user, not just that environment's stack.
 
 The app's own secrets are not read from GitHub. `TARGET_DOMAIN`,
-`TEST_USER_EMAIL`, `CF_SKIP_TOKEN` and `TEST_MONGO_URI` still are, for the e2e
+`TEST_USER_EMAIL`, `CF_SKIP_TOKEN` and `TEST_DATABASE_URL` still are, for the e2e
 tests.
 
 The job joins the tailnet as `tag:ci` and writes its kubeconfig with
@@ -133,9 +135,8 @@ cluster asked for. The `KUBECONFIG` environment secrets are no longer read.
 To offer another oci-k3s cluster, add its name to the workflow's `cluster`
 options.
 
-`mongoUri` is an in-cluster address, so it must name a database on the chosen
-cluster. Today both environments' databases are on chartreuse
-(`mongodb-chartreuse-green`).
+`databaseUrl` is an in-cluster address, so it must name a database on the chosen
+cluster.
 
 ### Rolling back
 
@@ -167,7 +168,7 @@ it was deployed with, because each commit pins a `pulumi/stacks` commit.
    git diff <tag> origin/main -- pulumi/stacks
    ```
 
-   ⚠️ If a secret was changed in between, such as the password in `mongoUri`, the
+   ⚠️ If a secret was changed in between, such as the password in `databaseUrl`, the
    old config has the old one and the app can't connect. In that case, branch
    from the old commit, pin the current `pulumi/stacks` commit there, and deploy
    that branch in step 3.
@@ -192,104 +193,104 @@ Good to know:
   keeps serving. But the e2e tests run once the new version is live, so it stays
   live if they fail.
 - **The database isn't rolled back.** If you restore a backup of it, see
-  [below](#after-restoring-a-backup-of-the-database). Each start runs
-  `prisma db push` with that version's schema, so a schema change has to work with
-  the previous version too.
-  Local-first sync doesn't fully: see [below](#rolling-back-past-local-first-sync).
-  Entries are encrypted, so the server can't convert them to an older format.
+  [below](#after-restoring-a-backup). Each start runs `prisma migrate deploy`,
+  which leaves alone what a newer version has changed, so a migration has to work
+  with the previous version too. Entries are encrypted, so the server can't convert
+  them to an older format.
+- ⚠️ **A version from before Postgres can't be brought back this way.** It would
+  open the site on the old MongoDB, without anything that was written since. See
+  [Moving to Postgres](#moving-to-postgres).
 - **To turn off follow-up questions**, set `jp:followUpQuestions` to `false` (see
   "Changing a value") and deploy, rather than rolling back the code.
 - **`kubectl rollout undo` is only a stopgap.** It restores the old image, but the
   ConfigMap and Secret keep their new values, so `/api/info` still reports the
   new version, and Pulumi doesn't know about it. Redeploy as above afterwards.
 
-### Deploying local-first sync
+## Backups
 
-For the first version in which the web app keeps entries on the device
-(`apps/web/src/services/sync` exists):
+The `postgres` project's CronJob `postgres-backup` dumps the database every night
+at 9:00 UTC with `pg_dump` and uploads it to S3 as
+`postgres/<stack>/<time>.dump`. S3 encrypts it, and deletes it after 30 days.
+Nothing tells you if one fails, so look now and then:
 
-- **There is nothing to migrate.** The server numbers existing entries when they
-  are first read or written, and a device adds an account's key check once it has
-  every entry.
-- **Server and client go out together**, in one image. Tabs that are already open
-  go on working with the new server until they are reloaded. A new tab can't sync
-  with an old server: what is written in it stays on the device until it reaches a
-  new one.
-- **The password can't be changed in a tab that was open before the deploy.** It
-  says "Password could not be updated. Please try again.", and then can't open the
-  entries. Nothing has changed on the server: after reloading the page, the entries
-  are there, and the password can be changed.
-- **Let no pod with older code run on**, such as in a second Deployment on the
-  same database. While the old pod is being replaced, a password change on it
-  leaves an old key check behind, if the account already has one. The clean-up
-  below repairs that, once the old pod is gone.
-- **The database user needs the `changeStream` privilege**, which `readWrite` on
-  the app's database includes. Without it, devices only see each other's changes
-  when they reconnect.
+```bash
+kubectl get cronjob postgres-backup          # LAST SCHEDULE
+kubectl get jobs | grep postgres-backup      # Complete
+aws s3 ls s3://<bucket>/postgres/<stack>/ | tail -3
+```
 
-### Rolling back past local-first sync
+To make one right away: `kubectl create job --from=cronjob/postgres-backup backup-now`.
 
-The version before it can read everything that the new one has saved, and entries
-that it writes are picked up when you go forward again. Four things don't work
-by themselves:
+### Setting up the bucket
 
-- ⚠️ **A device can miss an edit, and then save over it.** The old version keeps
-  entries on the device, and only asks the server for those with an `updatedAt`
-  since it last did. An edit keeps the time at which it was made, so one that was
-  synced later, such as after a while offline, can be older than that. This only
-  concerns devices that still have those entries, because the new version clears
-  them once it has every entry. To get everything again, the user logs out there
-  and signs in, before editing anything. The old version's "Clear Local Data" does
-  the same, but it's only offered when nothing can be decrypted.
-- **Edits that a device hasn't synced yet** stay on it, encrypted, but the old
-  version doesn't show them. They sync once the new version is back and the same
-  account opens it on that device.
-- ⚠️ **Unset `keyCheck` for every user before going forward again**, once no pod
-  with the new version is left. A password change in the old version replaces the
-  salt but leaves the old check. The right password would then fail it, and
-  only open the journal through a recent entry. An account without entries would
-  refuse it on every new device. Devices that have the key add the check back.
+Once for all environments. The job's user can only add files, so whoever has its key
+can't read or delete a backup.
 
-  ```js
-  db.User.updateMany({}, { $unset: { keyCheck: "" } })
-  ```
+```bash
+aws s3api create-bucket --bucket <bucket> --region <region> \
+  --create-bucket-configuration LocationConstraint=<region>
+aws s3api put-public-access-block --bucket <bucket> --public-access-block-configuration \
+  BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+aws s3api put-bucket-lifecycle-configuration --bucket <bucket> --lifecycle-configuration \
+  '{"Rules":[{"ID":"expire","Status":"Enabled","Filter":{"Prefix":"postgres/"},"Expiration":{"Days":30}}]}'
 
-- **`legacyWritesBlocked`** is set for everyone who has changed their password in
-  the new version. The new server then refuses saves from tabs with the old one,
-  as it can't tell which key they use. Going back to a version from before local-first
-  sync needs nothing, because its server doesn't look at the field. Only a version
-  whose server has `apps/trpc-server/src/sync/userWrite.ts`, but whose web app has
-  no `apps/web/src/services/sync`, can't save for those users until it's unset. None
-  has been deployed to production.
+aws iam create-user --user-name journaling-place-backup
+aws iam put-user-policy --user-name journaling-place-backup --policy-name upload --policy-document \
+  '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"s3:PutObject","Resource":"arn:aws:s3:::<bucket>/postgres/*"}]}'
+aws iam create-access-key --user-name journaling-place-backup
+```
 
-  ```js
-  db.User.updateMany({ legacyWritesBlocked: true }, { $unset: { legacyWritesBlocked: "" } })
-  ```
+The key goes into the `postgres` stack's `backupAccessKeyId` and
+`backupSecretAccessKey`.
 
-  ⚠️ Don't run this while the new version is live. A tab that still has the key from
-  before a password change could then save entries that the new password can't open.
-
-Run these in `mongosh`, on that environment's database.
-
-### After restoring a backup of the database
+### After restoring a backup
 
 Devices remember the number of the last write that they got, in a sequence that
 the server keeps for each user (`User.syncSeq`). A backup has lower numbers. The
 server gives a device everything again if its number is higher than the user's, but
 it can't tell once new writes have passed the device's number, and the device then
-never gets some of the entries. So give every entry a new number, higher than any
-that a device can have. **Before the app runs on the restored database**, run this
-in `mongosh`, on that database, in this order:
+never gets some of the entries. So `scripts/renumber-entries.mjs` gives every entry a
+new number, higher than any that a device can have. ⚠️ **It has to run before the app
+uses the restored database.**
 
-```js
-db.User.updateMany({}, { $inc: { syncSeq: 1000000 } })
-db.Journal.updateMany({}, { $unset: { syncSeq: "" } })
-```
+1. Stop everything that writes, and wait until the app's pod is gone:
 
-The server numbers the entries again when each user's are next read or written, and
-every device then gets all of them. After another restore, add a million more than
-the last time (`2000000`, and so on), because that backup can be from before this
-one.
+   ```bash
+   kubectl patch cronjob jp-<stack>-prompt-of-the-day -p '{"spec":{"suspend":true}}'
+   kubectl scale deployment jp-<stack> --replicas=0
+   ```
+
+2. Put the current database aside, rather than delete it, and restore the backup
+   into a new one:
+
+   ```bash
+   aws s3 cp s3://<bucket>/postgres/<stack>/<time>.dump jp.dump
+   kubectl exec postgres-0 -- psql -U postgres -v ON_ERROR_STOP=1 \
+     -c 'ALTER DATABASE jp RENAME TO jp_before_restore' -c 'CREATE DATABASE jp OWNER jp'
+   kubectl exec -i postgres-0 -- pg_restore -U jp -d jp \
+     --no-owner --exit-on-error --single-transaction < jp.dump
+   ```
+
+3. Give every entry its new number, from the repo root. The address is the stack's
+   `databaseUrl` with `localhost:5434` in place of its host and port:
+
+   ```bash
+   kubectl port-forward postgres-0 5434:5432 &
+   DATABASE_URL=postgresql://jp:<password>@localhost:5434/jp \
+     node scripts/renumber-entries.mjs 1000000
+   ```
+
+   After another restore, raise them by a million more than the last time
+   (`2000000`, and so on), because that backup can be from before this one.
+
+4. Start the app again, open a journal, and then the job:
+
+   ```bash
+   kubectl scale deployment jp-<stack> --replicas=1
+   kubectl patch cronjob jp-<stack>-prompt-of-the-day -p '{"spec":{"suspend":false}}'
+   ```
+
+5. Once nothing in it is needed any more, drop `jp_before_restore`.
 
 What was saved after the backup was made:
 
@@ -300,15 +301,117 @@ What was saved after the backup was made:
   sent again until its text is edited there.
 - **A password that was changed since** is the old one again.
 
-### Moving an environment to another cluster
+## Moving to Postgres
+
+The switch from MongoDB. `scripts/migrate-to-postgres` copies everything once, and
+the site is closed meanwhile. Rehearse it on a copy of production's data, then on
+`staging`, and note how long each step takes.
+
+⚠️ **After step 7 there is no way back:** what is written from then on is only in
+Postgres. Before it, going back means starting the MongoDB version again.
+
+**Before the day:**
+
+- Count the tabs from before local-first sync (`docs/old-clients.md` in the last
+  MongoDB version says how). Such a tab can't connect to the new version, and what is
+  typed in it isn't saved.
+- Deploy the `postgres` stack, with its backups, and check that one arrives.
+- Set `databaseUrl` in the app's stack, and `TEST_DATABASE_URL` in the GitHub
+  environment. Leave `mongoUri` until the end: the MongoDB version needs it.
+- Have two checkouts with `pnpm install` done: this version, and the last MongoDB
+  version (`<old>` below).
+
+**On the day:**
+
+1. **Announce it, and back up MongoDB:**
+
+   ```bash
+   kubectl port-forward svc/<mongodb service> 27017:27017 &
+   export MONGO_URI='mongodb://<user>:<password>@localhost:27017/<database>?authSource=admin&directConnection=true'
+   mongodump --uri "$MONGO_URI" --gzip --archive=before-postgres.gz
+   ```
+
+2. **Close the site.** A rolling update isn't enough: old and new pods would write to
+   different databases. Wait until no pod is left. Tabs that are open go on saving on
+   the device.
+
+   ```bash
+   kubectl patch cronjob jp-<stack>-prompt-of-the-day -p '{"spec":{"suspend":true}}'
+   kubectl scale deployment jp-<stack> --replicas=0
+   kubectl wait --for=delete pod -l app.kubernetes.io/instance=jp-<stack> --timeout=120s
+   ```
+
+3. **Number the last entries.** An entry that code from before local-first sync wrote
+   has no number, or an outdated one, until its user's next sync. In `<old>`:
+
+   ```bash
+   cd apps/trpc-server
+   node --input-type=module -e '
+     const { mongoClient } = await import("common/mongo/client.ts");
+     const { stampJournals } = await import("./src/sync/stamp.ts");
+     const users = await mongoClient.db().collection("User").find().project({ _id: 1 }).toArray();
+     for (const { _id } of users) await stampJournals(mongoClient, String(_id));
+     console.log(`Numbered the entries of ${users.length} users`);
+     await mongoClient.close();
+   '
+   ```
+
+   From here on, MongoDB is only read.
+
+4. **Create the tables, copy and compare.** In this version's checkout:
+
+   ```bash
+   kubectl port-forward postgres-0 5434:5432 &
+   export DATABASE_URL='postgresql://jp:<password>@localhost:5434/jp'
+   pnpm exec prisma migrate deploy
+   pnpm --filter migrate-to-postgres run migrate
+   ```
+
+   It first checks that Postgres will take everything, and names each document that it
+   won't. It copies in one transaction, so if it fails, fix the cause and run it again.
+   **Go on only if it ends with "Everything is in Postgres".** It prints no text, salt,
+   token or address, only ids.
+
+5. **Start the new version where only you can reach it:**
+
+   ```bash
+   pulumi -C app config set --stack <stack> jp:ingressClassName tailscale
+   pulumi -C app config set --stack <stack> jp:domain jp-<stack>.<tailnet>.ts.net
+   pulumi -C app config set --stack <stack> jp:promptOfTheDayEmail false
+   ```
+
+   Then deploy this version as usual, which also scales it up again. (On `staging`,
+   check that it does: Pulumi may report a conflict over `replicas` or `suspend`,
+   which `kubectl` changed. Never settle that by scaling up first, because that would
+   start the old version.)
+   The public address goes on answering with an
+   error, because its Ingress is gone.
+
+6. **Check it.** `kubectl logs` shows no errors, `/api/info` reports the new version,
+   and on the tailnet address your own account opens with its password and has its
+   entries. You have to sign in there, because the session's cookie belongs to the
+   public address. Run the browser tests with the test account.
+
+   To go back instead, undo the three settings, deploy the MongoDB version, and
+   empty Postgres before the next attempt.
+
+7. **Open the site:** undo the three settings of step 5 and deploy again. Then open a browser that was signed in before: it still is, asks for no password,
+   and what was written while the site was closed arrives.
+
+8. **Make a backup right away** (see [Backups](#backups)).
+
+**After 30 days,** once nothing else uses that MongoDB, delete it, its last backup,
+`mongoUri` in the stacks, `pulumi/mongodb` and `scripts/migrate-to-postgres`.
+
+## Moving an environment to another cluster
 
 The stack doesn't record which cluster it is on, so `pulumi up` can't move it:
 it would try to update objects that don't exist on the new cluster. The workflow
 refuses instead, when the stack is deployed and its Deployment isn't on the
 chosen cluster. To move it:
 
-1. Point the stack's `mongoUri` (see "Changing a value") and the environment's
-   `TEST_MONGO_URI` secret at a database the new cluster can reach.
+1. Point the stack's `databaseUrl` (see "Changing a value") and the environment's
+   `TEST_DATABASE_URL` secret at a database the new cluster can reach.
 2. Remove it from the old cluster, which takes the site down until step 3 ends:
 
    ```bash
@@ -342,20 +445,22 @@ How the `pi-k3s` stacks are set up: a test deployment on the Raspberry Pi
 cluster, on the tailnet as `jp-pi`. From `pulumi/`:
 
 ```bash
-for project in namespace mongodb mailpit app; do
+for project in namespace postgres mailpit app; do
   pulumi -C $project stack init pi-k3s
   pulumi -C $project config set-all --stack pi-k3s \
     --plaintext jp:kubeContext=pi-k3s --plaintext jp:namespace=journaling-place
 done
-openssl rand -hex 24 | tr -d '\n' | pulumi -C mongodb config set --stack pi-k3s --secret jp:mongoPassword
-openssl rand -base64 512 | tr -d '\n' | pulumi -C mongodb config set --stack pi-k3s --secret jp:mongoKeyfile
+for key in postgresPassword postgresAppPassword; do
+  openssl rand -hex 24 | tr -d '\n' | pulumi -C postgres config set --stack pi-k3s --secret jp:$key
+done
+pulumi -C postgres config set --stack pi-k3s jp:backups false   # or see "Backups"
 
 pulumi -C namespace up --stack pi-k3s   # first: the others need it
-pulumi -C mongodb up --stack pi-k3s
+pulumi -C postgres up --stack pi-k3s
 pulumi -C mailpit up --stack pi-k3s
 
-pulumi -C mongodb stack output mongoUri --show-secrets --stack pi-k3s   # the app's MONGO_URI
-pulumi -C mailpit stack output emailServer --stack pi-k3s               # the app's EMAIL_SERVER
+pulumi -C postgres stack output databaseUrl --show-secrets --stack pi-k3s   # the app's DATABASE_URL
+pulumi -C mailpit stack output emailServer --stack pi-k3s                   # the app's EMAIL_SERVER
 ```
 
 Then configure the app as above, with these in `app/.env` besides the secrets:
@@ -381,7 +486,7 @@ pulumi -C pulumi/app up --stack pi-k3s
 ```
 
 Mailpit is reachable only from the cluster, because its inbox holds sign-in
-links. (Links for `TEST_USER_EMAIL` go to the `testing` collection instead.)
+links. (Links for `TEST_USER_EMAIL` go to the `TestSignInLink` table instead.)
 
 ```bash
 kubectl -n journaling-place port-forward svc/mailpit 8026:8025
@@ -389,12 +494,13 @@ kubectl -n journaling-place port-forward svc/mailpit 8026:8025
 
 Taking it down:
 
-- `pulumi destroy` in `mongodb` keeps the volume claim `data-mongodb-0`, so a
+- `pulumi destroy` in `postgres` keeps the volume claim `data-postgres-0`, so a
   later `up` with the same config finds its data again.
 - The namespace is protected, because deleting it deletes that volume too. To do
   it anyway, run `pulumi state unprotect --all` in `namespace` first.
-- MongoDB reads `mongoPassword` only when it first creates its data. Changing the
-  key later locks the app and the readiness probe out.
+- Postgres reads its passwords only when it first creates its data. Changing
+  `postgresAppPassword` later locks the app and the backups out, unless it's changed
+  in the database too: `ALTER ROLE jp PASSWORD '…'`.
 
 ## Config keys
 
@@ -403,10 +509,15 @@ apply to every project; the rest are the app's. The others take:
 
 | Project | Key | Required | Default |
 | --- | --- | --- | --- |
-| `mongodb` | `mongoPassword` | yes (secret) | — |
-| `mongodb` | `mongoKeyfile` | yes (secret) | — |
-| `mongodb` | `mongoStorageSize` | no | `5Gi` |
-| `mongodb` | `mongoImage` | no | `mongo:8` |
+| `postgres` | `postgresPassword` | yes (secret) | — (of the superuser, `postgres`) |
+| `postgres` | `postgresAppPassword` | yes (secret) | — (of the app's user, `jp`, who owns the database `jp`) |
+| `postgres` | `postgresStorageSize` | no | `5Gi` |
+| `postgres` | `postgresImage` | no | `postgres:19` |
+| `postgres` | `backups` | no | `true` |
+| `postgres` | `backupBucket`, `backupRegion` | with `backups` | — |
+| `postgres` | `backupAccessKeyId`, `backupSecretAccessKey` | with `backups` (secrets) | — |
+| `postgres` | `backupSchedule` | no | `0 9 * * *` (UTC) |
+| `postgres` | `awsCliImage` | no | a pinned `amazon/aws-cli` |
 | `mailpit` | `mailpitImage` | no | `axllent/mailpit` |
 
 The app's:
@@ -421,14 +532,13 @@ The app's:
 | `ingressClassName` | `INGRESS_CLASS_NAME` | no | `cloudflare-tunnel` | |
 | `betterAuthUrl` | `BETTER_AUTH_URL` | no | `https://<domain>` | |
 | `betterAuthSecret` | `BETTER_AUTH_SECRET` | yes (secret) | — | |
-| `mongoUri` | `MONGO_URI` | yes (secret) | — | MongoDB connection string |
+| `databaseUrl` | `DATABASE_URL` | yes (secret) | — | Postgres connection string. Not to a pooler that shares connections between transactions |
 | `emailFrom` | `EMAIL_FROM` | yes | — | |
 | `emailSecret` | `EMAIL_SECRET` | yes (secret) | — | |
 | `emailServer` | `EMAIL_SERVER` | yes (secret) | — | SMTP connection string |
 | `testUserEmail` | `TEST_USER_EMAIL` | yes | — | |
 | `followUpQuestions` | `USE_WEBLLM` | no | `false` | `true` shows the follow-up question button in the editor. With `set-config.mjs`, use `true`, not the `1` the app itself reads |
 | `promptOfTheDayEmail` | `PROMPT_OF_THE_DAY_EMAIL` | no | `true` | `false` leaves out the CronJob that sends the daily prompt |
-| `prismaQueryEngineLibrary` | `PRISMA_QUERY_ENGINE_LIBRARY` | no | arm64 / OpenSSL 3 engine path | |
 | `kubeconfig` | `KUBECONFIG` | no (secret) | ambient | Kubeconfig contents |
 | `kubeContext` | `KUBE_CONTEXT` | no | current | Context within the kubeconfig |
 | `namespace` | `K8S_NAMESPACE` | no | `default` | Target namespace |
