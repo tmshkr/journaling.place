@@ -36,11 +36,10 @@ copy_build_output() {
 
     print_heading "*" "Copying node_modules"
 
-    # What scripts/start.sh needs: the Prisma CLI and client. pnpm keeps each
-    # package next to its own dependencies in node_modules/.pnpm, linked with
-    # symlinks, so copy those directories into one flat node_modules.
-    cp -RL "$(dirname "$(realpath node_modules/prisma)")"/. build_output/node_modules/
-    cp -RL "$(dirname "$(dirname "$(realpath node_modules/@prisma/client)")")"/. build_output/node_modules/
+    # What scripts/start.sh needs: the Prisma CLI and client, and the code that
+    # `prisma generate` has put beside the client.
+    ./scripts/copy-packages.mjs build_output/node_modules prisma @prisma/client
+    cp -RL "$(dirname "$(dirname "$(realpath node_modules/@prisma/client)")")/.prisma" build_output/node_modules/
     # pm2/ecosystem.config.ts validates the environment with packages/env, which uses Zod.
     cp -RL node_modules/zod build_output/node_modules/
     ln -sfv ../prisma/build/index.js build_output/node_modules/.bin/prisma

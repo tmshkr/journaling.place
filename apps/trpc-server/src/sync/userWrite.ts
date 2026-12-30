@@ -23,7 +23,7 @@ export interface UserTransaction {
  * The key a writer encrypted with: its salt in base64, or, for a client that
  * doesn't send one, the salt the user had when the call was authorized.
  */
-export type WriterKey = { salt: string } | { legacySalt: Buffer | null };
+export type WriterKey = { salt: string } | { legacySalt: Uint8Array | null };
 
 /**
  * Writes to a user's journal in one transaction, if the writer's key is still

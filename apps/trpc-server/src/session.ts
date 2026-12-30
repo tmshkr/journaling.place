@@ -18,7 +18,7 @@ const auth = betterAuth({
 export interface Session {
   userId: string;
   /** The user's salt when the client connected. */
-  salt: Buffer | null;
+  salt: Uint8Array | null;
 }
 
 /** Whose session the cookie belongs to, or null if it isn't a valid one. */
@@ -44,5 +44,5 @@ export async function getSession(cookie?: string): Promise<Session | null> {
  */
 export function hasCurrentSalt(session: Session, user: User) {
   if (!user.salt) return true;
-  return !!session.salt && user.salt.equals(session.salt);
+  return !!session.salt && Buffer.from(user.salt).equals(session.salt);
 }
