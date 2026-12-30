@@ -5,17 +5,20 @@ import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { RouterClient } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/ws";
-import { Binary, type ChangeStream, type MongoClient, ObjectId } from "mongodb";
+import { createId } from "common/ids.ts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { createMongoTest, pushEntry } from "../mongoTest.ts";
+import { createPostgresTest } from "../postgresTest.ts";
+import { pushEntry } from "../pushEntry.ts";
 import { type AppRouter, appRouter } from "../router.ts";
 import { createTestClient } from "../testClient.ts";
+import { createProxy } from "../testProxy.ts";
 import { createSignals, type Signals } from "./signals.ts";
 
-const { mongoClient, prisma, createUser } = createMongoTest();
+const { prisma, url, createUser } = createPostgresTest();
 
-const salt = Buffer.from([1, 2, 3]);
+const salt = new Uint8Array([1, 2, 3]);
+const base64Salt = Buffer.from(salt).toString("base64");
 const cleanUps: (() => unknown)[] = [];
 
 afterEach(async () => {
@@ -23,12 +26,11 @@ afterEach(async () => {
   for (const cleanUp of cleanUps.splice(0).reverse()) await cleanUp();
 });
 
-/**
- * Signals on the test database, or on a client that stands in for it, and the
- * number of listeners they have.
- */
-function testSignals(client: MongoClient = mongoClient) {
-  const signals = createSignals(client);
+/** Signals from the test database, and the number of listeners they have. */
+function testSignals(
+  options: Partial<Parameters<typeof createSignals>[0]> = {},
+) {
+  const signals = createSignals({ url, ...options });
   cleanUps.push(() => signals.close());
   let listeners = 0;
   const counted: Signals = {
@@ -45,29 +47,19 @@ function testSignals(client: MongoClient = mongoClient) {
   return { signals: counted, listeners: () => listeners };
 }
 
-/** The test database's client, with the Change Streams it opens replaced. */
-function watching(replace: (stream: ChangeStream) => ChangeStream) {
-  const collection = mongoClient.db().collection("User");
-  const watch = vi.fn((...args: Parameters<typeof collection.watch>) =>
-    replace(collection.watch(...args)),
-  );
-  const client = {
-    db: () => ({
-      collection: () => ({
-        watch,
-      }),
-    }),
-  } as unknown as MongoClient;
-  return { client, watch };
+/** A proxy before the test database, closed after the test. */
+async function testProxy(
+  options: Omit<Parameters<typeof createProxy>[0], "url"> = {},
+) {
+  const proxy = await createProxy({ url, ...options });
+  cleanUps.push(() => proxy.close());
+  return proxy;
 }
 
 async function account(signals: Signals) {
-  const user = await createUser({ salt: new Binary(salt) });
-  const id = user._id.toString();
-  const client = createTestClient(
-    { userId: id, salt },
-    { prisma, mongoClient, signals },
-  );
+  const user = await createUser({ salt });
+  const { id } = user;
+  const client = createTestClient({ userId: id, salt }, { prisma, signals });
   return {
     id,
     user,
@@ -77,12 +69,17 @@ async function account(signals: Signals) {
 }
 
 /** Calls `sync.changes`, and disconnects after the test. */
-async function changesOf(client: Awaited<ReturnType<typeof account>>["client"]) {
+async function changesOf(
+  client: Awaited<ReturnType<typeof account>>["client"],
+) {
   const stop = new AbortController();
   cleanUps.push(() => stop.abort());
   const events = await client.sync.changes(undefined, { signal: stop.signal });
   return async () => (await events.next()).value;
 }
+
+const silenceErrors = () =>
+  vi.spyOn(console, "error").mockImplementation(() => {});
 
 /** A listener for the user's events, subscribed until the test ends. */
 function listen(signals: Signals, userId: string) {
@@ -94,36 +91,9 @@ function listen(signals: Signals, userId: string) {
 const calledTimes = (listener: ReturnType<typeof vi.fn>, times: number) =>
   vi.waitFor(() => expect(listener).toHaveBeenCalledTimes(times));
 
-/** A client whose Change Streams are fakes that read as `tryNext` says. */
-function fakeStreams(tryNext: (attempt: number, read: number) => unknown) {
-  let attempts = 0;
-  const watch = () => {
-    const attempt = ++attempts;
-    let reads = 0;
-    let open = () => {};
-    return {
-      closed: false,
-      once: (_event: string, listener: () => void) => (open = listener),
-      tryNext: async () => {
-        // As with the driver, a stream that opens does so while first read.
-        const change = tryNext(attempt, ++reads);
-        if (change === "open, then fail") {
-          open();
-          throw new Error("The stream failed");
-        }
-        return change;
-      },
-      close: async () => {},
-    };
-  };
-  return {
-    db: () => ({ collection: () => ({ watch }) }),
-  } as unknown as MongoClient;
-}
-
 describe("createSignals", () => {
   it("stops calling a listener that unsubscribes", async () => {
-    const signals = createSignals(mongoClient);
+    const signals = createSignals({ url });
     cleanUps.push(() => signals.close());
     const { id, write } = await account(signals);
     const gone = vi.fn();
@@ -153,45 +123,43 @@ describe("createSignals", () => {
     await calledTimes(later, 2);
   });
 
-  it("is open once it reads a change, even without a resume token", async () => {
-    const userId = new ObjectId();
-    const change = { documentKey: { _id: userId } };
-    const { signals } = testSignals(
-      fakeStreams((_attempt, read) =>
-        read === 1 ? change : new Promise((resolve) => setImmediate(resolve)),
-      ),
-    );
-
-    const listener = listen(signals, userId.toString());
-
-    // One for the stream being open, and one for the change.
-    await calledTimes(listener, 2);
-  });
-
-  it("waits longer each time a stream opens and fails, until one reads", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
+  it("waits longer each time a connection opens and fails, until a check succeeds", async () => {
+    silenceErrors();
     const delays: number[] = [];
-    const signals = createSignals(
-      fakeStreams((attempt, read) =>
-        // The twelfth stream is read once before it fails.
-        attempt === 12 && read === 1 ? null : "open, then fail",
-      ),
-      async (delay, signal) => {
+    const proxy = await testProxy({
+      // The twelfth connection answers a check before it fails.
+      onReply: ({ attempt, text, connection }) => {
+        const last = attempt === 12 ? "SELECT 1\0" : "LISTEN\0";
+        if (text.includes(last)) connection.cut();
+      },
+    });
+    const { signals } = testSignals({
+      url: proxy.url,
+      checkInterval: 50,
+      wait: async (delay, signal) => {
         delays.push(delay);
         // Holds the thirteenth attempt until the signals are closed.
         if (delays.length === 13) await once(signal, "abort");
       },
-    );
-    cleanUps.push(() => signals.close());
+    });
 
     signals.subscribe("user", () => {});
 
-    await vi.waitFor(() => expect(delays).toHaveLength(13));
+    await vi.waitFor(() => expect(delays).toHaveLength(13), { timeout: 5000 });
     expect(delays).toEqual([
       100, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 30000, 30000,
-      // The stream that was read starts over.
+      // The connection that answered starts over.
       100, 200,
     ]);
+  });
+
+  it("closes while it's connecting", async () => {
+    const proxy = await testProxy({ onConnect: () => new Promise(() => {}) });
+    const signals = createSignals({ url: proxy.url });
+    signals.subscribe("user", () => {});
+    await vi.waitFor(() => expect(proxy.connections).toHaveLength(1));
+
+    await signals.close();
   });
 });
 
@@ -203,25 +171,18 @@ describe("sync.changes", () => {
     await expect((await changesOf(client))()).resolves.toBe("changed");
   });
 
-  it("sends the first event only once the Change Stream is open", async () => {
-    let open!: () => void;
-    const opened = new Promise<void>((resolve) => (open = resolve));
-    const { client: gated } = watching((stream) => {
-      const tryNext = stream.tryNext.bind(stream);
-      stream.tryNext = async () => {
-        await opened;
-        return tryNext();
-      };
-      return stream;
-    });
-    const { signals } = testSignals(gated);
+  it("sends the first event only once it's listening", async () => {
+    let open!: (allow: boolean) => void;
+    const opened = new Promise<boolean>((resolve) => (open = resolve));
+    const proxy = await testProxy({ onConnect: () => opened });
+    const { signals } = testSignals({ url: proxy.url });
     const { id, write } = await account(signals);
 
     const listener = listen(signals, id);
-    // Too early for the stream to deliver it.
+    // Too early to be delivered.
     await write();
     expect(listener).not.toHaveBeenCalled();
-    open();
+    open(true);
 
     await calledTimes(listener, 1);
   });
@@ -248,9 +209,9 @@ describe("sync.changes", () => {
     await calledTimes(listener, 1);
     await calledTimes(otherListener, 1);
     const entry = () => ({
-      id: new ObjectId().toString(),
+      id: createId(),
       contentId: "content",
-      salt: salt.toString("base64"),
+      salt: base64Salt,
       ciphertext: Buffer.from("text").toString("base64"),
       iv: Buffer.alloc(12).toString("base64"),
       status: "ACTIVE" as const,
@@ -264,14 +225,14 @@ describe("sync.changes", () => {
     // The first row is written before the second one is refused.
     await expect(
       client.sync.push({
-        salt: salt.toString("base64"),
+        salt: base64Salt,
         rows: [
           { entry: entry(), base: null },
           { entry: { ...entry(), iv: null }, base: null },
         ],
       }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
-    // The stream delivers in order, so once this write arrives, an event for
+    // Postgres delivers in order, so once this write arrives, an event for
     // the failed one would have too.
     await other.write();
     await calledTimes(otherListener, 2);
@@ -293,7 +254,7 @@ describe("sync.changes", () => {
     await one.write();
     await other.write();
 
-    // The stream delivers in order, so one's write has been handled by now.
+    // Postgres delivers in order, so one's write has been handled by now.
     await calledTimes(otherListener, 2);
     expect(oneListener).toHaveBeenCalledTimes(2);
   });
@@ -330,9 +291,8 @@ describe("sync.changes", () => {
       server.on("connection", (ws) =>
         handler.upgrade(ws, {
           context: {
-            session: Promise.resolve({ userId: user._id.toString(), salt }),
+            session: Promise.resolve({ userId: user.id, salt }),
             prisma,
-            mongoClient,
             signals,
           },
         }),
@@ -377,59 +337,84 @@ describe("sync.changes", () => {
     });
   });
 
-  describe("when the Change Stream fails", () => {
-    const silenceErrors = () =>
-      vi.spyOn(console, "error").mockImplementation(() => {});
-
-    it("opens another, and sends every subscriber an event", async () => {
+  describe("when the connection fails", () => {
+    /** Signals through a proxy, with a listener each for two users. */
+    async function twoListeners({
+      onConnect,
+      ...options
+    }: Partial<Parameters<typeof createSignals>[0]> &
+      Pick<Parameters<typeof createProxy>[0], "onConnect"> = {}) {
       const consoleError = silenceErrors();
-      let reopen!: () => void;
-      const reopened = new Promise<void>((resolve) => (reopen = resolve));
-      const streams: ChangeStream[] = [];
-      const { client, watch } = watching((stream) => {
-        // The next stream opens only once there's a write to miss.
-        if (streams.push(stream) === 2) {
-          const tryNext = stream.tryNext.bind(stream);
-          stream.tryNext = async () => {
-            await reopened;
-            return tryNext();
-          };
-        }
-        return stream;
-      });
-      const { signals } = testSignals(client);
+      const proxy = await testProxy({ onConnect });
+      const { signals } = testSignals({ url: proxy.url, ...options });
       const one = await account(signals);
       const other = await account(signals);
       const oneListener = listen(signals, one.id);
       const otherListener = listen(signals, other.id);
       await calledTimes(oneListener, 1);
       await calledTimes(otherListener, 1);
+      return { consoleError, proxy, one, oneListener, otherListener };
+    }
 
-      await streams[0].close();
-      // No stream is open to deliver this one.
+    it("reconnects when the server ends the connection, and tells every subscriber", async () => {
+      let reopen!: (allow: boolean) => void;
+      const reopened = new Promise<boolean>((resolve) => (reopen = resolve));
+      const { consoleError, proxy, one, oneListener, otherListener } =
+        await twoListeners({
+          // The next connection opens only once there's a write to miss.
+          onConnect: (attempt) => (attempt === 2 ? reopened : true),
+        });
+
+      const ended = await prisma.$queryRaw`
+        SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+        WHERE datname = current_database() AND query LIKE 'LISTEN%'`;
+      expect(ended).toHaveLength(1);
+      await vi.waitFor(() => expect(proxy.connections).toHaveLength(2));
+      // Nothing is listening for this one.
       await one.write();
-      reopen();
+      reopen(true);
 
       await calledTimes(oneListener, 2);
       await calledTimes(otherListener, 2);
-      expect(watch).toHaveBeenCalledTimes(2);
+      expect(proxy.connections).toHaveLength(2);
       expect(consoleError).toHaveBeenCalledTimes(1);
 
       await one.write();
       await calledTimes(oneListener, 3);
     });
 
-    it("still sends a first event if it can't be opened, and keeps trying", async () => {
+    it("notices a connection that hangs without an error, and reconnects", async () => {
+      const { proxy, one, oneListener, otherListener } = await twoListeners({
+        checkInterval: 50,
+        checkTimeout: 300,
+      });
+
+      proxy.connections[0].freeze();
+      await one.write();
+
+      await calledTimes(oneListener, 2);
+      await calledTimes(otherListener, 2);
+      expect(proxy.connections).toHaveLength(2);
+    });
+
+    // An error that nothing listens for would.
+    it("doesn't stop the server when the connection fails while idle", async () => {
+      const uncaught = vi.fn();
+      process.on("uncaughtException", uncaught);
+      cleanUps.push(() => process.off("uncaughtException", uncaught));
+      const { proxy, oneListener } = await twoListeners();
+
+      proxy.connections[0].cut();
+
+      await calledTimes(oneListener, 2);
+      expect(uncaught).not.toHaveBeenCalled();
+    });
+
+    it("still sends a first event if it can't connect, and keeps trying", async () => {
       const consoleError = silenceErrors();
       let allowed = false;
-      const { client, watch } = watching((stream) => {
-        if (!allowed) {
-          stream.tryNext = () =>
-            Promise.reject(new Error("Not authorized on secret-marker"));
-        }
-        return stream;
-      });
-      const { signals } = testSignals(client);
+      const proxy = await testProxy({ onConnect: () => allowed });
+      const { signals } = testSignals({ url: proxy.url });
       const one = await account(signals);
       const later = await account(signals);
 
@@ -438,12 +423,11 @@ describe("sync.changes", () => {
       // Subscribing between two attempts.
       const laterListener = listen(signals, later.id);
       await calledTimes(laterListener, 1);
-      await vi.waitFor(() => expect(watch.mock.calls.length).toBeGreaterThan(2));
+      await vi.waitFor(() =>
+        expect(proxy.connections.length).toBeGreaterThan(2),
+      );
       // Failed attempts don't repeat the first event.
       expect(oneListener).toHaveBeenCalledTimes(1);
-      // Only what kind of error it was is logged.
-      expect(consoleError).toHaveBeenCalled();
-      expect(inspect(consoleError.mock.calls)).not.toContain("secret-marker");
 
       allowed = true;
       await vi.waitFor(
@@ -455,6 +439,23 @@ describe("sync.changes", () => {
       );
       await one.write();
       await calledTimes(oneListener, 3);
+      expect(consoleError).toHaveBeenCalled();
+    });
+
+    // Its message could name a user or a host.
+    it("logs only what kind of error it was", async () => {
+      const consoleError = silenceErrors();
+      const wrong = new URL(url);
+      wrong.username = "secret-marker";
+      const { signals } = testSignals({ url: wrong.href });
+
+      const listener = listen(signals, createId());
+
+      await calledTimes(listener, 1);
+      expect(consoleError).toHaveBeenCalledWith(
+        expect.stringContaining("28P01"),
+      );
+      expect(inspect(consoleError.mock.calls)).not.toContain("secret-marker");
     });
   });
 });

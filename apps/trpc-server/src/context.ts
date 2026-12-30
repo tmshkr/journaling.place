@@ -1,12 +1,11 @@
 import type { PrismaClient } from "common/prisma/generated/client.ts";
-import type { MongoClient } from "mongodb";
 import { prisma } from "common/prisma/client.ts";
-import { mongoClient } from "common/mongo/client.ts";
+import { env } from "@repo/env";
 import { getSession, type Session } from "./session.ts";
 import { createSignals, type Signals } from "./sync/signals.ts";
 
-// One for the process, so that all connections share one Change Stream.
-const signals = createSignals(mongoClient);
+// One for the process, so that all connections share one listener.
+const signals = createSignals({ url: () => env.DATABASE_URL });
 
 export interface Context {
   /**
@@ -15,7 +14,6 @@ export interface Context {
    */
   session: Promise<Session | null>;
   prisma: PrismaClient;
-  mongoClient: MongoClient;
   /** Tells when a user's entries change. */
   signals: Signals;
 }
@@ -26,5 +24,5 @@ export function createContext(cookie?: string): Context {
   // Each call handles a failed lookup itself. Without this, one that fails on
   // a connection with no calls would stop the server.
   session.catch(() => {});
-  return { session, prisma, mongoClient, signals };
+  return { session, prisma, signals };
 }

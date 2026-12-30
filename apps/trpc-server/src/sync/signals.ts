@@ -1,15 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type {
-  ChangeStream,
-  ChangeStreamUpdateDocument,
-  MongoClient,
-} from "mongodb";
-import type { UserDocument } from "./documents.ts";
+import { Client } from "pg";
+import { ENTRIES_CHANGED } from "./userWrite.ts";
 
 export interface Signals {
   /**
    * Calls `listener` when the user's entries may have changed: once changes are
-   * being watched for, or the attempt to watch has failed, and again after each
+   * being listened for, or the attempt to has failed, and again after each
    * change. A call carries nothing, and only means that the listener should
    * pull from its own checkpoint. Returns a function that unsubscribes.
    */
@@ -26,19 +22,34 @@ const FIRST_DELAY_MS = 100;
 const MAX_DELAY_MS = 30_000;
 
 /**
- * Watches every user's `syncSeq` with one Change Stream. `wait` is replaced in
- * tests.
+ * Listens for every user's changes with one connection to Postgres, outside of
+ * Prisma's pool. It connects with the first subscription, and again whenever the
+ * connection is lost.
+ *
+ * @param options.url - Has to lead to Postgres itself, or to a pooler that keeps
+ *   sessions: one that shares connections between transactions loses `LISTEN`.
+ * @param options.checkInterval - In ms, how often to check the connection, which
+ *   can be lost without an error.
+ * @param options.checkTimeout - In ms, how long the server may take to answer.
+ * @param options.wait - Between two attempts to connect. Replaced in tests.
  */
-export function createSignals(
-  mongoClient: MongoClient,
-  wait: Wait = (delay, signal) => sleep(delay, undefined, { signal }),
-): Signals {
+export function createSignals({
+  url,
+  checkInterval = 30_000,
+  checkTimeout = 10_000,
+  wait = (delay, signal) => sleep(delay, undefined, { signal }),
+}: {
+  url: string | (() => string);
+  checkInterval?: number;
+  checkTimeout?: number;
+  wait?: Wait;
+}): Signals {
   // By user id.
   const subscribers = new Map<string, Set<Listener>>();
   const closing = new AbortController();
-  let stream: ChangeStream<UserDocument> | undefined;
   let state: "opening" | "listening" | "broken" = "opening";
   let watching: Promise<void> | undefined;
+  let delay = FIRST_DELAY_MS;
 
   function sendToAll() {
     for (const ofUser of subscribers.values()) {
@@ -46,64 +57,66 @@ export function createSignals(
     }
   }
 
-  function deliver(change: ChangeStreamUpdateDocument<UserDocument>) {
-    subscribers
-      .get(change.documentKey._id.toString())
-      ?.forEach((listener) => listener());
-  }
-
-  /** Keeps a Change Stream open until `close`. Never rejects. */
+  /** Stays connected until `close`. Never rejects. */
   async function watch() {
-    let delay = FIRST_DELAY_MS;
     while (!closing.signal.aborted) {
       try {
-        stream = mongoClient
-          .db()
-          .collection<UserDocument>("User")
-          .watch([
-            {
-              $match: {
-                operationType: "update",
-                "updateDescription.updatedFields.syncSeq": { $exists: true },
-              },
-            },
-          ]);
-
-        let open = false;
-        const opened = () => {
-          if (open) return;
-          open = true;
-          state = "listening";
-          // Changes made while no stream was open were missed.
-          sendToAll();
-        };
-        // The server gives a stream its first resume token as it opens it,
-        // and every change after that is delivered. It doesn't if the stream
-        // has changes right away, so reading one counts too.
-        stream.once("resumeTokenChanged", opened);
-
-        // Reading is what opens the stream.
-        while (!closing.signal.aborted) {
-          const change = await stream.tryNext();
-          if (change) {
-            opened();
-            deliver(change as ChangeStreamUpdateDocument<UserDocument>);
-          }
-          // A closed stream returns null without waiting.
-          if (stream.closed) throw new Error("The Change Stream was closed");
-          // Only now, because a stream can open and then fail every time.
-          delay = FIRST_DELAY_MS;
-        }
+        await listenUntilItFails();
       } catch (error) {
         if (closing.signal.aborted) return;
         logFailure(error);
-        // Those who are waiting for it to open hear from it anyway.
+        // Those who are waiting for the connection hear from it anyway.
         if (state === "opening") sendToAll();
         state = "broken";
-        await stream?.close().catch(() => {});
         await wait(delay, closing.signal).catch(() => {});
         delay = Math.min(delay * 2, MAX_DELAY_MS);
       }
+    }
+  }
+
+  /** Always rejects in the end, also when it's closed. */
+  async function listenUntilItFails() {
+    const client = new Client({
+      connectionString: typeof url === "string" ? url : url(),
+      connectionTimeoutMillis: checkTimeout,
+      query_timeout: checkTimeout,
+    });
+    // Stops what this connection still waits for once it's done with.
+    const done = new AbortController();
+    const lost = new Promise<never>((_, reject) => {
+      // The client reports a lost connection only here, and without a listener
+      // that would stop the server.
+      client.on("error", reject);
+      client.on("end", () => reject(new Error("The connection has ended")));
+      closing.signal.addEventListener("abort", reject, { signal: done.signal });
+    });
+    lost.catch(() => {});
+    const unlessLost = <T>(step: Promise<T>) => Promise.race([step, lost]);
+
+    client.on("notification", ({ payload }) => {
+      delay = FIRST_DELAY_MS;
+      subscribers.get(payload ?? "")?.forEach((listener) => listener());
+    });
+
+    try {
+      await unlessLost(client.connect());
+      await unlessLost(client.query(`LISTEN ${ENTRIES_CHANGED}`));
+      state = "listening";
+      // Changes made while nothing was listening were missed.
+      sendToAll();
+
+      while (true) {
+        await unlessLost(
+          sleep(checkInterval, undefined, { signal: done.signal }),
+        );
+        await unlessLost(client.query("SELECT 1"));
+        // Only now, because a connection can open and then fail every time.
+        delay = FIRST_DELAY_MS;
+      }
+    } finally {
+      done.abort();
+      // Not awaited: a connection that hangs may never end.
+      client.end().catch(() => {});
     }
   }
 
@@ -113,7 +126,7 @@ export function createSignals(
       subscribers.set(userId, ofUser.add(listener));
 
       watching ??= watch();
-      // While the first stream is opening, `watch` makes this call.
+      // While the first connection is opening, `watch` makes this call.
       if (state !== "opening") listener();
 
       return () => {
@@ -127,16 +140,13 @@ export function createSignals(
 
     async close() {
       closing.abort();
-      await stream?.close().catch(() => {});
       await watching;
     },
   };
 }
 
-// Only what kind of error it is: a message could name a document.
+// Only what kind of error it is: a message could name a user or a host.
 function logFailure(error: unknown) {
-  const { codeName, name } = error as { codeName?: string; name?: string };
-  console.error(
-    `The Change Stream failed (${codeName ?? name}), trying again`,
-  );
+  const { code, name } = error as { code?: string; name?: string };
+  console.error(`Listening for changes failed (${code ?? name}), trying again`);
 }
