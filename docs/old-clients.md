@@ -2,11 +2,19 @@
 
 A tab that was opened before the web app kept entries on the device goes on working until it's reloaded. It calls the `journal` and `user` procedures, over `/trpc` or, if it's from after the move to oRPC, over `/orpc`. This lists what is only there for such tabs, and for a rollback to that code, and the order to remove it in.
 
-**Start once no such tab is left and no rollback to before `keyCheck` is planned.** Nothing counts them yet: the server doesn't log connections. A tab that is refused shows an error until it's reloaded, and what is typed in it isn't saved, so rather wait too long.
+**Start once no such tab is left and no rollback to before `keyCheck` is planned.** The server logs one line for each connection of such a tab, without saying whose it is: `Old client: /trpc`, or `Old client: ` and the procedure that it called over `/orpc`. Count them in the log of the app's pods, which ends with the pod:
+
+```sh
+kubectl logs --namespace <namespace> --selector app.kubernetes.io/instance=jp-<stack> --tail=-1 | grep -c "Old client:"
+```
+
+A tab that reconnects is counted again, and one that is open but does nothing over `/orpc` isn't counted, so look at more than a few days. A tab that is refused shows an error until it's reloaded, and what is typed in it isn't saved, so rather wait too long.
 
 **A tab from before local-first sync can't change the password any more.** `user.updatePassword` refuses it and changes nothing, because such a change could write an older text over a newer one, and another old tab could go on saving with the old key. The tab says "Password could not be updated. Please try again.", which doesn't help: the server's own message, to reload the page, is only in the browser's console. The old password stays valid. Until it's reloaded, the tab also shows the entries it opens as "couldn't be decrypted", and read-only, because it has already encrypted its copies with the new password. Nothing is wrong with them on the server. Setting the first password of a new account still works.
 
 ## The order
+
+The move to Postgres is planned to do steps 1 to 3 in one go: it stops all writes, numbers every entry and copies them, and the new server starts without this code. The steps below are for doing it without that move.
 
 ⚠️ Steps 1 to 3 are separate deployments. An entry without a number is never pulled, so if the numbering goes too early, entries written by old clients disappear from the app.
 

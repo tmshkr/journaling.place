@@ -49,10 +49,15 @@ let server: Server;
 let url: string;
 let user: User;
 let consoleError: ReturnType<typeof vi.spyOn>;
+let consoleLog: ReturnType<typeof vi.spyOn>;
 const closeClients: (() => void)[] = [];
 
 beforeEach(async () => {
   consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  consoleLog = vi
+    .spyOn(console, "log")
+    .mockReset()
+    .mockImplementation(() => {});
   prismaMock.journal.findMany.mockResolvedValue([]);
   user = await prismaMock.user.create({
     data: { email: "test@journaling.place" },
@@ -170,6 +175,36 @@ describe("/orpc", () => {
     await client.journal.getTestJournals();
     expect(getSession).toHaveBeenCalledTimes(1);
   });
+
+  it("notes an old client once per connection", async () => {
+    const client = connect();
+    await client.journal.getJournals({ ts: 0 });
+    await client.journal.getJournals({ ts: 0 });
+    expect(consoleLog.mock.calls).toEqual([
+      ["Old client: journal.getJournals"],
+    ]);
+
+    await connect().journal.getJournals({ ts: 0 });
+    expect(consoleLog).toHaveBeenCalledTimes(2);
+  });
+
+  it("notes an old client that is refused", async () => {
+    vi.mocked(getSession).mockResolvedValue(null);
+    await expect(
+      connect().journal.getJournals({ ts: 0 }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(consoleLog).toHaveBeenCalledTimes(1);
+  });
+
+  // They call these too, so neither tells an old client from a current one.
+  it("doesn't note what current clients call", async () => {
+    const client = connect();
+    await client.journal.getTestJournals();
+    // Refused, which is noted no more than if it was carried out.
+    await client.user.setSalt({} as any).catch(() => {});
+    await client.sync.pull({} as any).catch(() => {});
+    expect(consoleLog).not.toHaveBeenCalled();
+  });
 });
 
 describe("/trpc", () => {
@@ -224,6 +259,13 @@ describe("/trpc", () => {
       { timeout: 4000, interval: 100 }
     );
     expect(getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("notes an old client once per connection", async () => {
+    const client = connect();
+    await client.journal.getJournals.query({ ts: 0 });
+    await client.journal.getJournals.query({ ts: 0 });
+    expect(consoleLog.mock.calls).toEqual([["Old client: /trpc"]]);
   });
 
   it("rejects an old client that isn't signed in", async () => {

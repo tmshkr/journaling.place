@@ -5,6 +5,7 @@ import { applyWSSHandler } from "@trpc/server/adapters/ws";
 import { WebSocketServer } from "ws";
 import { createContext } from "./context.ts";
 import { legacyRouter } from "./legacyTrpc.ts";
+import { isOldProcedure, noteOldClient } from "./oldClients.ts";
 import { appRouter } from "./router.ts";
 
 /** The API, over WebSockets at /orpc, and at /trpc for old clients. */
@@ -34,6 +35,14 @@ export function createServer(): Server {
 function createOrpcServer() {
   const handler = new RPCHandler(appRouter, {
     interceptors: [onError(logError)],
+    clientInterceptors: [
+      ({ context, path, next }) => {
+        const procedure = path.join(".");
+        // Each connection has one context.
+        if (isOldProcedure(procedure)) noteOldClient(context, procedure);
+        return next();
+      },
+    ],
   });
   const server = new WebSocketServer({ noServer: true });
   server.on("connection", (ws, req) => {
@@ -61,6 +70,7 @@ function logError(error: unknown) {
 
 function createLegacyServer() {
   const server = new WebSocketServer({ noServer: true });
+  server.on("connection", (ws) => noteOldClient(ws, "/trpc"));
   applyWSSHandler({
     // tRPC has the CommonJS types of the same class.
     wss: server as any,
