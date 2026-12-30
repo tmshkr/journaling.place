@@ -10,7 +10,6 @@ import { z } from "zod";
 import { sessionProcedure } from "../index.ts";
 import { decidePush } from "./decidePush.ts";
 import type { JournalDocument, PromptDocument } from "./documents.ts";
-import { stamped } from "./numbering.ts";
 import { toSyncEntries } from "./toSyncEntries.ts";
 import { userWrite, type UserTransaction } from "./userWrite.ts";
 
@@ -60,7 +59,7 @@ export const push = sessionProcedure
     const conflicts = await userWrite(
       mongoClient,
       user.id,
-      { salt },
+      salt,
       async (tx) => {
         const conflicting: JournalDocument[] = [];
         for (const row of rows) {
@@ -136,7 +135,7 @@ async function insertEntry(
       : null;
 
   await journals.insertOne(
-    stamped({
+    {
       _id: new ObjectId(entry.id),
       authorId: user._id,
       ...(prompt && { promptId: prompt._id }),
@@ -148,7 +147,7 @@ async function insertEntry(
       version: 1,
       syncSeq: nextSeq(),
       contentId: entry.contentId,
-    }),
+    },
     { session },
   );
 }
@@ -176,8 +175,8 @@ async function updateEntry(
   let update;
   if (entry.status === "DELETED") {
     update = {
-      $set: stamped({ ...fields, ...(trashedAt && { trashedAt }) }),
-      $unset: { ciphertext: "", iv: "", stampedIv: "", promptId: "" } as const,
+      $set: { ...fields, ...(trashedAt && { trashedAt }) },
+      $unset: { ciphertext: "", iv: "", promptId: "" } as const,
     };
   } else {
     // The same contentId means the same text, so a change of status can't
@@ -186,13 +185,10 @@ async function updateEntry(
     update =
       entry.status === "TRASHED"
         ? {
-            $set: stamped(
-              { ...fields, ...text, trashedAt: trashedAt ?? updatedAt },
-              current,
-            ),
+            $set: { ...fields, ...text, trashedAt: trashedAt ?? updatedAt },
           }
         : {
-            $set: stamped({ ...fields, ...text }, current),
+            $set: { ...fields, ...text },
             $unset: { trashedAt: "" } as const,
           };
   }

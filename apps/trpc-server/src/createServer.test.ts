@@ -4,9 +4,7 @@ import { inspect } from "node:util";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { RouterClient } from "@orpc/server";
-import { JournalStatus, type User } from "@prisma/client";
-import { ObjectId } from "mongodb";
-import { createTRPCProxyClient, createWSClient, wsLink } from "@trpc/client";
+import type { User } from "@prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import "common/mongo/mock.ts";
@@ -29,20 +27,6 @@ vi.mock("./sync/signals.ts", () => ({
       return unsubscribe;
     },
   }),
-}));
-
-// These tests are about the connection, so writes go to a fake transaction in
-// which every entry is active. The writers have their own tests with MongoDB.
-vi.mock("./sync/userWrite.ts", () => ({
-  userWrite: async (_client, _userId, _key, write) =>
-    write({
-      user: { _id: new ObjectId() },
-      journals: {
-        insertOne: async () => {},
-        findOne: async () => ({ status: "ACTIVE" }),
-      },
-      nextSeq: () => 1,
-    }),
 }));
 
 let server: Server;
@@ -70,11 +54,6 @@ afterEach(() => {
   closeClients.splice(0).forEach((close) => close());
   server.close();
 });
-
-const activeEntry = () =>
-  prismaMock.journal.create({
-    data: { authorId: user.id, status: JournalStatus.ACTIVE },
-  });
 
 const closed = (websocket: WebSocket) =>
   new Promise<number>((resolve) => websocket.on("close", resolve));
@@ -138,7 +117,7 @@ describe("/orpc", () => {
 
   it("rejects invalid input", async () => {
     await expect(
-      connect().journal.updateJournal({ id: 5 } as any)
+      connect().user.setSalt({ salt: 5 } as any)
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
@@ -172,70 +151,12 @@ describe("/orpc", () => {
   });
 });
 
-describe("/trpc", () => {
-  // Not typed: the old client had the types of a router that is gone.
-  function connect(): any {
-    const client = createWSClient({
-      url: `${url}/trpc`,
-      WebSocket: WebSocket as any,
-    });
-    closeClients.push(() => client.close());
-    return createTRPCProxyClient<any>({ links: [wsLink({ client })] });
-  }
-
-  it("saves an old client's entry", async () => {
-    const created = await connect().journal.createJournal.mutate({
-      ciphertext: Buffer.from("text"),
-      iv: Buffer.from("iv"),
-    });
-    expect(created).toEqual({ id: expect.any(String) });
-  });
-
-  it("sends an old client its entries", async () => {
-    const entry = await activeEntry();
-    prismaMock.journal.findMany.mockResolvedValue([
-      { ...entry, ciphertext: Buffer.from([1, 2]) },
-    ]);
-    const { journals } = await connect().journal.getJournals.query({ ts: 0 });
-    expect(journals).toMatchObject([
-      {
-        id: entry.id,
-        ciphertext: { type: "Buffer", data: [1, 2] },
-        createdAt: entry.createdAt.toISOString(),
-      },
-    ]);
-  });
-
-  it("gives an old client the same errors", async () => {
-    const { id } = await activeEntry();
-    await expect(
-      connect().journal.updateJournalStatus.mutate({ id, status: "DELETED" })
-    ).rejects.toMatchObject({
-      message: "Cannot delete active journal",
-      data: { code: "BAD_REQUEST" },
-    });
-  });
-
-  it("lets an old client recover if the session can't be loaded at first", async () => {
-    vi.mocked(getSession).mockRejectedValueOnce(new Error("database is down"));
-    const client = connect();
-    await vi.waitFor(
-      () => client.journal.getTestJournals.query(),
-      { timeout: 4000, interval: 100 }
-    );
-    expect(getSession).toHaveBeenCalledTimes(2);
-  });
-
-  it("rejects an old client that isn't signed in", async () => {
-    vi.mocked(getSession).mockResolvedValue(null);
-    await expect(
-      connect().journal.getJournals.query({ ts: 0 })
-    ).rejects.toMatchObject({ data: { code: "UNAUTHORIZED" } });
-  });
-});
-
-it("refuses other paths", async () => {
-  const websocket = new WebSocket(`${url}/other`);
+it.each([
+  // Which tabs from before the move to oRPC still try.
+  "/trpc",
+  "/other",
+])("refuses a connection to %s", async (path) => {
+  const websocket = new WebSocket(`${url}${path}`);
   await expect(
     new Promise((resolve, reject) => {
       websocket.on("open", resolve);

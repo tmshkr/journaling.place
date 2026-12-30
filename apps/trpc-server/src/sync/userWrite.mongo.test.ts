@@ -2,22 +2,12 @@ import { ORPCError } from "@orpc/server";
 import { Binary, ObjectId } from "mongodb";
 import { describe, expect, it, vi } from "vitest";
 import { createMongoTest } from "../mongoTest.ts";
-import type { JournalDocument } from "./documents.ts";
-import { stamped } from "./numbering.ts";
-import { stampJournals } from "./stamp.ts";
 import { userWrite, type UserTransaction } from "./userWrite.ts";
 
-const {
-  mongoClient,
-  users,
-  journals,
-  createUser,
-  insertJournal,
-  createClient,
-} = createMongoTest();
+const { mongoClient, users, journals, createUser } = createMongoTest();
 
 const salt = Buffer.from([1, 2, 3]);
-const key = { salt: salt.toString("base64") };
+const key = salt.toString("base64");
 const createSaltedUser = () => createUser({ salt: new Binary(salt) });
 
 async function insertOne({
@@ -27,14 +17,14 @@ async function insertOne({
   nextSeq,
 }: UserTransaction) {
   await journals.insertOne(
-    stamped({
+    {
       _id: new ObjectId(),
       authorId: user._id,
-      status: "ACTIVE" as const,
+      status: "ACTIVE",
       createdAt: new Date(),
       updatedAt: new Date(),
       syncSeq: nextSeq(),
-    }),
+    },
     { session },
   );
 }
@@ -117,51 +107,6 @@ describe("userWrite", () => {
     expect(await syncSeqOf(user._id)).toBeUndefined();
   });
 
-  it.each([
-    ["changed", salt, new Binary(Buffer.from([9]))],
-    ["was set", null, new Binary(salt)],
-    ["was removed", salt, undefined],
-  ])(
-    "refuses a legacy writer if the salt %s since it was authorized",
-    async (_, legacySalt, current) => {
-      const user = await createUser(current ? { salt: current } : {});
-
-      await expect(
-        userWrite(mongoClient, user._id.toString(), { legacySalt }, insertOne),
-      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-      expect(await numbers(user._id)).toEqual([]);
-    },
-  );
-
-  it("lets a legacy writer through when there is no salt on either side", async () => {
-    const user = await createUser();
-
-    await userWrite(
-      mongoClient,
-      user._id.toString(),
-      { legacySalt: null },
-      insertOne,
-    );
-
-    expect(await numbers(user._id)).toEqual([1]);
-  });
-
-  it("lets a legacy writer through until legacyWritesBlocked is set", async () => {
-    const user = await createSaltedUser();
-    const userId = user._id.toString();
-
-    await userWrite(mongoClient, userId, { legacySalt: salt }, insertOne);
-    await users.updateOne(
-      { _id: user._id },
-      { $set: { legacyWritesBlocked: true } },
-    );
-
-    await expect(
-      userWrite(mongoClient, userId, { legacySalt: salt }, insertOne),
-    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    expect(await numbers(user._id)).toEqual([1]);
-  });
-
   it("writes nothing when the callback throws", async () => {
     const user = await createSaltedUser();
 
@@ -174,52 +119,5 @@ describe("userWrite", () => {
 
     expect(await numbers(user._id)).toEqual([]);
     expect(await syncSeqOf(user._id)).toBeUndefined();
-  });
-});
-
-// Every write numbers these first, so that it can't write over a change that
-// no device has been told about.
-describe("an entry that older code changed", () => {
-  const newText = () => ({
-    ciphertext: new Binary(Buffer.from("older code")),
-    iv: new Binary(Buffer.from("another iv")),
-  });
-
-  /** A numbered entry, then written to as older code would. */
-  async function changedEntry(change: Partial<JournalDocument>) {
-    const user = await createSaltedUser();
-    const { _id } = await insertJournal(user._id);
-    await stampJournals(mongoClient, user._id.toString());
-    const find = async () => (await journals.findOne({ _id }))!;
-    const numbered = await find();
-    await journals.updateOne({ _id }, { $set: change });
-    return { client: createClient(user), id: _id.toString(), numbered, find };
-  }
-
-  it("gets a new contentId when its status is then updated", async () => {
-    const { client, id, numbered, find } = await changedEntry(newText());
-
-    await client.journal.updateJournalStatus({ id, status: "TRASHED" });
-
-    const entry = await find();
-    expect(entry.contentId).not.toBe(numbered.contentId);
-    // Once for the older change, once for this one.
-    expect(entry.version).toBe(numbered.version! + 2);
-  });
-
-  it("gets a trashedAt when its text is then updated", async () => {
-    const updatedAt = new Date(2026, 0, 2);
-    const { client, id, find } = await changedEntry({
-      status: "TRASHED",
-      updatedAt,
-    });
-
-    await client.journal.updateJournal({
-      id,
-      ciphertext: Buffer.from("text").toJSON(),
-      iv: Buffer.from("iv").toJSON(),
-    });
-
-    expect((await find()).trashedAt).toEqual(updatedAt);
   });
 });

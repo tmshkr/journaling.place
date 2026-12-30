@@ -89,15 +89,12 @@ describe("sync.push", () => {
       authorId: user._id,
       ciphertext: new Binary(Buffer.from("text")),
       iv: new Binary(Buffer.alloc(12, 1)),
-      stampedIv: new Binary(Buffer.alloc(12, 1)),
       status: "ACTIVE",
-      stampedStatus: "ACTIVE",
       createdAt: new Date(entry.createdAt),
       updatedAt: new Date(entry.updatedAt),
       version: 1,
       syncSeq: 1,
       contentId: "first",
-      writtenAt: expect.any(Date),
     });
   });
 
@@ -162,7 +159,6 @@ describe("sync.push", () => {
     expect(await find(entry.id)).toMatchObject({
       contentId: "second",
       ciphertext: new Binary(Buffer.from("new text")),
-      stampedIv: new Binary(Buffer.alloc(12, 2)),
       promptId: new ObjectId(promptId),
       createdAt: new Date(entry.createdAt),
       updatedAt: new Date("2026-01-05T00:00:00.000Z"),
@@ -188,7 +184,6 @@ describe("sync.push", () => {
 
     expect(whileTrashed).toMatchObject({
       status: "TRASHED",
-      stampedStatus: "TRASHED",
       trashedAt: new Date("2026-01-03T00:00:00.000Z"),
     });
     const restored = await find(entry.id);
@@ -266,11 +261,10 @@ describe("sync.push", () => {
     const deleted = await find(entry.id);
     expect(deleted).toMatchObject({
       status: "DELETED",
-      stampedStatus: "DELETED",
       trashedAt: new Date(deletion.trashedAt),
       version: 3,
     });
-    for (const field of ["ciphertext", "iv", "stampedIv", "promptId"]) {
+    for (const field of ["ciphertext", "iv", "promptId"]) {
       expect(deleted).not.toHaveProperty(field);
     }
   });
@@ -364,7 +358,6 @@ describe("sync.push", () => {
         status: "TRASHED",
         ciphertext: before.ciphertext,
         iv: before.iv,
-        stampedIv: before.iv,
       });
     },
   );

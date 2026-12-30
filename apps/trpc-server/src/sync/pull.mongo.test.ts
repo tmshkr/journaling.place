@@ -1,7 +1,7 @@
 import { syncEntrySchema } from "common/sync/schemas.ts";
 import { Binary, Collection, FindCursor, ObjectId } from "mongodb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createMongoTest } from "../mongoTest.ts";
+import { createMongoTest, pushEntry } from "../mongoTest.ts";
 
 const {
   mongoClient,
@@ -48,10 +48,7 @@ function betweenReads(write: () => Promise<unknown>) {
     ...args: any[]
   ) {
     const read = findOne.apply(this, args as Parameters<typeof findOne>);
-    // Only the user, because stampJournals looks for an entry this way first.
-    return this.collectionName === "User"
-      ? after(this.collectionName, read)
-      : read;
+    return after(this.collectionName, read);
   });
   const { toArray } = FindCursor.prototype;
   vi.spyOn(FindCursor.prototype, "toArray").mockImplementation(function (
@@ -69,7 +66,7 @@ describe("sync.pull", () => {
   it("returns 50 entries with equal updatedAt in three pages, each exactly once", async () => {
     const { user, pull } = await account();
     const updatedAt = new Date(2026, 0, 1);
-    const entries = Array.from({ length: 50 }, () => ({
+    const entries = Array.from({ length: 50 }, (_, i) => ({
       _id: new ObjectId(),
       authorId: user._id,
       ciphertext: new Binary(Buffer.from("text")),
@@ -77,8 +74,12 @@ describe("sync.pull", () => {
       status: "ACTIVE" as const,
       createdAt: updatedAt,
       updatedAt,
+      version: 1,
+      syncSeq: i + 1,
+      contentId: "content",
     }));
     await journals.insertMany(entries);
+    await users.updateOne({ _id: user._id }, { $set: { syncSeq: 50 } });
 
     const first = await pull();
     const second = await pull(first.checkpoint);
@@ -102,14 +103,11 @@ describe("sync.pull", () => {
     await Promise.all([1, 2, 3].map(() => insertJournal(user._id)));
     const first = await pull(0, 2);
 
-    const written = await client.journal.createJournal({
-      ciphertext: Buffer.from("text").toJSON(),
-      iv: Buffer.from("iv").toJSON(),
-    });
+    const written = await pushEntry(client, salt);
     const second = await pull(first.checkpoint);
 
     expect(first.checkpoint).toBe(2);
-    expect(ids(second.entries)).toContain(written.id);
+    expect(ids(second.entries)).toContain(written);
     expect(second.entries).toHaveLength(2);
     expect(second.checkpoint).toBe(await syncSeqOf(user._id));
   });
@@ -118,15 +116,9 @@ describe("sync.pull", () => {
   it("reads the user and the entries as they were at one moment", async () => {
     const { user, client, pull } = await account();
     const before = await insertJournal(user._id);
-    // Numbered now, or the write below would run while pull's numbering holds
-    // the user, and wait for it forever.
-    await pull();
     let written = "";
     betweenReads(async () => {
-      ({ id: written } = await client.journal.createJournal({
-        ciphertext: Buffer.from("text").toJSON(),
-        iv: Buffer.from("iv").toJSON(),
-      }));
+      written = await pushEntry(client, salt);
     });
 
     const page = await pull();
@@ -218,22 +210,6 @@ describe("sync.pull", () => {
     ]);
   });
 
-  it("numbers entries that older code wrote, then returns them", async () => {
-    const { user, pull } = await account();
-    const entry = await insertJournal(user._id);
-    const first = await pull();
-
-    const iv = new Binary(Buffer.alloc(12, 1));
-    await journals.updateOne({ _id: entry._id }, { $set: { iv } });
-    const second = await pull(first.checkpoint);
-
-    expect(ids(first.entries)).toEqual([entry._id.toString()]);
-    expect(second.entries).toMatchObject([
-      { id: entry._id.toString(), iv: Buffer.alloc(12, 1).toString("base64") },
-    ]);
-    expect(second.entries[0].contentId).not.toBe(first.entries[0].contentId);
-  });
-
   it("starts over for a checkpoint from before the database was restored", async () => {
     const { user, pull } = await account();
     const entries = await Promise.all(
@@ -251,25 +227,6 @@ describe("sync.pull", () => {
     );
     // One that is up to date still gets nothing.
     expect((await pull(checkpoint)).entries).toEqual([]);
-  });
-
-  // The commands in "After restoring a backup" in pulumi/README.md.
-  it("returns every entry once the numbers were raised after a restore", async () => {
-    const { user, pull } = await account();
-    await Promise.all([1, 2].map(() => insertJournal(user._id)));
-    const before = await pull();
-    // What a device had pulled that saw more writes than the backup has.
-    const checkpoint = before.checkpoint + 500;
-
-    await users.updateMany({}, { $inc: { syncSeq: 1_000_000 } });
-    await journals.updateMany({}, { $unset: { syncSeq: "" } });
-
-    const { entries } = await pull(checkpoint);
-    const contentIds = (page: typeof before) =>
-      page.entries.map(({ id, contentId }) => `${id}:${contentId}`).sort();
-    // The texts are the same, so no edit made offline conflicts with them.
-    expect(contentIds({ ...before, entries })).toEqual(contentIds(before));
-    expect(await syncSeqOf(user._id)).toBeGreaterThan(1_000_000);
   });
 
   it("never returns another user's entries", async () => {

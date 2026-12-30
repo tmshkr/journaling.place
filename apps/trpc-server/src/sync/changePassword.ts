@@ -4,7 +4,6 @@ import { changePasswordSchema } from "common/sync/schemas.ts";
 import { Binary, ObjectId } from "mongodb";
 import { sessionProcedure } from "../index.ts";
 import { toKeyCheckDocument } from "./keyCheck.ts";
-import { stamped } from "./numbering.ts";
 import { userWrite } from "./userWrite.ts";
 
 /**
@@ -29,10 +28,10 @@ export const changePassword = sessionProcedure
     return userWrite(
       mongoClient,
       user.id,
-      { salt },
+      salt,
       async ({ session, journals, users, user, nextSeq }) => {
         // The device may not have these versions, so it can't have
-        // re-encrypted them. This includes what userWrite has just numbered.
+        // re-encrypted them.
         const newer = await journals.findOne(
           { authorId: user._id, syncSeq: { $gt: checkpoint } },
           { session, projection: { _id: 1 } },
@@ -59,7 +58,7 @@ export const changePassword = sessionProcedure
         const found = await journals
           .find(
             { ...undeleted, _id: { $in: ids } },
-            { session, projection: { status: 1 } },
+            { session, projection: { _id: 1 } },
           )
           .toArray();
         // Fewer are found if an id is repeated, or isn't an entry of this user
@@ -76,17 +75,12 @@ export const changePassword = sessionProcedure
             $set: {
               salt: new Binary(newSaltBytes),
               keyCheck: toKeyCheckDocument(keyCheck),
-              // Old clients don't say which key they used.
-              legacyWritesBlocked: true,
               updatedAt: new Date(),
             },
           },
           { session },
         );
 
-        const byId = new Map(
-          found.map((entry) => [entry._id.toString(), entry]),
-        );
         let latest = user.syncSeq ?? 0;
         const updates = entries.map(({ id, ciphertext, iv }) => {
           latest = nextSeq();
@@ -99,7 +93,7 @@ export const changePassword = sessionProcedure
             updateOne: {
               filter: { _id: new ObjectId(id) },
               update: {
-                $set: stamped(fields, byId.get(id)),
+                $set: fields,
                 $inc: { version: 1 },
               },
             },

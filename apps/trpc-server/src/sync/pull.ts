@@ -2,7 +2,6 @@ import { ObjectId } from "mongodb";
 import { z } from "zod";
 import { sessionProcedure } from "../index.ts";
 import type { JournalDocument, UserDocument } from "./documents.ts";
-import { stampJournals } from "./stamp.ts";
 import { toSyncEntries } from "./toSyncEntries.ts";
 
 /**
@@ -29,8 +28,6 @@ export const pull = sessionProcedure
     const { after, limit } = input;
     const db = mongoClient.db();
     const _id = new ObjectId(user.id);
-
-    await stampJournals(mongoClient, user.id);
 
     const session = mongoClient.startSession();
     try {

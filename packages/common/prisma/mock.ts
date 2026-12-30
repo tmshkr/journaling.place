@@ -41,7 +41,6 @@ prismaMock.user.create.mockImplementation((args): any => {
     salt: null,
     keyCheck: null,
     syncSeq: 0,
-    legacyWritesBlocked: false,
     email: data!.email,
     emailNotifications: ["prompt_of_the_day"],
     createdAt: new Date(),
@@ -78,9 +77,6 @@ prismaMock.journal.create.mockImplementation((args): any => {
     version: 0,
     syncSeq: null,
     contentId: null,
-    stampedIv: null,
-    stampedStatus: null,
-    writtenAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };

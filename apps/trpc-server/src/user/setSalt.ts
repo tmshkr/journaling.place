@@ -15,8 +15,7 @@ export const setSalt = authorizedProcedure
   .input(
     z.object({
       salt: bytesSchema,
-      // Tabs with an older version of the app send none.
-      keyCheck: keyCheckSchema.optional(),
+      keyCheck: keyCheckSchema,
     })
   )
   .handler(async ({ context, input }) => {
@@ -33,11 +32,9 @@ export const setSalt = authorizedProcedure
         {
           $set: {
             salt: new Binary(Buffer.from(salt.data)),
-            ...(keyCheck && { keyCheck: toKeyCheckDocument(keyCheck) }),
+            keyCheck: toKeyCheckDocument(keyCheck),
             updatedAt: new Date(),
           },
-          // A check that isn't for this salt would refuse the right password.
-          ...(!keyCheck && { $unset: { keyCheck: "" as const } }),
         }
       );
     if (!matchedCount) {

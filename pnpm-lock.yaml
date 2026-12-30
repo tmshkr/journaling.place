@@ -293,9 +293,6 @@ importers:
       '@repo/env':
         specifier: workspace:*
         version: link:../../packages/env
-      '@trpc/server':
-        specifier: ^10.43.1
-        version: 10.43.3
       better-auth:
         specifier: ^1.7.32
         version: 1.7.32(@prisma/client@6.19.3(prisma@6.19.3(typescript@5.2.2))(typescript@5.2.2))(@types/react@18.2.34)(mongodb@6.2.0)(next@14.2.5(@babel/core@7.23.3(supports-color@5.5.0))(@playwright/test@1.46.0)(react-dom@18.2.0(react@18.2.0))(react@18.2.0))(prisma@6.19.3(typescript@5.2.2))(react-dom@18.2.0(react@18.2.0))(react@18.2.0)(vitest@5.1.2(@types/node@22.20.8)(vite@8.4.5(@types/node@22.20.8)(esbuild@0.28.2)(jiti@1.21.0)(sass@1.69.5)))
@@ -315,9 +312,6 @@ importers:
         specifier: ^8.18.1
         version: 8.23.4
     devDependencies:
-      '@trpc/client':
-        specifier: ^10.43.1
-        version: 10.43.3(@trpc/server@10.43.3)
       '@types/ws':
         specifier: ^8.18.1
         version: 8.18.2
@@ -2675,15 +2669,6 @@ packages:
   '@tanstack/table-core@9.3.7':
     resolution: {integrity: sha512-0D9ii8HNe+Age0UbklhwG3AJfim+vXwuwljfa+UNfuNHG0nKFeVCahryRTKkLgBp5K5/gbhLkgz2nOE6uD1TEA==}
     engines: {node: '>=20'}
-
-  '@trpc/client@10.43.3':
-    resolution: {integrity: sha512-r/aE1l2iybJMlXCf+KWqSQpIloOqw/3jQhZD8F4VpvczWPI5fEQCmZZuPHAz2L/PiGE5K/ZwXQrJsT207ZQ2AQ==}
-    peerDependencies:
-      '@trpc/server': 10.43.3
-
-  '@trpc/server@10.43.3':
-    resolution: {integrity: sha512-U7HsNtgjupNvPzH6ho4rPlIXZ2t5PctOH6pmFX4jv4YJi98RjGuOhHUNhiiVb8KUw6Kuh5EHTAv7cUV+igbMuQ==}
-    engines: {node: '>=18.0.0'}
 
   '@trysound/sax@0.2.0':
     resolution: {integrity: sha512-L7z9BgrNEcYyUYtF+HaEfiS5ebkh9jXqbszz7pC0hRBPaatV0XjSD3+eHrpqFemQfgwiFF0QPIarnIihIDn7OA==}
@@ -8704,12 +8689,6 @@ snapshots:
   '@tanstack/table-core@9.3.7':
     dependencies:
       '@tanstack/store': 0.11.3
-
-  '@trpc/client@10.43.3(@trpc/server@10.43.3)':
-    dependencies:
-      '@trpc/server': 10.43.3
-
-  '@trpc/server@10.43.3': {}
 
   '@trysound/sax@0.2.0': {}
 

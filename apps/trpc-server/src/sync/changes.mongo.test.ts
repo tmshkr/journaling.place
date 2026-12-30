@@ -8,7 +8,7 @@ import { RPCHandler } from "@orpc/server/ws";
 import { Binary, type ChangeStream, type MongoClient, ObjectId } from "mongodb";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { createMongoTest } from "../mongoTest.ts";
+import { createMongoTest, pushEntry } from "../mongoTest.ts";
 import { type AppRouter, appRouter } from "../router.ts";
 import { createTestClient } from "../testClient.ts";
 import { createSignals, type Signals } from "./signals.ts";
@@ -72,11 +72,7 @@ async function account(signals: Signals) {
     id,
     user,
     client,
-    write: () =>
-      client.journal.createJournal({
-        ciphertext: Buffer.from("text").toJSON(),
-        iv: Buffer.from("iv").toJSON(),
-      }),
+    write: () => pushEntry(client, salt),
   };
 }
 

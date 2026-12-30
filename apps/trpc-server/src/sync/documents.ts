@@ -49,7 +49,7 @@ export interface UserDocument
   extends DocumentOf<
     User,
     never,
-    "emailNotifications" | "syncSeq" | "legacyWritesBlocked"
+    "emailNotifications" | "syncSeq"
   > {}
 
 /** An entry. Only userWrite and its callers may write one. */

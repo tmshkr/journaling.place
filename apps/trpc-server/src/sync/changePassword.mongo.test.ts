@@ -100,7 +100,6 @@ describe("sync.changePassword", () => {
     const { user, pull, change, checkpoint, deleted } = await account();
     const before = await pull();
     const storedDeleted = await journals.findOne({ _id: deleted._id });
-    const started = Date.now();
 
     const result = await change();
 
@@ -124,10 +123,7 @@ describe("sync.changePassword", () => {
     );
     const { entries } = await stored(user._id);
     for (const entry of entries.filter(({ status }) => status !== "DELETED")) {
-      expect(entry.stampedIv).toEqual(binary(ivOf(2)));
       expect(entry.syncSeq).toBeGreaterThan(checkpoint);
-      // So that old tabs get the new text.
-      expect(entry.writtenAt!.getTime()).toBeGreaterThanOrEqual(started);
     }
     expect(await journals.findOne({ _id: deleted._id })).toEqual(storedDeleted);
   });
@@ -166,12 +162,6 @@ describe("sync.changePassword", () => {
       iv: ivOf(2),
       salt: newSalt,
     });
-    await expect(
-      other.journal.createJournal({
-        ciphertext: Buffer.from("old key").toJSON(),
-        iv: Buffer.alloc(12, 1).toJSON(),
-      }),
-    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
   it("refuses with CONFLICT OUT_OF_DATE if anything was written after the checkpoint", async () => {
@@ -215,21 +205,6 @@ describe("sync.changePassword", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
     expect(await stored(user._id)).toEqual(before);
-  });
-
-  it("refuses an entry that older code wrote since the last pull, until the device has pulled it", async () => {
-    const { user, pull, change, active, trashed } = await account();
-    const added = await insertJournal(user._id);
-    const ids = [active._id, trashed._id, added._id];
-    const before = await stored(user._id);
-
-    await expect(change(ids)).rejects.toMatchObject(outOfDate);
-    expect(await stored(user._id)).toEqual(before);
-
-    const { checkpoint } = await pull();
-    await expect(change(ids, checkpoint)).resolves.toEqual({
-      checkpoint: checkpoint + 3,
-    });
   });
 
   it("refuses if an entry that isn't deleted is missing", async () => {
@@ -427,33 +402,5 @@ describe("sync.changePassword", () => {
     expect(
       await journals.findOne({ _id: new ObjectId(row.entry.id) }),
     ).toBeNull();
-  });
-
-  it("blocks legacy writers afterwards", async () => {
-    const { user, change, active } = await account();
-    await change();
-    const before = await stored(user._id);
-    // A tab that connected after the change has the new salt, but may still
-    // encrypt with the old key.
-    const legacy = createClient({ ...user, salt: binary(newSalt) });
-    const bytes = {
-      ciphertext: Buffer.from("old key").toJSON(),
-      iv: Buffer.alloc(12, 1).toJSON(),
-    };
-
-    for (const write of [
-      () => legacy.journal.createJournal(bytes),
-      () =>
-        legacy.journal.updateJournal({ id: active._id.toString(), ...bytes }),
-      () =>
-        legacy.journal.updateJournalStatus({
-          id: active._id.toString(),
-          status: "TRASHED",
-        }),
-    ]) {
-      await expect(write()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    }
-
-    expect(await stored(user._id)).toEqual(before);
   });
 });

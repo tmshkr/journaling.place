@@ -67,7 +67,7 @@ describe("authorizedProcedure", () => {
 
   it("rejects invalid input", async () => {
     await expect(
-      createTestClient(validSession()).journal.updateJournal({ id: 5 } as any)
+      createTestClient(validSession()).user.setSalt({ salt: 5 } as any)
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });

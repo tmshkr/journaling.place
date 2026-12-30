@@ -33,9 +33,7 @@ model User {
   keyCheck KeyCheck?
 
   // The number of the user's latest journal write. Only userWrite changes it.
-  syncSeq             Int     @default(0)
-  // Set once a password change by a new client makes the old writers unsafe.
-  legacyWritesBlocked Boolean @default(false)
+  syncSeq Int @default(0)
 
   sessions           Session[]
   accounts           Account[]
@@ -160,14 +158,6 @@ model Journal {
   syncSeq       Int?
   // A random id for each version of the text. Re-encrypting keeps it.
   contentId     String?
-  // `iv` and `status` as they were when the entry was last numbered. A
-  // difference means code that doesn't number entries has written it since.
-  stampedIv     Bytes?
-  stampedStatus JournalStatus?
-
-  // The server's time of the last write. `updatedAt` can be a device's time
-  // from before a client's last sync, which would then miss the entry.
-  writtenAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt

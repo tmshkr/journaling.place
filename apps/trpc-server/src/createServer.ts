@@ -1,26 +1,18 @@
 import { createServer as createHttpServer, type Server } from "node:http";
 import { onError, ORPCError, ValidationError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/ws";
-import { applyWSSHandler } from "@trpc/server/adapters/ws";
 import { WebSocketServer } from "ws";
 import { createContext } from "./context.ts";
-import { legacyRouter } from "./legacyTrpc.ts";
 import { appRouter } from "./router.ts";
 
-/** The API, over WebSockets at /orpc, and at /trpc for old clients. */
+/** The API, over WebSockets at /orpc. */
 export function createServer(): Server {
-  const servers: Record<string, WebSocketServer> = {
-    "/orpc": createOrpcServer(),
-    "/trpc": createLegacyServer(),
-  };
-
+  const server = createOrpcServer();
   const httpServer = createHttpServer((_req, res) => {
     res.writeHead(426).end();
   });
   httpServer.on("upgrade", (req, socket, head) => {
-    const path = req.url?.split("?")[0] ?? "";
-    const server = Object.hasOwn(servers, path) ? servers[path] : undefined;
-    if (!server) {
+    if (req.url?.split("?")[0] !== "/orpc") {
       socket.destroy();
       return;
     }
@@ -57,20 +49,4 @@ function logError(error: unknown) {
   } else {
     console.error(error);
   }
-}
-
-function createLegacyServer() {
-  const server = new WebSocketServer({ noServer: true });
-  applyWSSHandler({
-    // tRPC has the CommonJS types of the same class.
-    wss: server as any,
-    router: legacyRouter,
-    createContext: async ({ req }) => {
-      const context = createContext(req.headers.cookie);
-      // tRPC closes the connection if this fails, and the client reconnects.
-      await context.session;
-      return context;
-    },
-  });
-  return server;
 }

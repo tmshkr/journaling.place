@@ -4,14 +4,10 @@ import { env } from "@repo/env";
 import { Binary, MongoClient, ObjectId } from "mongodb";
 import { afterAll } from "vitest";
 import type { JournalDocument, UserDocument } from "./sync/documents.ts";
-import { stamped } from "./sync/numbering.ts";
 import { createTestClient } from "./testClient.ts";
 
 /**
  * A new database for one test file, dropped after its tests. For tests only.
- *
- * Documents are inserted without the fields that userWrite and its callers add,
- * like those written before there were any.
  */
 export function createMongoTest() {
   const url = new URL(env.TEST_MONGO_URI);
@@ -26,12 +22,17 @@ export function createMongoTest() {
     await Promise.all([mongoClient.close(), prisma.$disconnect()]);
   });
 
+  /** Inserts an entry with the user's next number, without a userWrite. */
   async function insertJournal(
     authorId: ObjectId,
     fields: Partial<JournalDocument> = {},
-    finish = (journal: JournalDocument) => journal,
   ) {
-    const journal = finish({
+    const user = await users.findOneAndUpdate(
+      { _id: authorId },
+      { $inc: { syncSeq: 1 } },
+      { returnDocument: "after" },
+    );
+    const journal: JournalDocument = {
       _id: new ObjectId(),
       authorId,
       ciphertext: new Binary(randomBytes(16)),
@@ -39,8 +40,11 @@ export function createMongoTest() {
       status: "ACTIVE",
       createdAt: new Date(),
       updatedAt: new Date(),
+      version: 1,
+      syncSeq: user!.syncSeq,
+      contentId: randomUUID(),
       ...fields,
-    });
+    };
     await journals.insertOne(journal);
     return journal;
   }
@@ -67,19 +71,6 @@ export function createMongoTest() {
     insertJournal,
 
     /**
-     * An entry that needs no number, like one that the current code wrote.
-     * Its number is 0, below any that a test's writes take.
-     */
-    insertNumberedJournal(
-      authorId: ObjectId,
-      fields: Partial<JournalDocument> = {},
-    ) {
-      return insertJournal(authorId, fields, (journal) =>
-        stamped({ ...journal, syncSeq: 0 }),
-      );
-    },
-
-    /**
      * Calls the procedures as `user`, connected with their current salt.
      * `afterAuthorize` runs once a call is authorized, before its handler.
      */
@@ -103,4 +94,35 @@ export function createMongoTest() {
       );
     },
   };
+}
+
+/** Saves a new entry with `sync.push`, and returns its id. */
+export async function pushEntry(
+  client: ReturnType<typeof createTestClient>,
+  salt: Buffer,
+) {
+  const id = new ObjectId().toHexString();
+  const now = new Date().toISOString();
+  await client.sync.push({
+    salt: salt.toString("base64"),
+    rows: [
+      {
+        entry: {
+          id,
+          contentId: randomUUID(),
+          status: "ACTIVE",
+          ciphertext: Buffer.from("text").toString("base64"),
+          iv: Buffer.alloc(12).toString("base64"),
+          salt: salt.toString("base64"),
+          prompt: null,
+          version: 0,
+          trashedAt: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        base: null,
+      },
+    ],
+  });
+  return id;
 }

@@ -4,15 +4,18 @@ import { createMongoTest } from "../mongoTest.ts";
 
 const { users, createUser, createClient } = createMongoTest();
 
-const setSalt = (user: Awaited<ReturnType<typeof createUser>>, byte: number) =>
-  createClient(user).user.setSalt({ salt: Buffer.from([byte]).toJSON() });
-
 const base64 = (length: number, fill: number) =>
   Buffer.alloc(length, fill).toString("base64");
 const checkOf = (fill: number) => ({
   ciphertext: base64(32, fill),
   iv: base64(12, fill),
 });
+
+const setSalt = (user: Awaited<ReturnType<typeof createUser>>, byte: number) =>
+  createClient(user).user.setSalt({
+    salt: Buffer.from([byte]).toJSON(),
+    keyCheck: checkOf(byte),
+  });
 
 const saltOf = async (user: Awaited<ReturnType<typeof createUser>>) =>
   (await users.findOne({ _id: user._id }))!.salt;
@@ -59,20 +62,15 @@ describe("setSalt", () => {
     });
   });
 
-  it("leaves no check that isn't for the salt, if an older tab sends none", async () => {
-    const user = await createUser({
-      salt: null,
-      keyCheck: {
-        ciphertext: new Binary(Buffer.alloc(32, 3)),
-        iv: new Binary(Buffer.alloc(12, 3)),
-      },
-    });
-    await createClient(user).user.setSalt({
-      salt: Buffer.alloc(16, 1).toJSON(),
-    });
-    expect(await users.findOne({ _id: user._id })).not.toHaveProperty(
-      "keyCheck",
-    );
+  // Nothing could tell whether a password is right.
+  it("refuses a salt without a check", async () => {
+    const user = await createUser();
+    await expect(
+      createClient(user).user.setSalt({
+        salt: Buffer.alloc(16, 1).toJSON(),
+      } as any),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await users.findOne({ _id: user._id })).toEqual(user);
   });
 
   // Of two devices that create a password at once.
