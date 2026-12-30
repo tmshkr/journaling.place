@@ -14,9 +14,14 @@ export function createPrismaClient({
   const connect = () =>
     new PrismaPg({
       connectionString: typeof url === "string" ? url : url(),
-      // The adapter takes every time for UTC, whatever offset the server sends
-      // with it, so times would be wrong if the server's default were another.
-      options: "-c TimeZone=UTC",
+      options: [
+        // The adapter takes every time for UTC, whatever offset the server sends
+        // with it, so times would be wrong if the server's default were another.
+        "-c TimeZone=UTC",
+        // If this process vanishes during a write, Postgres would keep the user
+        // locked. Longer than any transaction may take (`userWrite`).
+        "-c idle_in_transaction_session_timeout=150s",
+      ].join(" "),
     }).connect();
 
   return new PrismaClient({

@@ -38,4 +38,13 @@ describe("a client from createPrismaClient", () => {
     const { createdAt } = await one.createUser();
     expect(Math.abs(createdAt.getTime() - started)).toBeLessThan(60_000);
   });
+
+  // A server that vanishes during a write can't roll it back, and the user
+  // would stay locked until TCP gives up, after about two hours.
+  it("has Postgres end a transaction whose client is gone", async () => {
+    const [{ timeout }] = await one.prisma.$queryRaw<{ timeout: string }[]>`
+      SELECT setting AS timeout FROM pg_settings
+      WHERE name = 'idle_in_transaction_session_timeout'`;
+    expect(timeout).toBe("150000");
+  });
 });
