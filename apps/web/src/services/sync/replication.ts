@@ -59,8 +59,9 @@ export interface ReplicationEvents {
 
 export interface Replication {
   /**
-   * Pulls and pushes now, or soon if storing something has just failed. Changes
-   * on either side do this by themselves.
+   * Pulls and pushes now, or soon if storing something has just failed. Call it
+   * when the connection is back: calls to the server that failed are made again
+   * without waiting. Changes on either side do this by themselves.
    */
   resync(): void;
   /**
@@ -110,6 +111,8 @@ export function startReplication(
   const stopping = new AbortController();
   const { signal } = stopping;
   const resyncs = new Subject<"RESYNC">();
+  /** Ends the waits before calls to the server are made again. */
+  const callsAgain = new Subject<void>();
   const failing = new Map<Part, unknown>();
   let stoppedByCaller = false;
   let keyIsStale = false;
@@ -147,7 +150,7 @@ export function startReplication(
       } catch (error) {
         reportFailure("changes", error);
       }
-      await wait(retryTime, signal);
+      await wait(retryTime, signal, callsAgain);
     }
   }
 
@@ -164,6 +167,7 @@ export function startReplication(
           api,
           signal,
           resyncs,
+          callsAgain,
           retryTime,
           pushesFirst: failures > 0,
           reportSuccess,
@@ -210,6 +214,7 @@ export function startReplication(
       // The caller may take the errors from before to be over.
       if (failing.has("storage")) on.error(failing.get("storage"));
       tryAgainSoon();
+      callsAgain.next();
       resyncs.next("RESYNC");
     },
     firstPull,
@@ -227,6 +232,8 @@ interface ReplicateOptions {
   /** Ends it. */
   signal: AbortSignal;
   resyncs: Subject<"RESYNC">;
+  /** Ends the waits before calls to the server are made again. */
+  callsAgain: Subject<void>;
   retryTime: number;
   /**
    * Whether to pull only once everything here was sent. After a failure, or
@@ -257,6 +264,7 @@ async function replicate({
   api,
   signal: stopSignal,
   resyncs,
+  callsAgain,
   retryTime,
   pushesFirst,
   reportSuccess,
@@ -338,11 +346,11 @@ async function replicate({
           return result;
         } catch (error) {
           if (signal.aborted) break;
+          const isFromServer = serverErrors.has(error as object);
           const isReportable =
-            serverErrors.has(error as object) ||
-            error instanceof KeyChangedError;
+            isFromServer || error instanceof KeyChangedError;
           reportFailure(part, isReportable ? error : storageError(error));
-          await wait(retryTime, signal);
+          await wait(retryTime, signal, isFromServer ? callsAgain : undefined);
         }
       }
       return onEnding(...args);
@@ -963,15 +971,17 @@ const aborted = (signal: AbortSignal) =>
     signal.addEventListener("abort", () => resolve(), { once: true });
   });
 
-/** Waits for a time, or until the signal aborts. */
-function wait(time: number, signal: AbortSignal) {
+/** Waits for a time, or until the signal aborts or `endWait` emits. */
+function wait(time: number, signal: AbortSignal, endWait?: Subject<void>) {
   return new Promise<void>((resolve) => {
     const finish = () => {
       clearTimeout(timer);
       signal.removeEventListener("abort", finish);
+      subscription?.unsubscribe();
       resolve();
     };
     const timer = setTimeout(finish, time);
+    const subscription = endWait?.subscribe(finish);
     signal.addEventListener("abort", finish);
     if (signal.aborted) finish();
   });
