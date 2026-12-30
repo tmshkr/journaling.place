@@ -1,5 +1,5 @@
 import { ObjectId } from "mongodb";
-import { NotificationTopic } from "@prisma/client";
+import { NotificationTopic } from "common/prisma/generated/client.ts";
 import { z } from "zod";
 import { authorizedProcedure } from "../index.ts";
 import type { UserDocument } from "../sync/documents.ts";

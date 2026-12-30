@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "common/prisma/generated/client.ts";
 import type { MongoClient } from "mongodb";
 import { prisma } from "common/prisma/client.ts";
 import { mongoClient } from "common/mongo/client.ts";

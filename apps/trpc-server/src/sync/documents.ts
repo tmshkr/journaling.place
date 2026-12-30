@@ -1,7 +1,7 @@
 // The database's documents as the MongoDB driver reads and writes them. They
 // follow from prisma/schema.prisma, so renaming or removing a field there makes
 // the type check fail wherever the driver uses it.
-import type { Journal, KeyCheck, Prompt, User } from "@prisma/client";
+import type { Journal, KeyCheck, Prompt, User } from "common/prisma/generated/client.ts";
 import type { Binary, ObjectId } from "mongodb";
 
 /** What the driver has in place of a value that Prisma returns. */

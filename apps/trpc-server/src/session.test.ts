@@ -1,4 +1,4 @@
-import type { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client.ts";
 import { makeSignature } from "better-auth/crypto";
 import { prismaMock } from "common/prisma/mock.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";

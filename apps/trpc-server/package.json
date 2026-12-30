@@ -17,16 +17,15 @@
     "common": "workspace:*",
     "eslint-config-custom": "workspace:*",
     "mailer": "workspace:*",
+    "pg": "^8.16.3",
     "tsconfig": "workspace:*",
     "ws": "^8.18.1"
-  },
-  "prisma": {
-    "schema": "../../prisma/schema.prisma"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
+    "@types/pg": "^8.16.0",
     "@types/ws": "^8.18.1",
     "esbuild": "^0.28.2"
   }

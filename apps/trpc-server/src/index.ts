@@ -1,5 +1,5 @@
 import { ORPCError, os } from "@orpc/server";
-import type { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client.ts";
 import type { Context } from "./context.ts";
 import { hasCurrentSalt, type Session } from "./session.ts";
 

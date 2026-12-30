@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "common/prisma/generated/client.ts";
 import { env } from "@repo/env";
 import { Binary, MongoClient, ObjectId } from "mongodb";
 import { afterAll } from "vitest";

@@ -1,6 +1,6 @@
 // What the sync procedures send and take. The browser imports this too, so it
 // imports nothing but zod and types.
-import type { JournalStatus } from "@prisma/client";
+import type { JournalStatus } from "../prisma/generated/client.ts";
 import { z } from "zod";
 
 // Lower case, as the database writes it, so that ids can be compared.

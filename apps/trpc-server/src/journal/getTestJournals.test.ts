@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import type { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client.ts";
 import { prismaMock } from "common/prisma/mock.ts";
 import { createTestClient } from "../testClient.ts";
 import { TEST_JOURNAL_COUNT } from "./getTestJournals.ts";

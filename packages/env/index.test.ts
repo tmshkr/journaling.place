@@ -3,7 +3,7 @@ import { appEnv, apps, env, variables } from "./index.ts";
 import type { AppName, VariableName } from "./index.ts";
 
 const webEnv = {
-  MONGO_URI: "mongodb://localhost/test",
+  DATABASE_URL: "postgresql://localhost/test",
   BETTER_AUTH_SECRET: "auth-secret",
   BETTER_AUTH_URL: "http://localhost:8080",
   EMAIL_SECRET: "email-secret",
@@ -34,13 +34,13 @@ describe("env", () => {
 
   it("checks only the variable that is read", () => {
     vi.stubEnv("EMAIL_SECRET", "one");
-    vi.stubEnv("MONGO_URI", "not a database");
+    vi.stubEnv("DATABASE_URL", "not a database");
     expect(env.EMAIL_SECRET).toBe("one");
   });
 
   it.each([undefined, ""])("rejects a required variable set to %j", (value) => {
-    vi.stubEnv("MONGO_URI", value);
-    expect(() => env.MONGO_URI).toThrow(/MONGO_URI is required/);
+    vi.stubEnv("DATABASE_URL", value);
+    expect(() => env.DATABASE_URL).toThrow(/DATABASE_URL is required/);
   });
 
   it("treats a blank optional variable as unset", () => {
@@ -86,20 +86,20 @@ describe("appEnv", () => {
   });
 
   it("doesn't give the API server the email settings", () => {
-    const { MONGO_URI, BETTER_AUTH_SECRET, BETTER_AUTH_URL } = webEnv;
+    const { DATABASE_URL, BETTER_AUTH_SECRET, BETTER_AUTH_URL } = webEnv;
     expect(appEnv("trpc-server", webEnv)).toEqual({
-      MONGO_URI,
+      DATABASE_URL,
       BETTER_AUTH_SECRET,
       BETTER_AUTH_URL,
     });
   });
 
   it("lists every problem, with the variable's description", () => {
-    const source = { ...webEnv, MONGO_URI: "", BETTER_AUTH_URL: "localhost" };
+    const source = { ...webEnv, DATABASE_URL: "", BETTER_AUTH_URL: "localhost" };
     const check = () => appEnv("web", source);
     expect(check).toThrow(/web/);
-    expect(check).toThrow(/MONGO_URI is required/);
-    expect(check).toThrow(variables.MONGO_URI.description);
+    expect(check).toThrow(/DATABASE_URL is required/);
+    expect(check).toThrow(variables.DATABASE_URL.description);
     expect(check).toThrow(/BETTER_AUTH_URL must/);
   });
 

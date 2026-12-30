@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { JournalStatus } from "@prisma/client";
+import { JournalStatus } from "common/prisma/generated/client.ts";
 import { changePasswordSchema } from "common/sync/schemas.ts";
 import { Binary, ObjectId } from "mongodb";
 import { sessionProcedure } from "../index.ts";

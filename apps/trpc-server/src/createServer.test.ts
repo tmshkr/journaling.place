@@ -4,7 +4,7 @@ import { inspect } from "node:util";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { RouterClient } from "@orpc/server";
-import type { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import "common/mongo/mock.ts";

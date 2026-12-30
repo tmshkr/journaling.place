@@ -26,6 +26,9 @@ yarn-error.log*
 # downloaded by scripts/download-webllm-runtime.mjs
 apps/web/public/webllm/
 
+# made by `prisma generate`
+packages/common/prisma/generated/
+
 # env files
 *.env
 .env.*
