@@ -28,6 +28,7 @@ Traps in RxDB:
 
 - **Read with `read(query)`** (`database.ts`), not `.exec()`: RxDB reuses a query that failed once, and it then fails for ever.
 - **Re-encrypt in the push handler, never in a `modifier`.** A `modifier` runs once per batch, so retries would go on sending the old version. One must also never return null.
+- A call that was under way when the connection was lost can fail only once it's back. So `resync()`, which `account.ts` calls then, also ends the wait before a failed call is made again.
 - A failing push also holds back the pulls, so on `STALE_KEY` the replication stops until there is a key.
 - Each version is noted in `sent` before it's sent, so that an answer that was lost isn't taken for a conflict.
 - `count()` needs an index. Use `find()` to count `dirty` entries.
