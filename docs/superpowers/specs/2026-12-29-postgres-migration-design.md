@@ -63,6 +63,21 @@ databases is noticed only after writes were allowed on Postgres.
 and hasn't been released since January 2026. If it fails, or cloning a migrated database for each
 test is too slow, all query tests run on the Docker Postgres, and everything else here stays the same.
 
+**Tried on 2026-12-30: it works, and the version is Postgres 19.** Prisma 7.10.1, PGlite 0.6.4
+(Postgres 19.0) and `pglite-prisma-adapter` 0.7.2 kept bytes and milliseconds, refused rows that break
+a `CHECK`, a trigger or a reference, and rolled back a transaction that threw. The official
+`postgres:19` images exist for arm64 too. On the Raspberry Pi:
+
+| | Time |
+| --- | --- |
+| Start and migrate | 4.5 s |
+| A `clone()` for each test | 300 ms, too slow |
+| Emptying the tables between tests | 8 ms |
+| Writing, then reading an entry of the largest size | 8.4 s, 2.9 s |
+
+So each test file gets one database, loaded from one that was migrated once per run, and empties it
+between its tests. Tests with entries of the largest size run on the Docker Postgres.
+
 ## Schema
 
 - **Ids stay 24-character lowercase hex, as text**, for existing and new rows alike. Devices make entry
