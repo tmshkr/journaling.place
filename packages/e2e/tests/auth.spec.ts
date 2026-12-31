@@ -5,7 +5,7 @@ import { changePassword } from "../utils/changePassword";
 import { newDevice } from "../utils/newDevice";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
-import { requestMagicLink } from "../utils/signIn";
+import { openMagicLink, requestMagicLink } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
 const { TEST_USER_EMAIL } = env;
 
@@ -30,12 +30,12 @@ test("a magic link works only once", async ({ browser }) => {
   const link = await requestMagicLink(page, database);
   await expect(page.locator('[data-test="sign-in-sent"]')).toBeVisible();
 
-  await page.goto(link);
+  await openMagicLink(page, link);
   await expect(page.locator('[data-test="app-shell"]')).toBeVisible();
 
   const otherContext = await newSignedOutContext(browser);
   const otherPage = await otherContext.newPage();
-  await otherPage.goto(link);
+  await openMagicLink(otherPage, link);
   await expect(otherPage.locator('[data-test="sign-in-error"]')).toBeVisible();
   const session = await otherPage.request.get("/api/auth/get-session");
   expect(await session.json()).toBeNull();

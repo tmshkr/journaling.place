@@ -8,6 +8,7 @@ import {
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { navigate } from "../utils/navigate";
 import { newDevice } from "../utils/newDevice";
+import { nextReply } from "../utils/nextReply";
 import { typeInEditor } from "../utils/typeInEditor";
 const { TEST_USER_EMAIL } = env;
 
@@ -406,9 +407,11 @@ test("a tab stops saying that the old password is valid once another tab changes
   const second = await first.context().newPage();
   await second.goto("/journal");
   await expect(status(second, "succeeded")).toBeVisible();
+  // Both tabs are offline for a moment, and the first one is the one that syncs.
+  const reconnected = nextReply(first);
   await beRefused(second);
+  await reconnected;
   await goToSettings(first);
-  await expect(status(first, "succeeded")).toBeVisible();
   await changePassword(first);
   await expect(refused(second)).toHaveCount(0);
   await expect(success(second)).toBeVisible();

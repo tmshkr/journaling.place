@@ -1,10 +1,23 @@
-import { Page, test } from "@playwright/test";
+import { Page, Response, test } from "@playwright/test";
 import { env } from "@repo/env";
 import { Database } from "./database";
 
 /** Signs the test user in with a magic link. */
 export async function signIn(page: Page, database: Database) {
-  await page.goto(await requestMagicLink(page, database));
+  await openMagicLink(page, await requestMagicLink(page, database));
+}
+
+/**
+ * Opens a magic link. The server limits how many are opened a minute, apart
+ * from how many it sends, so this waits if it refuses. The link isn't used then.
+ */
+export async function openMagicLink(page: Page, link: string) {
+  const wait = refusedFor(await page.goto(link));
+  if (!wait) return;
+  await waitToRetry(page, wait);
+  if (refusedFor(await page.goto(link))) {
+    throw new Error("The server still refuses to open a link");
+  }
 }
 
 /**
@@ -23,12 +36,12 @@ export async function requestMagicLink(
   // before the new one is written.
   await database.takeSignInLink(TEST_USER_EMAIL);
 
-  let retryAfter = await submitEmail(page, TEST_USER_EMAIL);
-  if (retryAfter) {
-    allowMoreTime(retryAfter);
-    await page.waitForTimeout(retryAfter);
-    retryAfter = await submitEmail(page, TEST_USER_EMAIL);
-    if (retryAfter) throw new Error("The server still refuses to send a link");
+  const wait = await submitEmail(page, TEST_USER_EMAIL);
+  if (wait) {
+    await waitToRetry(page, wait);
+    if (await submitEmail(page, TEST_USER_EMAIL)) {
+      throw new Error("The server still refuses to send a link");
+    }
   }
 
   // The link is written while the request is handled, so it may not be
@@ -54,12 +67,22 @@ async function submitEmail(page: Page, email: string): Promise<number> {
     page.waitForResponse("**/api/auth/sign-in/magic-link"),
     page.locator("[type=submit]").click(),
   ]);
-  if (response.status() !== 429) return 0;
+  return refusedFor(response);
+}
+
+/** How long the server refuses more requests, in ms, or 0 if it doesn't. */
+function refusedFor(response: Response | null): number {
+  if (response?.status() !== 429) return 0;
   const seconds = Number(response.headers()["x-retry-after"]) || 60;
   return (seconds + 1) * 1000;
 }
 
-/** Keeps a wait from counting towards the test's time limit. */
+/** Waits, without that counting towards the test's time limit. */
+async function waitToRetry(page: Page, ms: number) {
+  allowMoreTime(ms);
+  await page.waitForTimeout(ms);
+}
+
 function allowMoreTime(ms: number) {
   let info;
   try {
