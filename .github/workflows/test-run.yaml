@@ -72,6 +72,14 @@ jobs:
         # Skips the Chromium download when it was cached; the system packages
         # it needs are installed every time.
         run: pnpm install --frozen-lockfile --filter e2e... && pnpm --filter e2e run install:playwright
+      - name: Run the MongoDB tests
+        # They need every workspace and the Prisma client, unlike the e2e tests.
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec prisma generate
+          pnpm run test:mongo
+        env:
+          PUPPETEER_SKIP_DOWNLOAD: "true"
       - name: Wait for the test stack
         run: |
           for attempt in $(seq 1 60); do
@@ -87,6 +95,8 @@ jobs:
           # The stack's Mongo, published on 27018, with its default password.
           MONGO_URI: mongodb://root:local-password@localhost:27018/jp-test?authSource=admin&directConnection=true
           TEST_USER_EMAIL: test@journaling.place
+          # The stack's Mailpit, with the sign-in links of a second account.
+          MAILPIT_URL: http://localhost:8025
           # Matches docker-compose.test.yml; global setup waits until the app reports it.
           VERSION_LABEL: test
       - name: Show app logs

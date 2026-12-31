@@ -50,11 +50,20 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - Every save, trash, restore and permanent delete is a local write. A new entry gets its MongoDB
   ObjectId before its first save.
 - The page tells apart "Saved on this device", "Syncing" and "Couldn't sync".
-- `journalStore` is retired only once the new store has been filled. `cryptoStore` is untouched.
+- `journalStore` is retired only once the new store has been filled.
+- `cryptoStore` gains a `keyring` of keys by salt. Its `key` and `salt` stay as they are. Each entry
+  records the salt of the key it was encrypted with, so it can be read before and after a password
+  change.
 - Lock, logout and account changes stop replication, clear decrypted state and ignore late callbacks.
 
 **On the server**
-- `Journal` gains `version` and `syncSeq`, backfilled, with an index on `(authorId, syncSeq)`.
+- `Journal` gains `version` and `syncSeq`, with an index on `(authorId, syncSeq)`.
+- There's no migration to run. `pull`, like every write, first numbers any of the user's entries that
+  lack a number, or that older code has changed since they got one, which it finds by comparing `iv`
+  and `status` with the copies saved at the last numbering (`stampedIv`, `stampedStatus`). This also
+  covers old pods during a deploy, and a rollback.
+- Each version of an entry's text has a random `contentId`. A password change re-encrypts every entry
+  but keeps its `contentId`; otherwise every edit made offline before it would look like a conflict.
 - Each write increments a counter on the user's document, takes the result as its `syncSeq`, and
   checks the salt the client's key was made from, all in one transaction. The client sends that salt
   with its writes, because the one from when it connected can be newer than its key. Writes for one user conflict on
@@ -62,11 +71,25 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - `updatePassword` and any remaining tRPC writers use the same counter.
 - Pulls are ascending by `syncSeq` and include deletion markers. After a commit, and on reconnect,
   clients get a signal scoped to their account to pull from their checkpoint.
+- The sync procedures check only the session, not the salt from when the client connected, so that a
+  device that was connected during a password change still learns of it, from a `STALE_KEY` refusal or
+  the salt that a pull sends. Writes check the client's own salt, as above.
+- A push of an entry whose text is too large for the database is refused as `TOO_LARGE`, with the
+  entry's id. A client sets aside any entry that the server names in a refusal, and doesn't retry it
+  forever.
+  The entry stays on the device, and the app tells the user that it isn't synced.
+- A client also limits each push by size, well under the WebSocket's 100 MiB message limit: a larger
+  message closes the connection without naming an entry.
 - Retried creates and lost acknowledgements don't create duplicates or false conflicts.
 
 **Conflicts**
 - If two devices edit the same entry, the server's version stays in place. The other version is kept
   beside it, encrypted, for the user to review. Neither is silently overwritten.
+- The exception is an entry that changes elsewhere while it's open in the editor with unsaved typing.
+  The typing stays in the editor and is saved, and the *other* version is kept for review, because
+  keeping the server's in place would swap the text under the user's cursor.
+- The user reviews the versions that were kept, one at a time beside the entry's text, and uses one,
+  saves it as a new entry, or discards it. Nothing is removed before its text is stored or discarded.
 - Permanent deletion always wins. Only a `TRASHED` entry can be deleted, so an offline trash and
   delete must reach the server as two ordered transitions even if they collapse into one document.
 - Only `DELETED` maps to RxDB's `_deleted`; `TRASHED` is an ordinary, restorable state.
@@ -76,9 +99,29 @@ Three stacked PRs, each planned separately when the one before it is settled.
 - On another device, unsynced edits stay encrypted with the old key, which is kept until the user
   enters the new password. They're then re-encrypted and synced, and only then is the old key dropped.
 
+**Checking a password**
+- The account has a key check: a fixed text, encrypted with the user's key. A password is right if its
+  key decrypts it, so an account without entries doesn't accept any password on a second device. The
+  check is always written, replaced or removed in the same write as the salt.
+- A password that fails the check is still accepted if it decrypts a recent entry, or one on the
+  device: earlier, a mistyped password could be used, and what it wrote can only be read with it.
+- Accounts from before this get one from a device that has every entry synced and can read them all.
+  One with an unreadable entry never does, because it may have two passwords in use. For those, a
+  password is right if it decrypts a recent entry.
+- If there is neither a check nor an entry, nothing can tell a typo. The user then has to enter the
+  password twice, as for a new one, and its check is saved before anything else, so from then on every
+  other password is refused.
+
 **Logout**
 - With unsynced edits, logging out warns first. If the user continues, those edits are kept,
   encrypted, for that account only, and the key is removed.
+- Only the server can end the session. Until it's known that it has, nothing is removed.
+
+**Accounts**
+- One account at a time per browser profile. A sign-in link for another account is refused while
+  someone is signed in. If another one does sign in, such as after the session expired, the last
+  account's keys are removed, but only once its typed text is stored.
+- An expired session isn't a logout. The entries stay open, and writing goes on.
 
 ### 3. Opening offline
 

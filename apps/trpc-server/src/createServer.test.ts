@@ -1,9 +1,11 @@
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 import { createORPCClient } from "@orpc/client";
 import { RPCLink } from "@orpc/client/websocket";
 import type { RouterClient } from "@orpc/server";
 import { JournalStatus, type User } from "@prisma/client";
+import { ObjectId } from "mongodb";
 import { createTRPCProxyClient, createWSClient, wsLink } from "@trpc/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -16,6 +18,31 @@ import { getSession } from "./session.ts";
 vi.mock("./session.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./session.ts")>()),
   getSession: vi.fn(),
+}));
+
+const unsubscribe = vi.hoisted(() => vi.fn());
+
+vi.mock("./sync/signals.ts", () => ({
+  createSignals: () => ({
+    subscribe: (_userId, listener) => {
+      listener();
+      return unsubscribe;
+    },
+  }),
+}));
+
+// These tests are about the connection, so writes go to a fake transaction in
+// which every entry is active. The writers have their own tests with MongoDB.
+vi.mock("./sync/userWrite.ts", () => ({
+  userWrite: async (_client, _userId, _key, write) =>
+    write({
+      user: { _id: new ObjectId() },
+      journals: {
+        insertOne: async () => {},
+        findOne: async () => ({ status: "ACTIVE" }),
+      },
+      nextSeq: () => 1,
+    }),
 }));
 
 let server: Server;
@@ -98,10 +125,33 @@ describe("/orpc", () => {
     await expect(outcome).resolves.toBe("open");
   });
 
+  it("streams events until the client stops", async () => {
+    const events: string[] = [];
+    for await (const event of await connect().sync.changes()) {
+      events.push(event);
+      break;
+    }
+
+    expect(events).toEqual(["changed"]);
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalled());
+  });
+
   it("rejects invalid input", async () => {
     await expect(
       connect().journal.updateJournal({ id: 5 } as any)
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  // The input holds entries, and the error carries all of it.
+  it("doesn't log the input of a call it refuses", async () => {
+    await expect(
+      connect().sync.push({ salt: "c2FsdA==", rows: ["secret"] } as any),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+    expect(consoleError).toHaveBeenCalled();
+    expect(inspect(consoleError.mock.calls, { depth: 10 })).not.toContain(
+      "secret",
+    );
   });
 
   it("logs an unexpected error, and hides its message", async () => {

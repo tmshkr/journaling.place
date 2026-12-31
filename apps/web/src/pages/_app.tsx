@@ -3,11 +3,10 @@ import "src/styles/notebook.scss";
 import "src/styles/entry.scss";
 import type { AppProps } from "next/app";
 import { useEffect } from "react";
-import { useSession } from "src/services/authClient";
+import { getSessionUser, useSession } from "src/services/authClient";
 import { useRouter } from "next/router";
-import { sync } from "src/services/journal";
+import { getJournalCache } from "src/services/journal";
 import { Provider as ReduxProvider } from "react-redux";
-import axios from "axios";
 
 import { DefaultSeo } from "next-seo";
 
@@ -16,26 +15,39 @@ import SEO from "../../next-seo.config";
 import { QueryClient, QueryClientProvider } from "react-query";
 
 import store from "src/store";
-import { useAppDispatch } from "src/store";
+import { useAppDispatch, useAppSelector } from "src/store";
 import { setLoading } from "src/store/loading";
-import { setNetworkStatus } from "src/store/network";
+import { selectLogout } from "src/store/logout";
 import { AppShell } from "src/components/AppShell";
+import { ClosedNotebook } from "src/components/ClosedNotebook";
 import { LoadingScreen } from "src/components/LoadingScreen";
-import { setKey } from "src/services/crypto";
+import { finishLogout } from "src/services/auth";
+import {
+  hidePasswordPrompt,
+  keepForUnsavedText,
+  setKey,
+} from "src/services/crypto";
+import { checkForLogout, watchLogouts } from "src/services/logoutTabs";
 import { watchTheme } from "src/services/theme";
+import { getPathRoot } from "src/utils/path";
 
 import { Modal } from "src/components/modals/ModalWrapper";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      queryFn: (args) => sync(),
+      // "journal" is the only query. Its data is replaced whenever the entries
+      // change (services/journal.ts), so fetching it returns what there is.
+      queryFn: () => getJournalCache(),
+      // Comparing every entry with the version before would only cost time.
+      structuralSharing: false,
     },
   },
 });
 
 function App({ Component, pageProps: { ...pageProps } }: AppProps) {
   useEffect(() => watchTheme(), []);
+  useEffect(() => watchLogouts(), []);
 
   return (
     <>
@@ -56,17 +68,29 @@ function PageAuth({ Component, pageProps }) {
   const dispatch = useAppDispatch();
   const router = useRouter();
 
+  const { arePagesHidden } = useAppSelector(selectLogout);
+
   const handleSession = async () => {
     switch (status) {
       case "authenticated":
         dispatch(setLoading({ user: false }));
-        await setKey();
+        await finishLogout();
+        // It may have found out that nobody is.
+        if (getSessionUser()) await setKey();
         break;
       case "unauthenticated":
         dispatch(setLoading({ user: false }));
         if (Component.auth) {
           router.push("/");
         }
+        await finishLogout();
+        break;
+      case "expired":
+        hidePasswordPrompt();
+        await checkForLogout();
+        break;
+      case "replaced":
+        await keepForUnsavedText();
         break;
       default:
         break;
@@ -74,25 +98,38 @@ function PageAuth({ Component, pageProps }) {
   };
 
   useEffect(() => {
-    handleSession();
-  }, [status]);
+    handleSession().catch((error) =>
+      console.error("Unable to follow the session", error?.name)
+    );
+    // Also if another account has signed in, perhaps in another tab.
+  }, [status, user?.id]);
 
-  useEffect(() => {
-    const { requestInterceptor, responseInterceptor } =
-      registerInterceptors(dispatch);
-    return () => {
-      axios.interceptors.request.eject(requestInterceptor);
-      axios.interceptors.response.eject(responseInterceptor);
-    };
-  }, [dispatch]);
+  if (arePagesHidden) {
+    return (
+      <ClosedNotebook>
+        <h1 className="font-print text-[32px] leading-[34px]">
+          Logging out...
+        </h1>
+      </ClosedNotebook>
+    );
+  }
 
-  if (user) {
+  // The sign-in pages are also for a user whose session has expired.
+  const isSigningInAgain =
+    status === "expired" && getPathRoot(router.pathname) === "/signin";
+  if (user && !isSigningInAgain) {
     return (
       <>
         <LoadingScreen />
-        <AppShell>
+        {/* Nothing of one account stays on the page of another. */}
+        <AppShell key={user.id}>
           <Component {...pageProps} />
-          <Modal />
+          <Modal
+            // Nothing can be unlocked or changed with another one's session.
+            arePasswordsHidden={
+              Component.hidesPasswordDialogs || status === "replaced"
+            }
+          />
         </AppShell>
       </>
     );
@@ -109,36 +146,4 @@ function PageAuth({ Component, pageProps }) {
       <Modal />
     </>
   );
-}
-
-function registerInterceptors(dispatch) {
-  let openRequests = 0;
-  const requestInterceptor = axios.interceptors.request.use(
-    function (config) {
-      openRequests++;
-      dispatch(setNetworkStatus("pending"));
-      return config;
-    },
-    function (error) {
-      openRequests--;
-      dispatch(setNetworkStatus("failed"));
-      return Promise.reject(error);
-    }
-  );
-  const responseInterceptor = axios.interceptors.response.use(
-    function (response) {
-      openRequests--;
-      if (openRequests === 0) {
-        dispatch(setNetworkStatus("succeeded"));
-      }
-      return response;
-    },
-    function (error) {
-      openRequests--;
-      dispatch(setNetworkStatus("failed"));
-      return Promise.reject(error);
-    }
-  );
-
-  return { requestInterceptor, responseInterceptor };
 }

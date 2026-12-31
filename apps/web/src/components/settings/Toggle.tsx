@@ -3,7 +3,7 @@ import { clsx } from "clsx";
 import { Switch } from "@headlessui/react";
 
 export function Toggle(props) {
-  const { name, description, onToggle } = props;
+  const { name, description, disabled, onToggle } = props;
   const [enabled, setEnabled] = useState(props.enabled);
 
   const toggle = (newValue) => {
@@ -27,8 +27,9 @@ export function Toggle(props) {
       </span>
       <Switch
         checked={enabled}
+        disabled={disabled}
         onChange={(newValue) => toggle(newValue)}
-        className="flex h-11 w-[52px] flex-none items-center rounded-md"
+        className="flex h-11 w-[52px] flex-none items-center rounded-md disabled:cursor-default disabled:opacity-50"
       >
         <span
           aria-hidden="true"

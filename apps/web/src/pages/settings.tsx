@@ -1,32 +1,58 @@
 import { NotificationTopic } from "@prisma/client";
-import { useState, useEffect } from "react";
-import { CheckCircleIcon } from "@heroicons/react/20/solid";
+import { useEffect, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { clsx } from "clsx";
 import { Appearance } from "src/components/settings/Appearance";
 import { Toggle } from "src/components/settings/Toggle";
-import { useRouter } from "next/router";
-import { useSession } from "src/services/authClient";
+import { type SessionStatus, useSession } from "src/services/authClient";
 import { rpc } from "src/services/rpc";
 
-import { changePassword } from "src/services/crypto";
+import {
+  ChangedElsewhereError,
+  changePassword,
+  OldPasswordError,
+  UntoldRefusalError,
+} from "src/services/passwordChange";
+import { useAppSelector } from "src/store";
+import {
+  type ChangeStep,
+  selectPasswordChange,
+} from "src/store/passwordChange";
 
-export enum SettingsStatus {
-  READY = "READY",
-  UPDATING = "UPDATING",
-  PASSWORD_UPDATED = "PASSWORD_UPDATED",
-}
+const progressLabels: Partial<Record<ChangeStep, string>> = {
+  syncing: "Waiting until your entries are synced…",
+  encrypting: "Encrypting your entries with the new password…",
+  sending: "Waiting for the server to save them…",
+  unanswered: "The connection was lost. Waiting for the server…",
+  confirmed: "Opening your journal with the new password…",
+};
+
+/** Why nothing that the server keeps can be changed now. */
+const blockedReasons: Partial<Record<SessionStatus, string>> = {
+  expired: "Your session has expired. Sign in again to change this.",
+  replaced: "You can't change this while another account is signed in.",
+};
 
 const labelClasses = (error?: unknown) =>
   clsx("block text-sm", error ? "text-error" : "text-ink-muted");
 
 export default function SettingsPage() {
-  const { user } = useSession();
-  const router = useRouter();
-  const [status, setStatus] = useState(SettingsStatus.READY);
-  const { register, handleSubmit, formState, setError, setFocus, setValue } =
+  const { user, status } = useSession();
+  const blockedReason = blockedReasons[status];
+  // From the store, because it goes on while the user is on another page.
+  const { running } = useAppSelector(selectPasswordChange);
+  const isChanging = running !== null && running.userId === user?.id;
+  const { register, handleSubmit, formState, setError, setFocus, reset } =
     useForm();
-  const { errors }: { errors: any } = formState;
+  const { errors, isSubmitting }: { errors: any; isSubmitting: boolean } =
+    formState;
+  const isMounted = useRef(false);
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
 
   const onSubmit = async (values) => {
     const { current_password, new_password, confirm_new_password } = values;
@@ -38,59 +64,26 @@ export default function SettingsPage() {
       return;
     }
 
-    setStatus(SettingsStatus.UPDATING);
-
-    await changePassword(current_password, new_password)
-      .then(() => {
-        setStatus(SettingsStatus.PASSWORD_UPDATED);
-      })
-      .catch((err) => {
-        if (err.message === "Incorrect password") {
-          setError("current_password", {
-            message: "Provided password is incorrect.",
-          });
-          setStatus(SettingsStatus.READY);
-          setFocus("current_password");
-        } else {
-          // The server saves nothing unless it can save everything, so the
-          // old password still works and the user can simply try again.
-          console.error(err);
-          setError("new_password", {
-            message: "Password could not be updated. Please try again.",
-          });
-          setStatus(SettingsStatus.READY);
-        }
-      });
+    try {
+      await changePassword(current_password, new_password);
+      reset();
+    } catch (error) {
+      if (error instanceof OldPasswordError) {
+        setError("current_password", { message: error.message });
+        setFocus("current_password");
+        return;
+      }
+      if (
+        error instanceof ChangedElsewhereError ||
+        error instanceof UntoldRefusalError
+      ) {
+        setError("new_password", { message: error.message });
+        return;
+      }
+    }
+    // AppShell tells how it ended, at the top of the page.
+    if (isMounted.current) window.scrollTo({ top: 0 });
   };
-
-  useEffect(() => {
-    setStatus(SettingsStatus.READY);
-  }, [router.asPath]);
-
-  if (status === SettingsStatus.PASSWORD_UPDATED) {
-    return (
-      <div
-        className="mx-[22px] mt-6 max-w-[520px] rounded-page bg-paper-shade p-5 md:mx-10 md:mt-[34px]"
-        data-test="update-password-success"
-      >
-        <div className="flex">
-          <div className="flex-shrink-0">
-            <CheckCircleIcon className="h-5 w-5 text-pen" aria-hidden="true" />
-          </div>
-          <div className="ml-3">
-            <h3 className="font-print text-2xl leading-6">Password Updated</h3>
-            <div className="mt-2 text-[15px] leading-6">
-              <p>
-                Your password has been updated. You&apos;ll need to enter your
-                new password into any other devices you&apos;re using to access
-                your journal.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   const emailNotifications = new Set<NotificationTopic>(
     user!.emailNotifications,
@@ -103,6 +96,7 @@ export default function SettingsPage() {
         <h2 className="mb-3.5 font-print text-[28px] leading-8">
           Email Notifications
         </h2>
+        <BlockedReason reason={blockedReason} />
         {Object.keys(NotificationTopic).map((key) => {
           const topic = {
             prompt_of_the_day: {
@@ -116,6 +110,7 @@ export default function SettingsPage() {
               key={key}
               name={topic.name}
               description={topic.description}
+              disabled={!!blockedReason}
               enabled={emailNotifications.has(key as NotificationTopic)}
               onToggle={async (newValue) => {
                 await rpc.user.updateNotifications({
@@ -139,6 +134,7 @@ export default function SettingsPage() {
         <h2 className="mb-3.5 font-print text-[28px] leading-8">
           Update Journal Password
         </h2>
+        <BlockedReason reason={blockedReason} />
         <label
           htmlFor="current_password"
           className={labelClasses(errors.current_password)}
@@ -190,14 +186,27 @@ export default function SettingsPage() {
         />
         <button
           data-test="update-password"
-          disabled={status === "UPDATING"}
+          disabled={isSubmitting || isChanging || !!blockedReason}
           className="btn-primary"
         >
           Update Password
         </button>
+        {/* Always there, because screen readers only announce its changes. */}
+        <p
+          aria-live="polite"
+          data-test="password-change-progress"
+          className="mt-3 min-h-[20px] text-sm text-ink-muted"
+        >
+          {isChanging && progressLabels[running.step]}
+        </p>
       </form>
     </div>
   );
+}
+
+function BlockedReason({ reason }: { reason?: string }) {
+  if (!reason) return null;
+  return <p className="mb-3.5 text-sm text-ink-muted">{reason}</p>;
 }
 
 SettingsPage.auth = true;

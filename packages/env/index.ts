@@ -80,6 +80,14 @@ export const variables = {
       "Path of Prisma's query engine, if Prisma can't find it by itself.",
     ),
 
+  // The tests that need MongoDB
+  TEST_MONGO_URI: matching(
+    /^mongodb(\+srv)?:\/\//,
+    "must start with mongodb:// or mongodb+srv://",
+  ).describe(
+    "For tests only: the throwaway MongoDB they create and drop databases in. `pnpm run test:mongo` starts one and sets it.",
+  ),
+
   // The e2e tests
   BASE_URL: text()
     .url("must be a URL")
@@ -92,6 +100,12 @@ export const variables = {
     .optional()
     .describe(
       "An ngrok tunnel to run the e2e tests through, instead of BASE_URL.",
+    ),
+  MAILPIT_URL: text()
+    .url("must be a URL, such as http://localhost:8025")
+    .optional()
+    .describe(
+      "The Mailpit that gets all mail of the Docker test stack. The e2e tests read a second account's sign-in links from it, and skip the tests that need one if it's unset, as `staging` and `production` have none.",
     ),
   CF_SKIP_TOKEN: text()
     .optional()
@@ -154,9 +168,11 @@ export const apps = {
     "NODE_ENV",
     "PRISMA_QUERY_ENGINE_LIBRARY",
   ],
+  "mongo-tests": ["TEST_MONGO_URI"],
   e2e: [
     "BASE_URL",
     "NGROK_URL",
+    "MAILPIT_URL",
     "MONGO_URI",
     "TEST_USER_EMAIL",
     "VERSION_LABEL",

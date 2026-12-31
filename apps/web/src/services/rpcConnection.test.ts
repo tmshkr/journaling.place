@@ -46,16 +46,21 @@ async function stopServer() {
 const noticeDisconnection = () =>
   new Promise((resolve) => setTimeout(resolve, 100));
 
+const onChange = vi.fn();
+
 beforeEach(async () => {
   saved.mockClear();
+  onChange.mockClear();
+  vi.stubGlobal("window", new EventTarget());
   await startServer();
-  connection = connect(`ws://localhost:${port}`);
+  connection = connect(`ws://localhost:${port}`, { onChange });
   client = createORPCClient(connection.link);
 });
 
 afterEach(async () => {
   connection.close();
   await stopServer();
+  vi.unstubAllGlobals();
 });
 
 describe("connect", () => {
@@ -91,6 +96,29 @@ describe("connect", () => {
     expect(saved).toHaveBeenCalledTimes(1);
   });
 
+  it("doesn't send a waiting call that was given up", async () => {
+    await connection.opened;
+    await stopServer();
+    await noticeDisconnection();
+
+    const giveUp = new AbortController();
+    const reply = client.save(undefined, { signal: giveUp.signal });
+    giveUp.abort();
+    await expect(reply).rejects.toThrow();
+
+    await startServer(port);
+    await client.echo("reconnected");
+    expect(saved).not.toHaveBeenCalled();
+  });
+
+  it("doesn't send a call that was given up before it was made", async () => {
+    await connection.opened;
+    const signal = AbortSignal.abort();
+    await expect(client.save(undefined, { signal })).rejects.toThrow();
+    await client.echo("sent");
+    expect(saved).not.toHaveBeenCalled();
+  });
+
   it("fails a waiting call when it is closed for good", async () => {
     await connection.opened;
     await stopServer();
@@ -119,5 +147,103 @@ describe("connect", () => {
     await expect(client.echo("too late")).rejects.toThrow(
       "The connection was closed"
     );
+  });
+
+  it("tells when it connects, and when it loses the connection", async () => {
+    await connection.opened;
+    expect(onChange.mock.calls).toEqual([[true]]);
+    await stopServer();
+    await vi.waitFor(() => expect(onChange).toHaveBeenLastCalledWith(false));
+    await startServer(port);
+    await vi.waitFor(() => expect(onChange).toHaveBeenLastCalledWith(true));
+  });
+
+  // The old socket still looks open, as it does after losing a phone signal.
+  it("counts as disconnected on `offline`, and opens a new socket on `online`", async () => {
+    await connection.opened;
+    const [oldSocket] = server.clients;
+
+    window.dispatchEvent(new Event("offline"));
+    expect(onChange).toHaveBeenLastCalledWith(false);
+    const reply = client.echo("written offline");
+    await noticeDisconnection();
+    expect(server.clients).toContain(oldSocket);
+
+    window.dispatchEvent(new Event("online"));
+    await expect(reply).resolves.toBe("written offline");
+    expect(onChange).toHaveBeenLastCalledWith(true);
+    await vi.waitFor(() => expect(server.clients.size).toBe(1));
+    expect(server.clients).not.toContain(oldSocket);
+  });
+
+  it("fails a call that was under way when the browser is online again", async () => {
+    const outcome = client.save().then(
+      () => "answered",
+      () => "failed"
+    );
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled());
+    window.dispatchEvent(new Event("offline"));
+    window.dispatchEvent(new Event("online"));
+    await expect(outcome).resolves.toBe("failed");
+  });
+
+  // On a slow connection, closing takes as long as the server's answer to it.
+  it("fails a call that was under way when the browser is online before the old socket has closed", async () => {
+    const sockets: WebSocket[] = [];
+    const Original = globalThis.WebSocket;
+    vi.stubGlobal(
+      "WebSocket",
+      class extends Original {
+        constructor(url: string) {
+          super(url);
+          sockets.push(this);
+        }
+      }
+    );
+    connection.close();
+    connection = connect(`ws://localhost:${port}`, { onChange });
+    client = createORPCClient(connection.link);
+    const outcome = client.save().then(
+      () => "answered",
+      () => "failed"
+    );
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled());
+    onChange.mockClear();
+
+    sockets[0].close();
+    expect(sockets[0].readyState).toBe(Original.CLOSING);
+    window.dispatchEvent(new Event("online"));
+
+    await client.echo("reconnected");
+    expect(onChange.mock.calls).toEqual([[false], [true]]);
+    await expect(
+      Promise.race([outcome, noticeDisconnection().then(() => "hangs")])
+    ).resolves.toBe("failed");
+  });
+
+  it("doesn't wait for the next attempt when the browser is online again", async () => {
+    await connection.opened;
+    await stopServer();
+    // Long enough for a few attempts to fail.
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    window.dispatchEvent(new Event("offline"));
+    await startServer(port);
+
+    const startedAt = Date.now();
+    const reply = client.echo("back");
+    window.dispatchEvent(new Event("online"));
+    await expect(reply).resolves.toBe("back");
+    expect(Date.now() - startedAt).toBeLessThan(200);
+  });
+
+  it("ignores the browser's events once it's closed", async () => {
+    await connection.opened;
+    connection.close();
+    await vi.waitFor(() => expect(server.clients.size).toBe(0));
+    onChange.mockClear();
+    window.dispatchEvent(new Event("online"));
+    await noticeDisconnection();
+    expect(server.clients.size).toBe(0);
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

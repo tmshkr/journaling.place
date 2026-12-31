@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import Quill, { Parchment } from "quill";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import QuillMarkdown from "quilljs-markdown";
-import { useQueryClient } from "react-query";
+import { useQuery } from "react-query";
 import {
   CalendarIcon,
   ArchiveBoxIcon,
@@ -10,39 +9,64 @@ import {
 import { Tooltip } from "react-tooltip";
 import "react-tooltip/dist/react-tooltip.css";
 import "quilljs-markdown/dist/quilljs-markdown-common-style.css";
-import "quill/dist/quill.core.css";
-import "quill/dist/quill.snow.css";
 
+import { useAppSelector } from "src/store";
 import { setLoading } from "src/store/loading";
-import { createAutosave } from "src/services/autosave";
-import { encrypt, decrypt } from "src/services/crypto";
+import { selectIsLoggingOut, selectLogout } from "src/store/logout";
+import { useSession } from "src/services/authClient";
+import { type EntryState, openEntry } from "src/services/entryEditing";
+import type { JournalCache } from "src/services/journal";
+import { restoreEntry, trashEntry } from "src/services/sync/entries";
+import { canStore, onReadyChange } from "src/services/sync/ready";
 import dayjs from "src/lib/dayjs";
-import { rpc } from "src/services/rpc";
-
-import { setNetworkStatus, NetworkStatus } from "src/store/network";
-import { JournalStatus } from "@prisma/client";
+import Quill from "src/lib/quill";
 
 import { OtherEntries } from "./OtherEntries";
 import { FollowUpQuestion } from "./FollowUpQuestion";
 import { modelQuote, parseConversation } from "src/services/entryConversation";
 
-// Lets a line keep who wrote it, as <blockquote data-author="model">.
-Quill.register(
-  new Parchment.Attributor("author", "data-author", {
-    scope: Parchment.Scope.BLOCK,
-    whitelist: [modelQuote.author],
-  }),
-);
+const Delta = Quill.import("delta");
 
 export default function QuillEditor(props) {
-  const queryClient = useQueryClient();
   const { user, prompt, router, loading, dispatch, modal } = props;
-  const [journal, setJournal] = useState(props.journal);
-  const [undecryptable, setUndecryptable] = useState(false);
+  const { data: cache } = useQuery<JournalCache>({ queryKey: "journal" });
+  const [entryId, setEntryId] = useState<string | undefined>(props.journal?.id);
+  const [entryState, setEntryState] = useState<EntryState>("loading");
+  const [statusFailed, setStatusFailed] = useState(false);
+  const entryRef = useRef<ReturnType<typeof openEntry> | null>(null);
+  // Undefined for a new entry until it's saved.
+  const journal = entryId ? cache?.journalsById[entryId] : undefined;
 
   const quillRef: any = useRef(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const promptRef = useRef(prompt);
+  const isLoggingOut = useAppSelector(selectIsLoggingOut);
+  const { isWaitingForOtherTab } = useAppSelector(selectLogout);
+  const { status } = useSession();
+  const isJournalOpen = useSyncExternalStore(
+    onReadyChange,
+    canStore,
+    () => false,
+  );
+  const isReadOnly =
+    // What is typed while the user logs out could come too late to be stored.
+    isLoggingOut ||
+    // Nothing can be stored before the last account's keys are gone, which can
+    // take for ever. SessionNotices says so.
+    isWaitingForOtherTab ||
+    // Nor without the journal, which now only opens after signing in again.
+    (status === "expired" && !isJournalOpen) ||
+    // The page changes to the other account's as soon as the text is stored, and
+    // what is typed at that moment would be lost, or end up in that one's entry.
+    status === "replaced";
+  /** What decides whether the user can type. */
+  const editingRef = useRef({ isEditable: false, isReadOnly: false });
+
+  function updateEditing(change: Partial<typeof editingRef.current>) {
+    editingRef.current = { ...editingRef.current, ...change };
+    const { isEditable, isReadOnly } = editingRef.current;
+    quillRef.current.enable(isEditable && !isReadOnly);
+  }
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -66,7 +90,7 @@ export default function QuillEditor(props) {
     if (!modal.isVisible) {
       quillRef.current.focus();
     }
-  }, [user, router, journal, prompt, modal]);
+  }, [user, router, prompt, modal]);
 
   // Updated in an effect, not while rendering, so that the last save of an
   // entry still sees that entry's prompt.
@@ -78,86 +102,88 @@ export default function QuillEditor(props) {
   // the user has moved on to another one.
   useEffect(() => {
     const quill: Quill = quillRef.current;
-    let isOpen = true;
-    let journalId: string | undefined = props.journal?.id;
+    let isShowing = false;
 
-    const autosave = createAutosave({
-      read: () => ({
-        contents: JSON.stringify(quill.getContents()),
-        promptId: promptRef.current?.id,
-      }),
-      save: async ({ contents, promptId }) => {
-        dispatch(setNetworkStatus(NetworkStatus.pending));
-        try {
-          if (journalId) {
-            await updateEntry(journalId, contents);
-          } else {
-            journalId = await createEntry(contents, promptId);
-          }
-        } catch (err) {
-          console.error(err);
-          dispatch(setNetworkStatus(NetworkStatus.failed));
-          return;
-        }
-        dispatch(setNetworkStatus(NetworkStatus.succeeded));
-
-        if (isOpen) {
-          const now = new Date();
-          setJournal((current) => ({
-            createdAt: now,
-            ...current,
-            id: journalId,
-            updatedAt: now,
-          }));
-        } else {
-          // The next page may have loaded the entries before this save.
-          queryClient.invalidateQueries("journal", undefined, {
-            cancelRefetch: true,
-          });
-        }
-      },
-    });
-
-    quill.enable();
-    setUndecryptable(false);
+    const existingId: string | null = props.journal?.id ?? null;
+    // Typing before the text is there would be lost.
+    updateEditing({ isEditable: !existingId });
     quill.setText("");
-    setJournal(props.journal);
+    quill.history.clear();
+    setStatusFailed(false);
+    // Before it's opened, which can change it at once.
+    setEntryState(existingId ? "loading" : "editable");
 
-    // Autosave starts once the entry is loaded, and never for one we couldn't
-    // decrypt: its ciphertext is the only copy of the entry.
-    if (props.journal?.id) {
-      decrypt(props.journal.ciphertext, props.journal.iv).then(
-        (decrypted) => {
-          if (!isOpen) return;
-          showContents(quill, decrypted);
-          quill.on("text-change", autosave.schedule);
+    const entry = openEntry({
+      id: existingId,
+      readEditor: () => ({
+        plaintext: JSON.stringify(quill.getContents()),
+        prompt: promptRef.current && {
+          id: promptRef.current.id,
+          text: promptRef.current.text,
         },
-        (err) => {
-          if (!isOpen) return;
-          console.error(`Unable to decrypt journal ${props.journal.id}`, err);
-          quill.disable();
-          setUndecryptable(true);
-        },
-      );
-    } else {
-      quill.on("text-change", autosave.schedule);
-    }
+      }),
+      showInEditor(plaintext) {
+        isShowing = true;
+        showContents(quill, plaintext);
+        isShowing = false;
+        // Undo is for what the user typed. It would empty the entry, or take
+        // back another device's edit.
+        quill.history.clear();
+      },
+      onStateChange(state) {
+        setEntryState(state);
+        updateEditing({ isEditable: state === "editable" });
+        // Unless the user is in a dialog or the search box by now.
+        const hasFocus = document.activeElement !== document.body;
+        if (quill.isEnabled() && !hasFocus) quill.focus();
+      },
+      isComposing: () => quill.composition.isComposing,
+    });
+    entryRef.current = entry;
+    setEntryId(entry.id);
+
+    const onTextChange = () => {
+      if (!isShowing) entry.edited();
+    };
+    quill.on("text-change", onTextChange);
+    // Quill counts it as over only after it has emitted this.
+    const onCompositionEnd = () => queueMicrotask(entry.refresh);
+    quill.on("composition-end", onCompositionEnd);
 
     return () => {
-      isOpen = false;
-      quill.off("text-change", autosave.schedule);
-      autosave.saveNow();
+      quill.off("composition-end", onCompositionEnd);
+      quill.off("text-change", onTextChange);
+      entry.close();
     };
   }, [router]);
 
   useEffect(() => {
-    queryClient.prefetchQuery({ queryKey: "journal", staleTime: 1000 });
-  }, [journal]);
+    // Otherwise a new entry would lose the focus.
+    if (editingRef.current.isReadOnly !== isReadOnly) {
+      updateEditing({ isReadOnly });
+    }
+  }, [isReadOnly]);
+
+  // The entry may have changed on another device or in another tab.
+  useEffect(() => {
+    entryRef.current?.refresh();
+  }, [cache]);
+
+  async function changeStatus(change: (id: string) => Promise<void>) {
+    if (!journal) return;
+    setStatusFailed(false);
+    try {
+      await change(journal.id);
+    } catch (error) {
+      console.error("Unable to change the status", (error as Error)?.name);
+      setStatusFailed(true);
+    }
+  }
 
   return (
     <>
       <Tooltip id="tooltip" className="entry-tooltip" />
-      {undecryptable && (
+      {entryState === "undecryptable" && (
         <div className="column mb-3">
           <p
             data-test="editor-decryption-error"
@@ -166,6 +192,18 @@ export default function QuillEditor(props) {
             This entry couldn&apos;t be decrypted with your current password, so
             it can&apos;t be shown or edited. It may have been encrypted with an
             earlier password.
+          </p>
+        </div>
+      )}
+      {(entryState === "deleted" || statusFailed) && (
+        <div className="column mb-3">
+          <p
+            role="alert"
+            className="rounded-page bg-paper-shade p-4 text-sm text-error"
+          >
+            {entryState === "deleted"
+              ? "This entry was permanently deleted, so it can't be edited any more."
+              : "This entry couldn't be moved. Please try again."}
           </p>
         </div>
       )}
@@ -198,16 +236,14 @@ export default function QuillEditor(props) {
                 {dayjs(journal.updatedAt).format("MMM D h:mm A")}
               </p>
             </div>
-            {journal.status === JournalStatus.TRASHED ? (
+            {journal.status === "TRASHED" ? (
               <button
                 className="grid h-11 w-11 place-items-center rounded-md hover:text-ink"
                 data-tooltip-id="tooltip"
                 data-tooltip-html="Remove from Trash"
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
-                onClick={(e) => {
-                  removeFromTrash(journal, setJournal, dispatch);
-                }}
+                onClick={() => changeStatus(restoreEntry)}
               >
                 <ArchiveBoxIcon className="w-5" />
               </button>
@@ -218,9 +254,7 @@ export default function QuillEditor(props) {
                 data-tooltip-html="Send to Trash"
                 data-tooltip-place="bottom"
                 data-tooltip-variant="info"
-                onClick={(e) => {
-                  sendToTrash(journal, setJournal, dispatch);
-                }}
+                onClick={() => changeStatus(trashEntry)}
               >
                 <ArchiveBoxXMarkIcon className="w-5" />
               </button>
@@ -228,7 +262,7 @@ export default function QuillEditor(props) {
           </div>
         )}
 
-        {!undecryptable && (
+        {entryState !== "undecryptable" && (
           // A new key for each page, so a question never outlives its entry.
           <FollowUpQuestion
             key={router.asPath}
@@ -305,56 +339,15 @@ function appendQuestion(quill: Quill, question: string) {
   quill.setSelection(quill.getLength() - 1, 0, "user");
 }
 
-async function createEntry(contents: string, promptId?: string) {
-  const { ciphertext, iv } = await encrypt(contents);
-  const { id } = await rpc.journal.createJournal({
-    promptId: promptId ? String(promptId) : undefined,
-    ciphertext: Buffer.from(ciphertext).toJSON(),
-    iv: Buffer.from(iv).toJSON(),
-  });
-  return id;
-}
-
-async function updateEntry(id: string, contents: string) {
-  const { ciphertext, iv } = await encrypt(contents);
-  await rpc.journal.updateJournal({
-    id,
-    ciphertext: Buffer.from(ciphertext).toJSON(),
-    iv: Buffer.from(iv).toJSON(),
-  });
-}
-
-function showContents(quill: Quill, decrypted: string) {
+/**
+ * Shows an entry's text. If there is an earlier version in the editor, only
+ * what differs is changed, which keeps the cursor where it was in the text.
+ */
+function showContents(quill: Quill, plaintext: string) {
   try {
-    quill.setContents(JSON.parse(decrypted));
+    const contents = new Delta(JSON.parse(plaintext));
+    quill.updateContents(quill.getContents().diff(contents));
   } catch (err) {
-    quill.setText(decrypted);
+    quill.setText(plaintext);
   }
-}
-
-async function sendToTrash(journal, setJournal, dispatch) {
-  dispatch(setNetworkStatus(NetworkStatus.pending));
-  await rpc.journal.updateJournalStatus({
-    id: journal.id,
-    status: JournalStatus.TRASHED,
-  });
-  dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  setJournal({
-    ...journal,
-    updatedAt: new Date(),
-    status: JournalStatus.TRASHED,
-  });
-}
-async function removeFromTrash(journal, setJournal, dispatch) {
-  dispatch(setNetworkStatus(NetworkStatus.pending));
-  await rpc.journal.updateJournalStatus({
-    id: journal.id,
-    status: JournalStatus.ACTIVE,
-  });
-  dispatch(setNetworkStatus(NetworkStatus.succeeded));
-  setJournal({
-    ...journal,
-    updatedAt: new Date(),
-    status: JournalStatus.ACTIVE,
-  });
 }

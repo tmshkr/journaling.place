@@ -1,0 +1,5 @@
+{
+  // The repo uses Prisma 5, but the extension checks schemas by Prisma 7's rules
+  // unless it's pinned. Remove this when upgrading to Prisma 7.
+  "prisma.pinToPrisma6": true
+}

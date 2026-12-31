@@ -39,6 +39,9 @@ prismaMock.user.create.mockImplementation((args): any => {
     isEmailVerified: true,
     emailVerified: null,
     salt: null,
+    keyCheck: null,
+    syncSeq: 0,
+    legacyWritesBlocked: false,
     email: data!.email,
     emailNotifications: ["prompt_of_the_day"],
     createdAt: new Date(),
@@ -56,6 +59,12 @@ prismaMock.user.findUniqueOrThrow.mockImplementation((args): any => {
   return user;
 });
 
+prismaMock.user.findUnique.mockImplementation((args): any => {
+  const { where } = args!;
+  if (!where?.id) throw new Error("Only ID lookup supported");
+  return db.users[where.id] ?? null;
+});
+
 prismaMock.journal.create.mockImplementation((args): any => {
   const { data } = args!;
   const journal: Journal = {
@@ -65,41 +74,17 @@ prismaMock.journal.create.mockImplementation((args): any => {
     ciphertext: data!.ciphertext || null,
     iv: data!.iv || null,
     status: data!.status || JournalStatus.ACTIVE,
+    trashedAt: null,
+    version: 0,
+    syncSeq: null,
+    contentId: null,
+    stampedIv: null,
+    stampedStatus: null,
+    writtenAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   };
   const key = `${journal.id}_${journal.authorId}`;
   db.journals[key] = journal;
   return journal;
-});
-
-prismaMock.journal.findUniqueOrThrow.mockImplementation((args): any => {
-  const { id, authorId } = args!.where!.id_authorId!;
-  const journal = db.journals[`${id}_${authorId}`];
-  if (!journal) throw new Error("Not found");
-  return journal;
-});
-
-prismaMock.journal.update.mockImplementation((args): any => {
-  const { id, authorId } = args!.where!.id_authorId!;
-  const { ciphertext, iv, status } = args.data!;
-  const key = `${id}_${authorId}`;
-  const journal = db.journals[key];
-  if (!journal) throw new Error("Not found");
-  const excluded = (args.where.status as { not?: JournalStatus })?.not;
-  if (journal.status === excluded) throw new Error("Not found");
-
-  const updatedJournal: Journal = {
-    id: journal.id,
-    authorId: journal.authorId,
-    promptId: journal.promptId,
-    ciphertext: (ciphertext as Buffer) || journal.ciphertext,
-    iv: (iv as Buffer) || journal.iv,
-    status: (status as JournalStatus) || journal.status,
-    createdAt: journal.createdAt,
-    updatedAt: new Date(),
-  };
-  db.journals[key] = updatedJournal;
-
-  return updatedJournal;
 });

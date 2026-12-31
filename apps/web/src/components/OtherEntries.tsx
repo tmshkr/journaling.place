@@ -1,13 +1,12 @@
 import Link from "next/link";
-import { useQueryClient } from "react-query";
+import { useQuery } from "react-query";
 import { JournalCache, CachedJournal } from "src/services/journal";
 
 import { UndecryptableLabel } from "./UndecryptableLabel";
 import dayjs from "src/lib/dayjs";
 
 export function OtherEntries({ prompt, journal }) {
-  const queryClient = useQueryClient();
-  const cache = queryClient.getQueryData<JournalCache>("journal");
+  const { data: cache } = useQuery<JournalCache>({ queryKey: "journal" });
   if (!journal && !prompt) return null;
   if (!cache) return null;
 

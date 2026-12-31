@@ -191,14 +191,114 @@ Good to know:
 - **Nothing rolls back by itself.** If a new pod never becomes ready, the old one
   keeps serving. But the e2e tests run once the new version is live, so it stays
   live if they fail.
-- **The database isn't rolled back.** Each start runs `prisma db push` with that
-  version's schema, so a schema change has to work with the previous version too.
+- **The database isn't rolled back.** If you restore a backup of it, see
+  [below](#after-restoring-a-backup-of-the-database). Each start runs
+  `prisma db push` with that version's schema, so a schema change has to work with
+  the previous version too.
+  Local-first sync doesn't fully: see [below](#rolling-back-past-local-first-sync).
   Entries are encrypted, so the server can't convert them to an older format.
 - **To turn off follow-up questions**, set `jp:followUpQuestions` to `false` (see
   "Changing a value") and deploy, rather than rolling back the code.
 - **`kubectl rollout undo` is only a stopgap.** It restores the old image, but the
   ConfigMap and Secret keep their new values, so `/api/info` still reports the
   new version, and Pulumi doesn't know about it. Redeploy as above afterwards.
+
+### Deploying local-first sync
+
+For the first version in which the web app keeps entries on the device
+(`apps/web/src/services/sync` exists):
+
+- **There is nothing to migrate.** The server numbers existing entries when they
+  are first read or written, and a device adds an account's key check once it has
+  every entry.
+- **Server and client go out together**, in one image. Tabs that are already open
+  go on working with the new server until they are reloaded. A new tab can't sync
+  with an old server: what is written in it stays on the device until it reaches a
+  new one.
+- **The password can't be changed in a tab that was open before the deploy.** It
+  says "Password could not be updated. Please try again.", and then can't open the
+  entries. Nothing has changed on the server: after reloading the page, the entries
+  are there, and the password can be changed.
+- **Let no pod with older code run on**, such as in a second Deployment on the
+  same database. While the old pod is being replaced, a password change on it
+  leaves an old key check behind, if the account already has one. The clean-up
+  below repairs that, once the old pod is gone.
+- **The database user needs the `changeStream` privilege**, which `readWrite` on
+  the app's database includes. Without it, devices only see each other's changes
+  when they reconnect.
+
+### Rolling back past local-first sync
+
+The version before it can read everything that the new one has saved, and entries
+that it writes are picked up when you go forward again. Four things don't work
+by themselves:
+
+- ⚠️ **A device can miss an edit, and then save over it.** The old version keeps
+  entries on the device, and only asks the server for those with an `updatedAt`
+  since it last did. An edit keeps the time at which it was made, so one that was
+  synced later, such as after a while offline, can be older than that. This only
+  concerns devices that still have those entries, because the new version clears
+  them once it has every entry. To get everything again, the user logs out there
+  and signs in, before editing anything. The old version's "Clear Local Data" does
+  the same, but it's only offered when nothing can be decrypted.
+- **Edits that a device hasn't synced yet** stay on it, encrypted, but the old
+  version doesn't show them. They sync once the new version is back and the same
+  account opens it on that device.
+- ⚠️ **Unset `keyCheck` for every user before going forward again**, once no pod
+  with the new version is left. A password change in the old version replaces the
+  salt but leaves the old check. The right password would then fail it, and
+  only open the journal through a recent entry. An account without entries would
+  refuse it on every new device. Devices that have the key add the check back.
+
+  ```js
+  db.User.updateMany({}, { $unset: { keyCheck: "" } })
+  ```
+
+- **`legacyWritesBlocked`** is set for everyone who has changed their password in
+  the new version. The new server then refuses saves from tabs with the old one,
+  as it can't tell which key they use. Going back to a version from before local-first
+  sync needs nothing, because its server doesn't look at the field. Only a version
+  whose server has `apps/trpc-server/src/sync/userWrite.ts`, but whose web app has
+  no `apps/web/src/services/sync`, can't save for those users until it's unset. None
+  has been deployed to production.
+
+  ```js
+  db.User.updateMany({ legacyWritesBlocked: true }, { $unset: { legacyWritesBlocked: "" } })
+  ```
+
+  ⚠️ Don't run this while the new version is live. A tab that still has the key from
+  before a password change could then save entries that the new password can't open.
+
+Run these in `mongosh`, on that environment's database.
+
+### After restoring a backup of the database
+
+Devices remember the number of the last write that they got, in a sequence that
+the server keeps for each user (`User.syncSeq`). A backup has lower numbers. The
+server gives a device everything again if its number is higher than the user's, but
+it can't tell once new writes have passed the device's number, and the device then
+never gets some of the entries. So give every entry a new number, higher than any
+that a device can have. **Before the app runs on the restored database**, run this
+in `mongosh`, on that database, in this order:
+
+```js
+db.User.updateMany({}, { $inc: { syncSeq: 1000000 } })
+db.Journal.updateMany({}, { $unset: { syncSeq: "" } })
+```
+
+The server numbers the entries again when each user's are next read or written, and
+every device then gets all of them. After another restore, add a million more than
+the last time (`2000000`, and so on), because that backup can be from before this
+one.
+
+What was saved after the backup was made:
+
+- **A text that was changed since** is replaced by the one from the backup. A
+  device that had the newer one sets it aside, and asks the user to review it. The
+  user should open the app on each device, because no other one gets that text.
+- **An entry that was created since** stays on the devices that have it, but isn't
+  sent again until its text is edited there.
+- **A password that was changed since** is the old one again.
 
 ### Moving an environment to another cluster
 

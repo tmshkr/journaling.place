@@ -18,7 +18,6 @@ export const columns = helper.columns([
     header: "Entry",
     cell: ({ row }) => <EntryLink journal={row.original} />,
   }),
-  // The cache holds dates as either strings or Date objects.
   helper.accessor((journal) => new Date(journal.createdAt), {
     id: "created",
     header: "Created",

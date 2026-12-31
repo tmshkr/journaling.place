@@ -163,7 +163,7 @@ html:has(.closed-notebook) {
   justify-content: center;
   gap: 8px;
   min-height: 44px;
-  padding: 0 18px;
+  padding: 5px 18px; // above and below it only counts for more than one line
   border: 1px solid;
   border-radius: 6px;
   font-size: 15px;

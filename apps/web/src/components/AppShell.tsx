@@ -1,6 +1,7 @@
 import { Fragment, useState, useEffect, useRef } from "react";
 import { Dialog, Transition } from "@headlessui/react";
 import {
+  ArrowDownOnSquareIcon,
   Bars3BottomLeftIcon,
   CloudIcon,
   FolderIcon,
@@ -17,29 +18,52 @@ import { clsx } from "clsx";
 import { useAppSelector } from "src/store";
 import { useSession } from "src/services/authClient";
 import { getPathRoot } from "src/utils/path";
-import { selectNetworkStatus, NetworkStatus } from "src/store/network";
+import {
+  NetworkStatus,
+  selectHasFailedSave,
+  selectIsWaitingForServer,
+  selectNetworkStatus,
+} from "src/store/network";
 
 import { NotebookIcon } from "./NotebookIcon";
+import { PasswordChangeNotice } from "./PasswordChangeNotice";
 import { SearchBar } from "./SearchBar";
 import { SearchResults } from "./SearchResults";
+import { SessionNotices } from "./SessionNotices";
+import { SetAsideNotice } from "./SetAsideNotice";
 import { FloatingActionButton } from "src/components/FloatingActionButton";
 
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { logout } from "src/services/auth";
+import { selectLogout } from "src/store/logout";
 
 import styles from "./AppShell.module.css";
 
+const statusLabels: Record<NetworkStatus, string> = {
+  idle: "Not synced yet",
+  pending: "Syncing",
+  succeeded: "Synced",
+  saved: "Saved on this device",
+  failed: "Couldn't sync",
+};
+
 export function AppShell({ children }) {
   const spinnerTimeoutRef: any = useRef(null);
-  const [statusIcon, setStatusIcon] = useState("idle");
+  const [statusIcon, setStatusIcon] = useState(NetworkStatus.idle);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchResults, setSearchResults] = useState([]);
   const [search, setSearch] = useState("");
 
   const router = useRouter();
-  const { user } = useSession();
+  const { user, status } = useSession();
   const networkStatus = useAppSelector(selectNetworkStatus);
+  const isWaitingForServer = useAppSelector(selectIsWaitingForServer);
+  const hasFailedSave = useAppSelector(selectHasFailedSave);
+  const { isRunning: isLoggingOut } = useAppSelector(selectLogout);
+  const statusLabel = hasFailedSave
+    ? "Couldn't save on this device"
+    : statusLabels[statusIcon];
 
   useEffect(() => {
     clearTimeout(spinnerTimeoutRef.current);
@@ -63,6 +87,13 @@ export function AppShell({ children }) {
     succeeded: (
       <CloudIcon
         data-test="network-succeeded"
+        className="h-[22px] w-[22px]"
+        aria-hidden="true"
+      />
+    ),
+    saved: (
+      <ArrowDownOnSquareIcon
+        data-test="network-saved"
         className="h-[22px] w-[22px]"
         aria-hidden="true"
       />
@@ -106,14 +137,18 @@ export function AppShell({ children }) {
       current: pathRoot === "/settings",
     },
     {
-      name: "Log Out",
-      onClick: logout,
+      name: isLoggingOut ? "Logging out…" : "Log Out",
+      onClick: () => logout(),
       icon: LockClosedIcon,
     },
   ];
 
   return (
     <div data-test="app-shell" className="cover min-h-screen">
+      {/* Screen readers don't read a link again when its name changes. */}
+      <p aria-live="polite" className="sr-only">
+        {isLoggingOut && "Logging out…"}
+      </p>
       <Transition.Root show={sidebarOpen} as={Fragment}>
         <Dialog
           as="div"
@@ -191,21 +226,47 @@ export function AppShell({ children }) {
               />
             </button>
             <SearchBar {...{ search, setSearch, setSearchResults, user }} />
-            <button
-              type="button"
+            {/* What role="status" does. The tests find the journal grid's by
+                that role, as the only one on the page. */}
+            <div
+              aria-live="polite"
+              aria-atomic="true"
               data-test="network-status"
-              className="grid h-11 w-11 flex-none place-items-center rounded-md"
+              title={statusLabel}
+              className="grid h-11 w-11 flex-none place-items-center"
             >
-              <span className="sr-only">View notifications</span>
+              <span className="sr-only">{statusLabel}</span>
               {statusIcons[statusIcon]}
-            </button>
+            </div>
 
             <SearchResults
               {...{ search, setSearch, searchResults, setSearchResults }}
             />
           </div>
 
-          <main className="shell-main flex flex-1 flex-col">{children}</main>
+          <main className="shell-main flex flex-1 flex-col">
+            {isWaitingForServer && (
+              <p
+                role="alert"
+                className="bg-paper-shade px-[22px] py-3 text-sm md:px-10"
+              >
+                Waiting for a connection to open your journal.
+              </p>
+            )}
+            <SessionNotices />
+            {status !== "replaced" && <PasswordChangeNotice />}
+            {hasFailedSave && status !== "replaced" && (
+              <p
+                role="alert"
+                className="bg-paper-shade px-[22px] py-3 text-sm text-error md:px-10"
+              >
+                Your latest changes aren&apos;t saved yet. Keep this tab open
+                while the app tries again.
+              </p>
+            )}
+            <SetAsideNotice />
+            {children}
+          </main>
           <FloatingActionButton />
         </div>
       </div>
@@ -240,13 +301,18 @@ function Navigation({
           key={item.name}
           href={item.href ? item.href : "#"}
           aria-current={item.current ? "page" : undefined}
-          onClick={() => {
+          onClick={(event) => {
+            // Going to "#" would open a new entry in place of the one on screen.
+            if (!item.href) event.preventDefault();
             item.onClick?.();
             onNavigate?.();
           }}
           className={clsx(
             "flex h-11 items-center gap-3 rounded-l-md text-[15px] -outline-offset-2 hover:text-cover-ink",
             item.current ? "font-semibold text-cover-ink" : "text-cover-muted",
+            // It stays in the left half of the screen, also in the drawer on a
+            // phone, because "Log out anyway" opens in the right one.
+            !item.href && "max-w-[calc(50vw-20px)]",
           )}
         >
           <item.icon className="h-5 w-5 flex-none" aria-hidden="true" />

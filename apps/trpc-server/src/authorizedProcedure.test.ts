@@ -71,3 +71,34 @@ describe("authorizedProcedure", () => {
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
+
+// The sync procedures check the key themselves, where it matters.
+describe("the sync router", () => {
+  const watch = (session: any) => createTestClient(session).sync.changes();
+
+  it("accepts a session with an old salt", async () => {
+    await expect(
+      watch({ userId: testUser.id, salt: Buffer.from([1, 2, 4]) })
+    ).resolves.toBeDefined();
+  });
+
+  it.each([
+    ["a client that isn't signed in", () => null],
+    [
+      "a client whose user no longer exists",
+      () => ({ userId: "missing", salt: null }),
+    ],
+  ])("rejects %s", async (_, session) => {
+    await expect(watch(session())).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+  });
+
+  // UNAUTHORIZED would tell the client that it has to sign in again.
+  it("doesn't call a database failure unauthorized", async () => {
+    prismaMock.user.findUnique.mockRejectedValueOnce(
+      new Error("database is down")
+    );
+    await expect(watch(validSession())).rejects.toThrow("database is down");
+  });
+});

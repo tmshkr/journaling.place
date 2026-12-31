@@ -18,6 +18,15 @@ $text-width: 632px;
     --entry-inset: max(24px, calc((100% - #{$text-width}) / 2));
   }
 
+  // In a dialog, which has margins of its own.
+  &.entry-in-dialog {
+    --entry-inset: 0px;
+
+    .ql-editor {
+      padding-top: 0;
+    }
+  }
+
   .ql-container.ql-snow {
     display: flex;
     flex: 1;

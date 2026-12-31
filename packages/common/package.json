@@ -12,6 +12,7 @@
   "license": "ISC",
   "dependencies": {
     "@repo/env": "workspace:*",
-    "better-auth": "^1.7.32"
+    "better-auth": "^1.7.32",
+    "zod": "^3.25.76"
   }
 }

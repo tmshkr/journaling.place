@@ -21,6 +21,7 @@
     "e2e:test": "dotenvx run -f test.env -- pnpm --filter e2e run test",
     "e2e:report": "turbo run report --filter=e2e",
     "test": "vitest run",
+    "test:mongo": "./scripts/test-mongo.sh",
     "test:watch": "vitest",
     "update-dockerfiles": "./scripts/update-dockerfiles.mjs Dockerfile Dockerfile.dev"
   },
@@ -29,7 +30,6 @@
     "@prisma/client": "^5.5.2",
     "@types/node": "^22.20.8",
     "@vercel/ncc": "^0.38.1",
-    "axios": "^1.6.0",
     "dayjs": "^1.11.10",
     "eslint": "8.52.0",
     "eslint-config-custom": "workspace:*",

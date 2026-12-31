@@ -1,43 +1,86 @@
-import { Fragment } from "react";
+import { Fragment, useEffect, useRef } from "react";
 import { clsx } from "clsx";
 import { Dialog, Transition } from "@headlessui/react";
 
 import { useAppDispatch, useAppSelector } from "src/store";
+import { closeLogoutWarning } from "src/store/logout";
 import { selectModal, setModal } from "src/store/modal";
 import { CreateNewEntryModal } from "./CreateNewEntryModal";
 import { DecryptionError } from "./DecryptionError";
 import { DeleteEntryModal } from "./DeleteEntryModal";
+import { LogoutWarning } from "./LogoutWarning";
 import { PasswordInput } from "./PasswordInput";
+import { PreviousPassword } from "./PreviousPassword";
+import { ReviewVersions } from "./ReviewVersions";
 import { UndecryptableJournals } from "./UndecryptableJournals";
 
 const modals = {
   CreateNewEntryModal,
   DecryptionError,
   DeleteEntryModal,
+  LogoutWarning,
   PasswordInput,
+  PreviousPassword,
+  ReviewVersions,
   UndecryptableJournals,
 };
 
-export function Modal() {
+interface ModalProps {
+  /** Leaves out the dialogs that ask for a password and can't be closed. */
+  arePasswordsHidden?: boolean;
+}
+
+export function Modal({ arePasswordsHidden = false }: ModalProps) {
   const dispatch = useAppDispatch();
-  const modal = useAppSelector(selectModal);
-  if (!modal.name) return null;
+  const selected = useAppSelector(selectModal);
+  const isHidden = arePasswordsHidden && selected.keepOpen;
+  const modal = isHidden ? { ...selected, isVisible: false } : selected;
+  // A dialog stays the same while it fades out.
+  const shownName = useRef(modal.name);
+  if (modal.isVisible) shownName.current = modal.name;
+  const name = shownName.current;
+
+  // Each time that one opens, it gets a new Transition. If one opened while
+  // Headless UI was still removing the last, it could stay empty, with the page
+  // behind it blocked, or never show.
+  const wasVisible = useRef(false);
+  const openings = useRef(0);
+  if (modal.isVisible && !wasVisible.current) openings.current++;
+  wasVisible.current = modal.isVisible;
+
+  // Headless UI only does this when a dialog opens, and not when another one
+  // takes its place.
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!panel.current || panel.current.contains(document.activeElement)) return;
+    panel.current
+      .querySelector<HTMLElement>("input, button:not(:disabled)")
+      ?.focus();
+  }, [name]);
+
+  if (!name) return null;
   // Render the modal as its own component. Passing the function itself as
   // Dialog.Panel's child makes Headless UI call it as a render prop, so its
   // hooks run in the panel's render and switching modals crashes React
   // ("Rendered fewer hooks than expected").
-  const ModalContent = modals[modal.name];
+  const ModalContent = modals[name];
   // On phones it slides up from the bottom, within reach of the thumb.
-  const isSheet = modal.name === "CreateNewEntryModal";
+  const isSheet = name === "CreateNewEntryModal";
 
   return (
-    <Transition.Root show={modal.isVisible} as={Fragment}>
+    <Transition.Root
+      key={openings.current}
+      appear
+      show={modal.isVisible}
+      as={Fragment}
+    >
       <Dialog
         as="div"
         className="relative z-50"
         onClose={() => {
           if (modal.keepOpen) return;
-          dispatch(setModal({ ...modal, isVisible: false }));
+          if (name === "LogoutWarning") dispatch(closeLogoutWarning());
+          else dispatch(setModal({ isVisible: false }));
         }}
       >
         <Transition.Child
@@ -69,11 +112,16 @@ export function Modal() {
               leaveTo="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
             >
               <Dialog.Panel
+                ref={panel}
                 className={clsx(
-                  "sheet relative w-full max-w-[480px] overflow-hidden transition-all",
+                  "sheet relative w-full overflow-hidden transition-all",
+                  // Two texts beside each other.
+                  name === "ReviewVersions" ? "max-w-[860px]" : "max-w-[480px]",
                   isSheet
                     ? "pb-[26px] max-sm:!rounded-[0_18px_0_0] sm:pb-3"
                     : "px-6 py-7",
+                  // Its texts need the height of a small phone.
+                  name === "ReviewVersions" && "short:py-4",
                 )}
               >
                 <ModalContent />

@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import { useForm } from "react-hook-form";
-import { ClosedNotebook } from "src/components/ClosedNotebook";
+import { SignInCard } from "src/components/SignInCard";
 import { authClient, useSession } from "src/services/authClient";
 
 export default function SignInPage() {
   const router = useRouter();
-  const { user } = useSession();
+  const { status } = useSession();
+  const isSignedIn = status === "authenticated" || status === "replaced";
   const [sentTo, setSentTo] = useState("");
   // Anything typed or sent before the page is interactive would be lost.
   const [isInteractive, setIsInteractive] = useState(false);
@@ -27,8 +28,8 @@ export default function SignInPage() {
   }, []);
 
   useEffect(() => {
-    if (user) router.replace("/");
-  }, [user]);
+    if (isSignedIn) router.replace("/");
+  }, [isSignedIn]);
 
   const onSubmit = async ({ email }: { email: string }) => {
     const { error } = await authClient.signIn.magicLink({
@@ -48,7 +49,7 @@ export default function SignInPage() {
     setSentTo(email);
   };
 
-  if (user) return null;
+  if (isSignedIn) return null;
 
   if (sentTo) {
     return (
@@ -101,18 +102,5 @@ export default function SignInPage() {
         </button>
       </form>
     </SignInCard>
-  );
-}
-
-function SignInCard({ title, children }) {
-  return (
-    <main>
-      <ClosedNotebook>
-        <h1 className="mb-[22px] font-print text-[32px] leading-[34px]">
-          {title}
-        </h1>
-        {children}
-      </ClosedNotebook>
-    </main>
   );
 }

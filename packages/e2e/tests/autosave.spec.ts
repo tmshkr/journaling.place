@@ -130,6 +130,39 @@ test("a late save goes to the entry it was made in", async ({ page }) => {
   ).not.toContainText("edited");
 });
 
+test("what is typed while the browser can't open the database is saved once it can", async ({
+  page,
+}) => {
+  // The app waits longer after each time that it fails.
+  test.setTimeout(60 * 1000);
+  await openEditor(page);
+  await page.addInitScript(() => {
+    const { open } = IDBFactory.prototype;
+    IDBFactory.prototype.open = function (name, version) {
+      if (name.startsWith("rxdb-") && !window["test-can-open"]) {
+        throw new DOMException("Broken", "UnknownError");
+      }
+      return open.call(this, name, version);
+    };
+  });
+  await page.goto("/new");
+  await page.waitForSelector('[data-test="network-error"]');
+  const id = `opened late ${Date.now()}`;
+  await typeInEditor(page, id);
+  await expect(page.getByText("aren't saved yet")).toBeVisible();
+
+  // Without a reload, which would lose the text.
+  await page.evaluate(() => (window["test-can-open"] = true));
+  await page.waitForSelector('[data-test="network-succeeded"]', {
+    timeout: 40_000,
+  });
+  await expect(page.getByText("aren't saved yet")).toBeHidden();
+  await page.evaluate(() => window["next"].router.push("/journal"));
+  await expect(
+    page.locator('[data-test="JournalList-entry"]', { hasText: id })
+  ).toHaveCount(1);
+});
+
 test("an entry is only deleted from the trash, along with its last edit", async ({
   page,
 }) => {
@@ -172,5 +205,7 @@ test("an entry is only deleted from the trash, along with its last edit", async 
     .findOne({ _id: new ObjectId(path.split("/").pop()) });
   await mongoClient.close();
   expect(entry?.status).toBe("DELETED");
-  expect(entry?.ciphertext).toBeNull();
+  // Absent, or null as older code leaves them.
+  expect(entry?.ciphertext ?? null).toBeNull();
+  expect(entry?.iv ?? null).toBeNull();
 });

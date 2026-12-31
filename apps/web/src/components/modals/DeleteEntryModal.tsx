@@ -1,13 +1,10 @@
 import { useState } from "react";
 import { Dialog } from "@headlessui/react";
 import { useQueryClient } from "react-query";
-import { JournalStatus } from "@prisma/client";
 
 import { useAppDispatch, useAppSelector } from "src/store";
 import { selectModal, setModal } from "src/store/modal";
-import { setNetworkStatus, NetworkStatus } from "src/store/network";
 import type { JournalCache } from "src/services/journal";
-import { rpc } from "src/services/rpc";
 
 // Asks before an entry in the trash is deleted for good.
 export function DeleteEntryModal() {
@@ -29,25 +26,16 @@ export function DeleteEntryModal() {
     if (!journalId) return;
     setIsDeleting(true);
     setHasFailed(false);
-    dispatch(setNetworkStatus(NetworkStatus.pending));
     try {
-      await rpc.journal.updateJournalStatus({
-        id: journalId,
-        status: JournalStatus.DELETED,
-      });
+      const { deleteEntryForever } = await import("src/services/sync/entries");
+      await deleteEntryForever(journalId);
     } catch (err) {
       console.error(err);
-      dispatch(setNetworkStatus(NetworkStatus.failed));
       setHasFailed(true);
       setIsDeleting(false);
       return;
     }
-    dispatch(setNetworkStatus(NetworkStatus.succeeded));
     close();
-    // A sync that is already running may have missed the deletion.
-    queryClient.invalidateQueries("journal", undefined, {
-      cancelRefetch: true,
-    });
   };
 
   return (
