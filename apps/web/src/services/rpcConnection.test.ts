@@ -60,6 +60,7 @@ beforeEach(async () => {
 afterEach(async () => {
   connection.close();
   await stopServer();
+  vi.unstubAllGlobals();
 });
 
 describe("connect", () => {
@@ -184,6 +185,40 @@ describe("connect", () => {
     window.dispatchEvent(new Event("offline"));
     window.dispatchEvent(new Event("online"));
     await expect(outcome).resolves.toBe("failed");
+  });
+
+  // On a slow connection, closing takes as long as the server's answer to it.
+  it("fails a call that was under way when the browser is online before the old socket has closed", async () => {
+    const sockets: WebSocket[] = [];
+    const Original = globalThis.WebSocket;
+    vi.stubGlobal(
+      "WebSocket",
+      class extends Original {
+        constructor(url: string) {
+          super(url);
+          sockets.push(this);
+        }
+      }
+    );
+    connection.close();
+    connection = connect(`ws://localhost:${port}`, { onChange });
+    client = createORPCClient(connection.link);
+    const outcome = client.save().then(
+      () => "answered",
+      () => "failed"
+    );
+    await vi.waitFor(() => expect(saved).toHaveBeenCalled());
+    onChange.mockClear();
+
+    sockets[0].close();
+    expect(sockets[0].readyState).toBe(Original.CLOSING);
+    window.dispatchEvent(new Event("online"));
+
+    await client.echo("reconnected");
+    expect(onChange.mock.calls).toEqual([[false], [true]]);
+    await expect(
+      Promise.race([outcome, noticeDisconnection().then(() => "hangs")])
+    ).resolves.toBe("failed");
   });
 
   it("doesn't wait for the next attempt when the browser is online again", async () => {
