@@ -1,11 +1,9 @@
 import { ORPCError } from "@orpc/server";
 import { keyCheckSchema } from "common/sync/schemas.ts";
-import { Binary, ObjectId } from "mongodb";
 import { z } from "zod";
 import { bytesSchema } from "../bytes.ts";
 import { authorizedProcedure } from "../index.ts";
-import type { UserDocument } from "../sync/documents.ts";
-import { toKeyCheckDocument } from "../sync/keyCheck.ts";
+import { toKeyCheckColumns } from "../sync/keyCheck.ts";
 
 /**
  * Saves the salt of a new account, with the check of the key that was made with
@@ -15,32 +13,23 @@ export const setSalt = authorizedProcedure
   .input(
     z.object({
       salt: bytesSchema,
-      // Tabs with an older version of the app send none.
-      keyCheck: keyCheckSchema.optional(),
+      keyCheck: keyCheckSchema,
     })
   )
   .handler(async ({ context, input }) => {
-    const { user, mongoClient } = context;
+    const { user, prisma } = context;
     const { salt, keyCheck } = input;
 
-    // One operation, so that of two clients setting up at once, only one's
-    // salt is kept, with its check. `null` also matches a user without the field.
-    const { matchedCount } = await mongoClient
-      .db()
-      .collection<UserDocument>("User")
-      .updateOne(
-        { _id: new ObjectId(user.id), salt: null },
-        {
-          $set: {
-            salt: new Binary(Buffer.from(salt.data)),
-            ...(keyCheck && { keyCheck: toKeyCheckDocument(keyCheck) }),
-            updatedAt: new Date(),
-          },
-          // A check that isn't for this salt would refuse the right password.
-          ...(!keyCheck && { $unset: { keyCheck: "" as const } }),
-        }
-      );
-    if (!matchedCount) {
+    // One statement, so that of two clients setting up at once, only one's salt
+    // is kept, with its check.
+    const { count } = await prisma.user.updateMany({
+      where: { id: user.id, salt: null },
+      data: {
+        salt: new Uint8Array(salt.data),
+        ...toKeyCheckColumns(keyCheck),
+      },
+    });
+    if (!count) {
       throw new ORPCError("BAD_REQUEST", {
         message: "User already has salt.",
       });

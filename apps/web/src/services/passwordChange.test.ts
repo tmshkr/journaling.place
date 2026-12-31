@@ -3,7 +3,7 @@
 import "fake-indexeddb/auto";
 import { ORPCError } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createObjectId } from "../utils/objectId";
+import { createId } from "common/ids";
 import { deriveKey } from "./cipher";
 import * as journal from "./crypto";
 import { getJournalCache } from "./journal";
@@ -146,7 +146,7 @@ const texts = () =>
   Object.values(getJournalCache().journalsById)
     .map(({ plaintext }) => plaintext)
     .sort();
-const write = async (plaintext: string, id = createObjectId()) => {
+const write = async (plaintext: string, id = createId()) => {
   await saveEntry({ id, plaintext, prompt: null, baseContentId: null });
   return id;
 };
@@ -476,7 +476,7 @@ describe("before the change", () => {
 
   it("refuses while something typed isn't even saved", async () => {
     await open();
-    noteUnsaved(createText({ userId, id: createObjectId() }));
+    noteUnsaved(createText({ userId, id: createId() }));
     await expect(afterWaiting(change())).rejects.toThrow(notSynced);
     expect(changes).toEqual([]);
   });
@@ -492,7 +492,7 @@ describe("before the change", () => {
 
   it("waits until everything is saved and synced", async () => {
     await open();
-    const text = createText({ userId, id: createObjectId() });
+    const text = createText({ userId, id: createId() });
     noteUnsaved(text);
     const result = change();
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -533,7 +533,7 @@ describe("before the change", () => {
   // current one doesn't touch.
   it("goes on if an edit only waits for an earlier password", async () => {
     await open();
-    const id = createObjectId();
+    const id = createId();
     const other = await newKey("earlier password");
     const edit = { ...(await writtenElsewhere("")), id, salt: other.salt };
     await db.entries.insert({ ...edit, dirty: true });
@@ -926,7 +926,7 @@ describe("what was encrypted with the old key", () => {
   it("re-encrypts set-aside versions though an edit can't be synced", async () => {
     await open("text");
     await setAsideMine();
-    const id = createObjectId();
+    const id = createId();
     const other = await newKey("earlier password");
     const edit = { ...(await writtenElsewhere("")), id, salt: other.salt };
     await db.entries.insert({ ...edit, dirty: true });

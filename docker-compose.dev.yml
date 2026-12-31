@@ -16,8 +16,8 @@ services:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set it in .env.docker}
       EMAIL_SECRET: ${EMAIL_SECRET:?set it in .env.docker}
       EMAIL_FROM: ${EMAIL_FROM:?set it in .env.docker}
-      MONGO_URI: mongodb://root:${MONGO_PASSWORD:-local-password}@jpdb/jp-dev?authSource=admin&tls=false
-      # Optional. Sign-in links for this user go to the `testing` collection.
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:-local-password}@jpdb/jp
+      # Optional. Sign-in links for this user go to the `TestSignInLink` table.
       TEST_USER_EMAIL: ${TEST_USER_EMAIL:-}
       # Optional. Reported by /api/info.
       VERSION_LABEL: ${VERSION_LABEL:-}
@@ -33,6 +33,9 @@ services:
       - /app/apps/web/node_modules
       # Not on the mounted source: under rootless Docker the container can't write there.
       - /app/apps/web/.next
+      - /app/packages/common/node_modules
+      # The Prisma client that Dockerfile.dev generated.
+      - /app/packages/common/prisma/generated
       - /app/packages/env/node_modules
       - /app/packages/eslint-config-custom/node_modules
       - ./:/app

@@ -1,24 +1,23 @@
 import { env } from "@repo/env";
 import { test, expect, Browser, BrowserContext, Page } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import { Database } from "../utils/database";
 import { changePassword } from "../utils/changePassword";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { navigate } from "../utils/navigate";
 import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { requestMailedLink } from "../utils/requestMailedLink";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MAILPIT_URL, MONGO_URI } = env;
+const { MAILPIT_URL } = env;
 
 // A password is checked against the account and not against its entries, so
 // each test needs an account of its own, and a Mailpit to sign in to it.
 test.skip(!MAILPIT_URL, "Needs a Mailpit (MAILPIT_URL)");
 
-let mongoClient: MongoClient;
+let database: Database;
 const contexts: BrowserContext[] = [];
 
 test.beforeAll(async () => {
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
 });
 
 test.beforeEach(() => {
@@ -29,10 +28,11 @@ test.afterEach(async () => {
   for (const context of contexts.splice(0)) await context.close();
 });
 
-test.afterAll(() => mongoClient?.close());
+test.afterAll(() => database?.close());
 
-const users = () => mongoClient.db().collection("User");
-const journals = () => mongoClient.db().collection("Journal");
+
+const findUserId = async (email: string) =>
+  (await database.users.find({ email }))!.id;
 
 const passwordInput = (page: Page) => page.locator("#password");
 const isOpen = (page: Page) =>
@@ -120,21 +120,21 @@ test("an account without a check gets one, and then refuses a wrong password aft
   const { page, email } = await openNewAccount(browser);
   await enterJournalPassword(page, { saveSession: false });
   await isOpen(page);
-  const { _id } = (await users().findOne({ email }))!;
+  const { id } = (await database.users.find({ email }))!;
   await navigate(page, "/new");
   await page.waitForURL("**/new");
   await typeInEditor(page, "text");
-  await expect.poll(() => journals().countDocuments({ authorId: _id })).toBe(1);
+  await expect.poll(() => database.journals.count({ authorId: id })).toBe(1);
 
   // As if it was made by a version of the app without checks.
-  await users().updateOne({ _id }, { $unset: { keyCheck: "" } });
+  await database.setKeyCheck({ userId: id, from: null });
   await page.goto("/journal");
   await expect
-    .poll(async () => (await users().findOne({ _id }))!.keyCheck)
+    .poll(async () => (await database.users.find({ id }))!.keyCheckCiphertext)
     .toBeTruthy();
   await expect(passwordInput(page)).toHaveCount(0);
 
-  await journals().deleteMany({ authorId: _id });
+  await database.journals.delete({ authorId: id });
   await expectOnlyRightPasswordOpens(await openSecondDevice(browser, page));
 });
 
@@ -145,11 +145,11 @@ test("a password that nothing can check has to be entered twice", async ({
   await enterJournalPassword(first, { saveSession: false });
   await isOpen(first);
   // As if it was made by a version of the app without checks.
-  await users().updateOne({ email }, { $unset: { keyCheck: "" } });
+  await database.setKeyCheck({ userId: await findUserId(email), from: null });
   const page = await openSecondDevice(browser, first);
   // Or it could give the account a check.
   await first.context().close();
-  const hasCheck = async () => !!(await users().findOne({ email }))!.keyCheck;
+  const hasCheck = async () => !!(await database.users.find({ email }))!.keyCheckCiphertext;
 
   await submitPassword(page, "a typo");
   await expect(page.getByText("no entries yet to check")).toBeVisible();
@@ -184,17 +184,17 @@ test("the confirming step ends if the password is changed elsewhere", async ({
   const { page: first, email } = await openNewAccount(browser);
   await enterJournalPassword(first, { saveSession: false });
   await isOpen(first);
-  const { salt, keyCheck } = (await users().findOne({ email }))!;
-  await users().updateOne({ email }, { $unset: { keyCheck: "" } });
+  const user = (await database.users.find({ email }))!;
+  await database.setKeyCheck({ userId: user.id, from: null });
   const page = await openSecondDevice(browser, first);
   await submitPassword(page, "a typo");
   await page.locator("#confirm_password").waitFor();
 
-  await users().updateOne({ email }, { $set: { keyCheck } });
+  await database.setKeyCheck({ userId: user.id, from: user });
   await first.goto("/settings");
   await isOpen(first);
   await changePassword(first);
-  expect((await users().findOne({ email }))!.salt).not.toEqual(salt);
+  expect((await database.users.find({ email }))!.salt).not.toEqual(user.salt);
   await lookAt(page);
   await expect(passwordInput(page)).toHaveValue("");
   await expectOnlyRightPasswordOpens(page);
@@ -206,15 +206,15 @@ test("a session that ends before the password is confirmed says that nothing can
   const { page: first, email } = await openNewAccount(browser);
   await enterJournalPassword(first, { saveSession: false });
   await isOpen(first);
-  const { _id } = (await users().findOne({ email }))!;
-  await users().updateOne({ _id }, { $unset: { keyCheck: "" } });
+  const { id } = (await database.users.find({ email }))!;
+  await database.setKeyCheck({ userId: id, from: null });
   const page = await openSecondDevice(browser, first);
   await first.context().close();
   await submitPassword(page, "testpassword");
   await page.locator("#confirm_password").waitFor();
 
   // The connection keeps the session that it was opened with.
-  await mongoClient.db().collection("Session").deleteMany({ userId: _id });
+  await database.sessions.delete({ userId: id });
   await confirmPassword(page, "testpassword");
   const notice = page.locator('[data-test="session-expired"]');
   await expect(notice).toContainText("before your journal could be opened");
@@ -232,7 +232,7 @@ test("a session that ends before the password is confirmed says that nothing can
   await navigate(page, "/new");
   await page.waitForURL("**/new");
   await typeInEditor(page, "after signing in again");
-  await expect.poll(() => journals().countDocuments({ authorId: _id })).toBe(1);
+  await expect.poll(() => database.journals.count({ authorId: id })).toBe(1);
 });
 
 for (const looksAgain of [false, true]) {
@@ -282,9 +282,10 @@ test("a password that wrote entries still opens them after a logout, though the 
   const { page: first, email } = await openNewAccount(browser);
   await enterJournalPassword(first, { saveSession: false });
   await isOpen(first);
-  const { _id, keyCheck } = (await users().findOne({ email }))!;
-  expect(keyCheck).toBeTruthy();
-  await users().updateOne({ _id }, { $unset: { keyCheck: "" } });
+  const user = (await database.users.find({ email }))!;
+  const { id } = user;
+  expect(user.keyCheckCiphertext).toBeTruthy();
+  await database.setKeyCheck({ userId: id, from: null });
   const page = await openSecondDevice(browser, first);
   await first.context().close();
   await submitPassword(page, "mistyped");
@@ -292,13 +293,13 @@ test("a password that wrote entries still opens them after a logout, though the 
   await expect(passwordInput(page)).toHaveCount(0);
   await isOpen(page);
   // This device gives the account a check too, but the first one was first.
-  expect((await users().findOne({ _id }))!.keyCheck).toBeTruthy();
-  await users().updateOne({ _id }, { $set: { keyCheck } });
+  expect((await database.users.find({ id }))!.keyCheckCiphertext).toBeTruthy();
+  await database.setKeyCheck({ userId: id, from: user });
 
   await navigate(page, "/new");
   await page.waitForURL("**/new");
   await typeInEditor(page, "written with the mistyped password");
-  await expect.poll(() => journals().countDocuments({ authorId: _id })).toBe(1);
+  await expect.poll(() => database.journals.count({ authorId: id })).toBe(1);
   await isOpen(page);
   await page.getByRole("link", { name: "Log Out" }).click();
   await expect(page.locator('[data-test="sign-in-button"]')).toBeVisible({
@@ -327,5 +328,5 @@ test("the session never has the check", async ({ browser }) => {
   const response = await page.request.get("/api/auth/get-session");
   const { user } = await response.json();
   expect(user.salt).toBeTruthy();
-  expect(user).not.toHaveProperty("keyCheck");
+  expect(Object.keys(user).join()).not.toMatch(/keyCheck/i);
 });

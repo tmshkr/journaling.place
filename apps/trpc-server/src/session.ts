@@ -1,4 +1,4 @@
-import type { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client.ts";
 import { betterAuth } from "better-auth";
 import { sharedAuthOptions } from "common/auth/options.ts";
 import { prisma } from "common/prisma/client.ts";

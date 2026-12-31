@@ -21,8 +21,7 @@ All tabs of a browser profile share one session. Use `getAccountUser` for whose 
 - **The web app signs users in; the API server only reads their sessions** (`apps/trpc-server/src/session.ts`), once per connection. `packages/common/auth/options.ts` holds the settings that their two Better Auth instances must share. Keep anything that sends email in the web app's `auth.ts`, so that the API server doesn't bundle the mailer.
 - The session has only the fields in `SessionUser` (`src/types.ts`), which `toSessionUser` lists, so a new field of `User` isn't sent to the browser by itself.
 - **Session reads have their own rate limit** (`auth/rateLimit.ts`). Better Auth's count only starts over after a whole window without a request, so with its default, steady page loads from one address end in 429s, which look like being signed out. Rate limits are off in development.
-- **`User.isEmailVerified` is Better Auth's `emailVerified`.** The `emailVerified` field and the `VerificationToken` model are NextAuth's, kept so that a rollback works.
-- **`Verification` ids are plain strings**, not ObjectIds. The first sign-in of a user from before Better Auth writes one with an id of its own, which fails on an ObjectId column.
+- **Ids are 24 hex characters** (`common/ids.ts`), which `CHECK`s in the database enforce, and Better Auth gets them from `generateId`. `Verification` is the exception: Better Auth also writes ids of its own there.
 
 ## A password change shuts out clients with the old key
 
@@ -32,9 +31,8 @@ Don't replace this with revoking sessions: tabs share one, and a second tab woul
 | --- | --- |
 | `sync.push`, `sync.changePassword`, `sync.addKeyCheck` | The one that the client sends, in the same transaction or operation as the write |
 | The other `sync` ones | None: they check only the session (`sessionProcedure`) and send only the user's own ciphertext |
-| `journal` and `user` | The one from when the client connected (`authorizedProcedure`: "Bad salt"; `user.updatePassword` always refuses), and again in the transaction of a write (`userWrite`) |
+| `journal` and `user` | The one from when the client connected (`authorizedProcedure`: "Bad salt") |
 
-- A client that reconnects gets the new salt, so the last check misses one that still has the old key. After `sync.changePassword`, the `journal` writers are therefore refused for that user for good (`legacyWritesBlocked`). `user.updatePassword`, which only older tabs call, refuses everyone: it can't tell which versions the tab has re-encrypted.
 - `sync` answers a device with an old key in a way that it can learn from: `push` and `addKeyCheck` with `STALE_KEY`, `pull` and `getKeyCheck` with the new salt. From `sync`, UNAUTHORIZED only means that there's no valid session.
 - After changing the salt, the client calls `refreshSession()` and reconnects (`resetRpc`).
 

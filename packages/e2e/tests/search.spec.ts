@@ -1,20 +1,19 @@
-import { env } from "@repo/env";
 import { test, expect } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import { Database } from "../utils/database";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { typeInEditor } from "../utils/typeInEditor";
 
-let mongoClient: MongoClient;
+let database: Database;
 test.beforeAll(async () => {
-  mongoClient = await new MongoClient(env.MONGO_URI).connect();
+  database = new Database();
 });
-test.afterAll(() => mongoClient?.close());
+test.afterAll(() => database?.close());
 
 test("search shows entries as text and marks the matches", async ({
   browser,
 }) => {
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   const errors: Error[] = [];
   page.on("pageerror", (error) => errors.push(error));
 

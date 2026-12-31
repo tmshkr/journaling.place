@@ -1,4 +1,4 @@
-import type { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client";
 import type { SessionUser } from "src/types";
 
 /**

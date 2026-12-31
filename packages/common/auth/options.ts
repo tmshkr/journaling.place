@@ -1,6 +1,7 @@
-import type { PrismaClient } from "@prisma/client";
 import type { BetterAuthOptions } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
+import { createId } from "../ids.ts";
+import type { PrismaClient } from "../prisma/generated/client.ts";
 
 const DAY = 24 * 60 * 60;
 
@@ -13,17 +14,12 @@ const DAY = 24 * 60 * 60;
  */
 export function sharedAuthOptions(prisma: PrismaClient) {
   return {
-    database: prismaAdapter(prisma, { provider: "mongodb" }),
-    user: {
-      // User.emailVerified holds NextAuth's dates, not a boolean.
-      fields: { emailVerified: "isEmailVerified" },
-    },
+    database: prismaAdapter(prisma, { provider: "postgresql" }),
     session: {
       expiresIn: 30 * DAY,
     },
     advanced: {
-      // MongoDB creates the ids, as ObjectIds.
-      database: { generateId: false },
+      database: { generateId: createId },
     },
   } satisfies BetterAuthOptions;
 }

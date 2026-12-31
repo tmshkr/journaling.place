@@ -17,6 +17,8 @@ copy_build_output() {
     mkdir -p build_output/apps/mailer/
     mkdir -p build_output/apps/trpc-server/
     mkdir -p build_output/apps/web/.next/
+    mkdir -p build_output/node_modules/@repo/
+    mkdir -p build_output/packages/common/prisma/
     mkdir -p build_output/packages/env/
     mkdir -p build_output/pm2/
 
@@ -33,13 +35,14 @@ copy_build_output() {
     cp -vR apps/trpc-server/dist build_output/apps/trpc-server/
     cp -vR apps/web/.next build_output/apps/web/
     cp -v packages/env/package.json packages/env/index.ts build_output/packages/env/
+    cp -v packages/common/package.json packages/common/ids.ts build_output/packages/common/
+    cp -vR packages/common/prisma/client.ts packages/common/prisma/generated build_output/packages/common/prisma/
 
     print_heading "*" "Copying node_modules"
 
-    # What scripts/start.sh needs: the Prisma CLI and client, and the code that
-    # `prisma generate` has put beside the client.
-    ./scripts/copy-packages.mjs build_output/node_modules prisma @prisma/client
-    cp -RL "$(dirname "$(dirname "$(realpath node_modules/@prisma/client)")")/.prisma" build_output/node_modules/
+    # What scripts/start.sh needs: the Prisma CLI, and the client for the seed.
+    ./scripts/copy-packages.mjs build_output/node_modules prisma @prisma/client @prisma/adapter-pg
+    ln -sfv ../../packages/env build_output/node_modules/@repo/env
     # pm2/ecosystem.config.ts validates the environment with packages/env, which uses Zod.
     cp -RL node_modules/zod build_output/node_modules/
     ln -sfv ../prisma/build/index.js build_output/node_modules/.bin/prisma
@@ -49,7 +52,7 @@ copy_build_output() {
     cp -vR caddy build_output/
     cp -vR data build_output/
     cp -vR pm2/ecosystem.config.js pm2/ecosystem.config.ts pm2/ecosystem.types.ts build_output/pm2/
-    cp -vR prisma build_output/
+    cp -vR prisma prisma.config.ts build_output/
     cp -vR scripts build_output/
     cp -vR turbo.json build_output/
 

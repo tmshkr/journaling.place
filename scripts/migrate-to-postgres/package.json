@@ -1,0 +1,14 @@
+{
+  "name": "migrate-to-postgres",
+  "private": true,
+  "type": "module",
+  "description": "Copies everything from MongoDB to Postgres, once. See \"Moving to Postgres\" in pulumi/README.md.",
+  "scripts": {
+    "migrate": "node index.ts"
+  },
+  "dependencies": {
+    "@repo/env": "workspace:*",
+    "common": "workspace:*",
+    "mongodb": "^6.2.0"
+  }
+}

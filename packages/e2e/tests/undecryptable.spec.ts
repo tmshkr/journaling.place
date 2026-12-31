@@ -1,51 +1,41 @@
 import { env } from "@repo/env";
 import { randomBytes } from "crypto";
 import { test, expect } from "@playwright/test";
-import { Binary, MongoClient, ObjectId } from "mongodb";
+import { Database } from "../utils/database";
 import { newSignedInPage } from "../utils/newSignedInPage";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MONGO_URI, TEST_USER_EMAIL } = env;
+const { TEST_USER_EMAIL } = env;
 
 // A journal that can't be decrypted (corrupt, or encrypted with an older
 // key) must be reported, not block login or the rest of the journal.
 //
-// The test inserts a journal with random ciphertext straight into MongoDB,
+// The test inserts a journal with random ciphertext straight into the database,
 // as the user's most recently updated one, so it is also the first journal
 // the password check at login tries.
 
-let mongoClient: MongoClient;
-let badJournalId: ObjectId | null = null;
+let database: Database;
+let badJournalId: string | null = null;
 
 test.beforeAll(async () => {
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
 });
 
 test.afterAll(async () => {
   if (badJournalId) {
-    await mongoClient
-      .db()
-      .collection("Journal")
-      .deleteOne({ _id: badJournalId });
+    await database.journals.delete({ id: badJournalId });
   }
-  await mongoClient?.close();
+  await database?.close();
 });
 
 async function insertUndecryptableJournal() {
-  const db = mongoClient.db();
-  const user = await db.collection("User").findOne({ email: TEST_USER_EMAIL });
+  const user = await database.users.find({ email: TEST_USER_EMAIL });
   if (!user) throw new Error(`No user with email ${TEST_USER_EMAIL}`);
 
-  const now = new Date();
-  const { insertedId } = await db.collection("Journal").insertOne({
-    authorId: user._id,
-    ciphertext: new Binary(randomBytes(64)),
-    iv: new Binary(randomBytes(12)),
-    status: "ACTIVE",
-    createdAt: now,
-    updatedAt: now,
+  return database.insertJournal({
+    authorId: user.id,
+    ciphertext: randomBytes(64),
+    iv: randomBytes(12),
   });
-  return insertedId;
 }
 
 test("an undecryptable journal is reported instead of breaking login", async ({
@@ -55,7 +45,7 @@ test("an undecryptable journal is reported instead of breaking login", async ({
 
   // Sign in and write an entry that decrypts, so the key is shown to be right
   // and only the inserted journal fails.
-  const page = await newSignedInPage(browser, mongoClient);
+  const page = await newSignedInPage(browser, database);
   await page.waitForSelector('[data-test="editor"]');
   await page.waitForSelector('[data-test="network-succeeded"]');
   const text = `decryptable entry ${Date.now()}`;
@@ -64,16 +54,13 @@ test("an undecryptable journal is reported instead of breaking login", async ({
   await page.waitForSelector('[data-test="network-succeeded"]');
 
   badJournalId = await insertUndecryptableJournal();
-  const original = await mongoClient
-    .db()
-    .collection("Journal")
-    .findOne({ _id: badJournalId });
+  const original = await database.journals.find({ id: badJournalId });
 
   await page.context().close();
 
   // Log in again: the inserted journal is now the newest, so it is the first
   // one the password check tries.
-  const freshPage = await newSignedInPage(browser, mongoClient);
+  const freshPage = await newSignedInPage(browser, database);
 
   // The failure is reported in a notice the user can dismiss...
   const notice = freshPage.locator('[data-test="UndecryptableJournals"]');
@@ -102,12 +89,9 @@ test("an undecryptable journal is reported instead of breaking login", async ({
   await editor.click({ force: true });
   await freshPage.keyboard.type("should not be saved");
   await freshPage.waitForTimeout(2000);
-  const after = await mongoClient
-    .db()
-    .collection("Journal")
-    .findOne({ _id: badJournalId });
-  expect(after?.ciphertext.toString("hex")).toBe(
-    original?.ciphertext.toString("hex")
+  const after = await database.journals.find({ id: badJournalId });
+  expect(after?.ciphertext?.toString("hex")).toBe(
+    original?.ciphertext?.toString("hex")
   );
   expect(after?.updatedAt).toEqual(original?.updatedAt);
 

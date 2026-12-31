@@ -2,54 +2,48 @@
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
 generator client {
-  provider = "prisma-client-js"
-  binaryTargets = ["native", "debian-openssl-3.0.x", "linux-arm64-openssl-3.0.x"]
+  provider            = "prisma-client"
+  output              = "../packages/common/prisma/generated"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
 }
 
+// prisma.config.ts has its address.
 datasource db {
-  provider = "mongodb"
-  url      = env("MONGO_URI")
+  provider = "postgresql"
 }
 
-// generator erd {
-//   provider = "prisma-erd-generator"
-// }
+// The migrations add what can't be written here: CHECKs for the format of the
+// ids and for the fields that go together, and a trigger that guards the salt.
+//
+// `common/ids.ts` makes the ids. They look like MongoDB's, which the rows from
+// before the move to Postgres have.
 
 model User {
-  id            String    @id @default(auto()) @map("_id") @db.ObjectId
-  name          String?
-  email         String    @unique
-  image         String?
+  id    String  @id
+  name  String?
+  email String  @unique
+  image String?
 
-  // Better Auth's `emailVerified`, set at the user's next sign-in.
-  isEmailVerified Boolean?
-  // When NextAuth verified the address. Unused, but kept because its type
-  // differs from Better Auth's field of the same name.
-  emailVerified   DateTime?
+  emailVerified Boolean @default(false)
 
-  // Whatever writes the salt also has to write the keyCheck, or unset it.
-  salt Bytes?
-  // Tells whether a password is right. Older accounts may have none.
-  keyCheck KeyCheck?
+  // Whatever writes the salt also has to write the key check, or unset it.
+  salt               Bytes?
+  // The key check, which tells whether a password is right: a fixed text,
+  // encrypted with the key for the salt. Older accounts may have none.
+  keyCheckCiphertext Bytes?
+  keyCheckIv         Bytes?
 
   // The number of the user's latest journal write. Only userWrite changes it.
-  syncSeq             Int     @default(0)
-  // Set once a password change by a new client makes the old writers unsafe.
-  legacyWritesBlocked Boolean @default(false)
+  syncSeq Int @default(0)
 
   sessions           Session[]
   accounts           Account[]
   journals           Journal[]
   emailNotifications NotificationTopic[] @default([prompt_of_the_day])
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
-}
-
-// A fixed text, encrypted with the key for the user's salt.
-type KeyCheck {
-  ciphertext Bytes
-  iv         Bytes
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 }
 
 enum NotificationTopic {
@@ -59,78 +53,74 @@ enum NotificationTopic {
 // Session, Account and Verification belong to Better Auth, which sets their
 // fields: https://www.better-auth.com/docs/concepts/database#core-schema
 model Session {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  userId    String   @db.ObjectId
+  id        String   @id
+  userId    String
   token     String   @unique
-  expiresAt DateTime
+  expiresAt DateTime @db.Timestamptz(3)
   ipAddress String?
   userAgent String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 
   @@index(userId)
 }
 
 // Required by Better Auth, but empty: magic links don't create accounts.
 model Account {
-  id                    String    @id @default(auto()) @map("_id") @db.ObjectId
-  userId                String    @db.ObjectId
+  id                    String    @id
+  userId                String
   accountId             String
   providerId            String
   accessToken           String?
   refreshToken          String?
-  accessTokenExpiresAt  DateTime?
-  refreshTokenExpiresAt DateTime?
+  accessTokenExpiresAt  DateTime? @db.Timestamptz(3)
+  refreshTokenExpiresAt DateTime? @db.Timestamptz(3)
   scope                 String?
   idToken               String?
   password              String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 
   @@index(userId)
 }
 
-// Pending magic links, and a short lock Better Auth takes when a user from
-// before the switch from NextAuth first signs in. The lock's id is a hash, so
-// unlike the other models this one can't use ObjectIds.
+// Pending magic links, and short locks that Better Auth takes. A lock's id is a
+// hash, so unlike the other models this one takes any id.
 model Verification {
-  id         String   @id @default(cuid()) @map("_id")
+  id         String   @id
   identifier String
   value      String
-  expiresAt  DateTime
+  expiresAt  DateTime @db.Timestamptz(3)
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 
   @@index(identifier)
 }
 
-// NextAuth's magic links. Unused, but kept so a rollback still works.
-model VerificationToken {
-  id         String   @id @default(auto()) @map("_id") @db.ObjectId
-  identifier String
-  token      String   @unique
-  expires    DateTime
-
-  @@unique([identifier, token])
+// Sign-in links for TEST_USER_EMAIL, which the e2e tests read. Empty where that
+// isn't set.
+model TestSignInLink {
+  email String @id
+  url   String
 }
 
 model Prompt {
-  id   String   @id @default(auto()) @map("_id") @db.ObjectId
+  id   String   @id
   text String   @unique
   stub String?
   tags String[]
 
   journals Journal[]
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @db.Timestamptz(3)
 }
 
 enum JournalStatus {
@@ -140,40 +130,32 @@ enum JournalStatus {
 }
 
 model Journal {
-  id String @id @default(auto()) @map("_id") @db.ObjectId
+  id String @id
 
-  authorId String  @db.ObjectId
-  promptId String? @db.ObjectId
+  authorId String
+  promptId String?
 
   ciphertext Bytes?
   iv         Bytes?
 
-  author User    @relation(fields: [authorId], references: [id])
-  prompt Prompt? @relation(fields: [promptId], references: [id])
+  author User    @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  prompt Prompt? @relation(fields: [promptId], references: [id], onDelete: SetNull)
 
   status    JournalStatus @default(ACTIVE)
-  trashedAt DateTime?
+  trashedAt DateTime?     @db.Timestamptz(3)
 
   // Goes up with each write to the entry.
-  version       Int            @default(0)
+  version   Int    @default(0)
   // The entry's place in its author's sequence of writes.
-  syncSeq       Int?
+  syncSeq   Int
   // A random id for each version of the text. Re-encrypting keeps it.
-  contentId     String?
-  // `iv` and `status` as they were when the entry was last numbered. A
-  // difference means code that doesn't number entries has written it since.
-  stampedIv     Bytes?
-  stampedStatus JournalStatus?
+  contentId String
 
-  // The server's time of the last write. `updatedAt` can be a device's time
-  // from before a client's last sync, which would then miss the entry.
-  writtenAt DateTime?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  // The device's time of the last edit. Not @updatedAt, which would also change
+  // it on writes that aren't edits, such as acknowledging a push.
+  updatedAt DateTime @default(now()) @db.Timestamptz(3)
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now()) @updatedAt
-
-  @@unique([id, authorId])
-  @@index(authorId)
+  @@unique([authorId, syncSeq])
   @@index(promptId)
-  @@index([authorId, syncSeq])
 }

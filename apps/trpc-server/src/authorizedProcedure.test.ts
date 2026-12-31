@@ -1,12 +1,26 @@
+import type { PrismaClient, User } from "common/prisma/generated/client.ts";
+import { createPgliteTest } from "common/prisma/pgliteTest.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { User } from "@prisma/client";
-import { prismaMock } from "common/prisma/mock.ts";
 import { createTestClient } from "./testClient.ts";
+
+const { prisma, createUser } = createPgliteTest();
+
+/** The database, but every query for this model fails. */
+function failing(model: "journal" | "user") {
+  const $allOperations = async () => {
+    throw new Error("database is down");
+  };
+  const database =
+    model === "user"
+      ? prisma.$extends({ query: { user: { $allOperations } } })
+      : prisma.$extends({ query: { journal: { $allOperations } } });
+  return database as unknown as PrismaClient;
+}
 
 let testUser: User;
 
-const getTestJournals = (session: any) =>
-  createTestClient(session).journal.getTestJournals();
+const getTestJournals = (session: any, database = prisma) =>
+  createTestClient(session, { prisma: database }).journal.getTestJournals();
 
 const validSession = () => ({
   userId: testUser.id,
@@ -15,11 +29,7 @@ const validSession = () => ({
 
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
-  prismaMock.journal.findMany.mockResolvedValue([]);
-  testUser = await prismaMock.user.create({
-    data: { email: "test@journaling.place" },
-  });
-  testUser.salt = Buffer.from([1, 2, 3]);
+  testUser = await createUser({ salt: new Uint8Array([1, 2, 3]) });
 });
 
 describe("authorizedProcedure", () => {
@@ -28,10 +38,8 @@ describe("authorizedProcedure", () => {
   });
 
   it("accepts a new user, who has no salt yet", async () => {
-    testUser.salt = null;
-    await expect(
-      getTestJournals({ userId: testUser.id, salt: null })
-    ).resolves.toEqual([]);
+    const { id: userId } = await createUser();
+    await expect(getTestJournals({ userId, salt: null })).resolves.toEqual([]);
   });
 
   it.each([
@@ -40,7 +48,7 @@ describe("authorizedProcedure", () => {
     ["missing", null],
   ])("rejects a session whose salt is %s", async (_, salt) => {
     await expect(
-      getTestJournals({ userId: testUser.id, salt })
+      getTestJournals({ userId: testUser.id, salt }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
@@ -52,33 +60,33 @@ describe("authorizedProcedure", () => {
 
   it("rejects a client whose user no longer exists", async () => {
     await expect(
-      getTestJournals({ userId: "missing", salt: null })
+      getTestJournals({ userId: "missing", salt: null }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
   it("passes on a handler's own error", async () => {
-    prismaMock.journal.findMany.mockRejectedValue(
-      new Error("database is down")
-    );
-    await expect(getTestJournals(validSession())).rejects.toThrow(
-      "database is down"
-    );
+    await expect(
+      getTestJournals(validSession(), failing("journal")),
+    ).rejects.toThrow("database is down");
   });
 
   it("rejects invalid input", async () => {
     await expect(
-      createTestClient(validSession()).journal.updateJournal({ id: 5 } as any)
+      createTestClient(validSession(), { prisma }).user.setSalt({
+        salt: 5,
+      } as any),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 });
 
 // The sync procedures check the key themselves, where it matters.
 describe("the sync router", () => {
-  const watch = (session: any) => createTestClient(session).sync.changes();
+  const watch = (session: any, database = prisma) =>
+    createTestClient(session, { prisma: database }).sync.changes();
 
   it("accepts a session with an old salt", async () => {
     await expect(
-      watch({ userId: testUser.id, salt: Buffer.from([1, 2, 4]) })
+      watch({ userId: testUser.id, salt: Buffer.from([1, 2, 4]) }),
     ).resolves.toBeDefined();
   });
 
@@ -96,9 +104,8 @@ describe("the sync router", () => {
 
   // UNAUTHORIZED would tell the client that it has to sign in again.
   it("doesn't call a database failure unauthorized", async () => {
-    prismaMock.user.findUnique.mockRejectedValueOnce(
-      new Error("database is down")
+    await expect(watch(validSession(), failing("user"))).rejects.toThrow(
+      "database is down",
     );
-    await expect(watch(validSession())).rejects.toThrow("database is down");
   });
 });

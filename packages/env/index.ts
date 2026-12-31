@@ -25,11 +25,11 @@ const flag = () =>
 // up in logs. Zod's own messages for enums and literals do repeat it.
 export const variables = {
   // The app
-  MONGO_URI: matching(
-    /^mongodb(\+srv)?:\/\//,
-    "must start with mongodb:// or mongodb+srv://",
+  DATABASE_URL: matching(
+    /^postgres(ql)?:\/\//,
+    "must start with postgresql:// or postgres://",
   ).describe(
-    "Connection string of the MongoDB database. It has to be a replica set, which Prisma needs.",
+    "Connection string of the Postgres database. It has to lead to Postgres itself, or to a pooler that keeps sessions, because the API server listens for notifications.",
   ),
   BETTER_AUTH_SECRET: text().describe(
     "Signs session cookies. The web app and the API server need the same one.",
@@ -51,7 +51,7 @@ export const variables = {
     .email("must be an email address")
     .optional()
     .describe(
-      "The user the e2e tests sign in as. Their sign-in links go to the `testing` collection instead of being emailed.",
+      "The user the e2e tests sign in as. Their sign-in links go to the `TestSignInLink` table instead of being emailed.",
     ),
   VERSION_LABEL: text()
     .optional()
@@ -74,18 +74,27 @@ export const variables = {
   )
     .optional()
     .describe("The mode Next.js, Better Auth and other libraries run in."),
-  PRISMA_QUERY_ENGINE_LIBRARY: text()
-    .optional()
-    .describe(
-      "Path of Prisma's query engine, if Prisma can't find it by itself.",
-    ),
 
-  // The tests that need MongoDB
+  // The tests that need a real Postgres
+  TEST_DATABASE_URL: matching(
+    /^postgres(ql)?:\/\//,
+    "must start with postgresql:// or postgres://",
+  ).describe(
+    "For tests only: the throwaway Postgres they create and drop databases in. `pnpm run test:postgres` starts one and sets it.",
+  ),
+
+  // The move to Postgres
+  MONGO_URI: matching(
+    /^mongodb(\+srv)?:\/\//,
+    "must start with mongodb:// or mongodb+srv://",
+  ).describe(
+    "The MongoDB database that scripts/migrate-to-postgres copies from. Nothing else reads it.",
+  ),
   TEST_MONGO_URI: matching(
     /^mongodb(\+srv)?:\/\//,
     "must start with mongodb:// or mongodb+srv://",
   ).describe(
-    "For tests only: the throwaway MongoDB they create and drop databases in. `pnpm run test:mongo` starts one and sets it.",
+    "For the tests of that script only: a throwaway MongoDB, which `pnpm run test:migration` starts.",
   ),
 
   // The e2e tests
@@ -140,7 +149,7 @@ type Source = Record<string, string | undefined>;
  */
 export const apps = {
   web: [
-    "MONGO_URI",
+    "DATABASE_URL",
     "BETTER_AUTH_SECRET",
     "BETTER_AUTH_URL",
     "EMAIL_SECRET",
@@ -151,29 +160,28 @@ export const apps = {
     "USE_WEBLLM",
     "CDN_PREFIX",
     "NODE_ENV",
-    "PRISMA_QUERY_ENGINE_LIBRARY",
   ],
   "trpc-server": [
-    "MONGO_URI",
+    "DATABASE_URL",
     "BETTER_AUTH_SECRET",
     "BETTER_AUTH_URL",
     "NODE_ENV",
-    "PRISMA_QUERY_ENGINE_LIBRARY",
   ],
   "prompt-of-the-day": [
-    "MONGO_URI",
+    "DATABASE_URL",
     "BETTER_AUTH_URL",
     "EMAIL_SECRET",
     "EMAIL_SERVER",
     "NODE_ENV",
-    "PRISMA_QUERY_ENGINE_LIBRARY",
   ],
-  "mongo-tests": ["TEST_MONGO_URI"],
+  "postgres-tests": ["TEST_DATABASE_URL"],
+  "migrate-to-postgres": ["MONGO_URI", "DATABASE_URL"],
+  "migration-tests": ["TEST_MONGO_URI", "TEST_DATABASE_URL"],
   e2e: [
     "BASE_URL",
     "NGROK_URL",
     "MAILPIT_URL",
-    "MONGO_URI",
+    "DATABASE_URL",
     "TEST_USER_EMAIL",
     "VERSION_LABEL",
     "CF_SKIP_TOKEN",

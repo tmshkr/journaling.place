@@ -1,11 +1,10 @@
 # Caddy inside the app image, run by pm2 with the apps (pm2/ecosystem.config.ts):
-# /orpc (WebSocket) goes to the API server, and so does /trpc, for tabs opened
-# before the move to oRPC. The rest goes to Next.js. Serves plain HTTP on :8080,
-# so HTTPS for a public domain has to end at a proxy in front.
+# /orpc (WebSocket) goes to the API server, and the rest to Next.js. Serves plain
+# HTTP on :8080, so HTTPS for a public domain has to end at a proxy in front.
 :8080 {
 	encode zstd gzip
 
-	@rpc path /orpc /trpc
+	@rpc path /orpc
 	reverse_proxy @rpc localhost:3333
 
 	reverse_proxy localhost:3000

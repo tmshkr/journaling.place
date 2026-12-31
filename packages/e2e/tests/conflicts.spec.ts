@@ -1,6 +1,5 @@
-import { env } from "@repo/env";
 import { test, expect, Browser, Page } from "@playwright/test";
-import { MongoClient, ObjectId } from "mongodb";
+import { Database } from "../utils/database";
 import { blockSync, makeSyncBlockable, unblockSync } from "../utils/blockSync";
 import { changePassword } from "../utils/changePassword";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
@@ -10,9 +9,8 @@ import { newSignedOutContext } from "../utils/newSignedOutContext";
 import { setText } from "../utils/setText";
 import { signIn } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-const { MONGO_URI } = env;
 
-let mongoClient: MongoClient;
+let database: Database;
 // Two devices of the same user, which most of the tests share.
 let one: Page;
 let other: Page;
@@ -21,8 +19,7 @@ test.describe.configure({ mode: "default" });
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(60 * 1000);
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
   one = await newDevice(browser);
   other = await newDevice(browser);
 });
@@ -30,7 +27,7 @@ test.beforeAll(async ({ browser }) => {
 test.afterAll(async () => {
   await one?.context().close();
   await other?.context().close();
-  await mongoClient?.close();
+  await database?.close();
 });
 
 test.beforeEach(async () => {
@@ -60,10 +57,8 @@ const version = (page: Page) => page.locator('[data-test="review-version"]');
 const entryNow = (page: Page) => page.locator('[data-test="review-entry"]');
 const button = (page: Page, name: string) =>
   dialog(page).getByRole("button", { name, exact: true });
-const journals = () => mongoClient.db().collection("Journal");
-const sessions = () => mongoClient.db().collection("Session");
 const findJournal = (id: string) =>
-  journals().findOne({ _id: new ObjectId(id) });
+  database.journals.find({ id });
 
 /** Writes an entry, waits until it's synced, and returns its id. */
 async function writeEntry(page: Page, text: string) {
@@ -126,7 +121,7 @@ async function openOwnDevice(browser: Browser) {
   const context = await newSignedOutContext(browser);
   await makeSyncBlockable(context);
   const page = await context.newPage();
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page, { saveSession: false });
   await expect(status(page, "succeeded")).toBeVisible();
   return page;
@@ -149,7 +144,7 @@ async function changePasswordMeanwhile(page: Page) {
   await changePassword(one);
   await enterJournalPassword(other, { saveSession: false });
 
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page, { saveSession: false });
 }
 
@@ -443,7 +438,7 @@ test("versions can be reviewed after the session has expired", async ({
   const cookies = await page.context().cookies();
   const cookie = cookies.find(({ name }) => name.endsWith("session_token"))!;
   const [token] = decodeURIComponent(cookie.value).split(".");
-  await sessions().deleteMany({ token });
+  await database.sessions.delete({ token });
   // The connection keeps the session that it was opened with.
   await blockSync(page);
   await unblockSync(page);
@@ -459,7 +454,7 @@ test("versions can be reviewed after the session has expired", async ({
   await expect(editor(page)).toContainText("MINE");
 
   const contentId = (await findJournal(id))!.contentId;
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await expect
     .poll(async () => (await findJournal(id))!.contentId, { timeout: 15_000 })
     .not.toBe(contentId);

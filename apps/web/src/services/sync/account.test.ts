@@ -37,7 +37,7 @@ import {
 } from "./account";
 import * as database from "./database";
 import * as missingKeyCheck from "./missingKeyCheck";
-import { createObjectId } from "../../utils/objectId";
+import { createId } from "common/ids";
 import { closeModal } from "../../store/modal";
 import type { ReviewChoice } from "./review";
 import { deleteEntryForever, saveEntry, trashEntry } from "./entries";
@@ -135,7 +135,7 @@ const setConnected = (connected: boolean) => {
   connection.offline = !connected;
   mocks.listeners.forEach((listener) => listener(connected));
 };
-const write = (plaintext: string, id = createObjectId()) =>
+const write = (plaintext: string, id = createId()) =>
   saveEntry({ id, plaintext, prompt: null, baseContentId: null }).then(
     () => id
   );
@@ -328,7 +328,7 @@ describe("closing an account", () => {
     await startAccount(userId);
     await until(() => expect(texts()).toEqual(["one"]));
     connection.offline = true;
-    await startAccount(createObjectId());
+    await startAccount(createId());
     expect(texts()).toEqual([]);
   });
 });

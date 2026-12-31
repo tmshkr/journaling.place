@@ -1,4 +1,4 @@
-import { User } from "@prisma/client";
+import type { User } from "common/prisma/generated/client";
 
 /**
  * The signed-in user, as /api/auth/get-session returns it. Add a field here and

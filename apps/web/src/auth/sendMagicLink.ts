@@ -1,10 +1,10 @@
 import { createTransport } from "nodemailer";
-import { mongoClient } from "common/mongo/client";
 import { env } from "@repo/env";
+import { prisma } from "src/lib/prisma";
 
 /**
  * Emails a sign-in link. The link for TEST_USER_EMAIL is written to the
- * `testing` collection instead, where the e2e tests read it.
+ * `TestSignInLink` table instead, where the e2e tests read it.
  */
 export async function sendMagicLink({
   email,
@@ -15,10 +15,11 @@ export async function sendMagicLink({
 }) {
   const { host } = new URL(url);
   if (email === env.TEST_USER_EMAIL) {
-    await mongoClient
-      .db()
-      .collection("testing")
-      .updateOne({ _id: email as any }, { $set: { url } }, { upsert: true });
+    await prisma.testSignInLink.upsert({
+      where: { email },
+      create: { email, url },
+      update: { url },
+    });
     return;
   }
 

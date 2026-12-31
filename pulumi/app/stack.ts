@@ -24,7 +24,7 @@ const TRPC_PORT = 3333;
  * The image is not built here. CI builds and pushes it to Docker Hub, and the
  * stack is told which tag to run with `versionLabel`.
  *
- * The database is not managed here either: `mongoUri` is a connection string,
+ * The database is not managed here either: `databaseUrl` is a connection string,
  * so this stack depends on no other.
  */
 export class AppStack {
@@ -47,7 +47,6 @@ export class AppStack {
     const env = {
       EMAIL_FROM: cfg.emailFrom,
       BETTER_AUTH_URL: cfg.betterAuthUrl,
-      PRISMA_QUERY_ENGINE_LIBRARY: cfg.prismaQueryEngineLibrary,
       TEST_USER_EMAIL: cfg.testUserEmail,
       // Served by /api/info; the e2e setup polls it to know the rollout is done.
       VERSION_LABEL: cfg.versionLabel,
@@ -57,7 +56,7 @@ export class AppStack {
     const secretEnv = {
       EMAIL_SECRET: cfg.emailSecret,
       EMAIL_SERVER: cfg.emailServer,
-      MONGO_URI: cfg.mongoUri,
+      DATABASE_URL: cfg.databaseUrl,
       BETTER_AUTH_SECRET: cfg.betterAuthSecret,
     };
 
@@ -108,9 +107,9 @@ export class AppStack {
                   name: "nextjs",
                   image,
                   imagePullPolicy: "IfNotPresent",
-                  // The image's CMD: `prisma db push`, `prisma db seed`, then
-                  // pm2-runtime runs the apps and Caddy (pm2/ecosystem.config.js) as PID 1,
-                  // so it gets the pod's SIGTERM.
+                  // The image's CMD: `prisma migrate deploy`, `prisma db seed`,
+                  // then pm2-runtime runs the apps and Caddy (pm2/ecosystem.config.js)
+                  // as PID 1, so it gets the pod's SIGTERM.
                   command: ["./scripts/start.sh"],
                   ports: [
                     { name: "caddy-http", containerPort: CADDY_PORT, protocol: "TCP" },
@@ -265,7 +264,7 @@ export class AppStack {
       // --- app ---
       betterAuthUrl: config.get("betterAuthUrl") ?? `https://${domain}`,
       betterAuthSecret: config.requireSecret("betterAuthSecret"),
-      mongoUri: config.requireSecret("mongoUri"),
+      databaseUrl: config.requireSecret("databaseUrl"),
       emailFrom: config.require("emailFrom"),
       emailSecret: config.requireSecret("emailSecret"),
       emailServer: config.requireSecret("emailServer"),
@@ -274,10 +273,6 @@ export class AppStack {
       followUpQuestions: config.getBoolean("followUpQuestions") ?? false,
       /** Emails the prompt of the day to the users who subscribed to it. */
       promptOfTheDayEmail: config.getBoolean("promptOfTheDayEmail") ?? true,
-      /** Matches the image: built for arm64 against OpenSSL 3. */
-      prismaQueryEngineLibrary:
-        config.get("prismaQueryEngineLibrary") ??
-        "/app/node_modules/@prisma/engines/libquery_engine-linux-arm64-openssl-3.0.x.so.node",
     };
   }
 }

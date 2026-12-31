@@ -11,12 +11,8 @@ export default defineConfig({
           name: "trpc-server",
           root: "apps/trpc-server",
           include: ["src/**/*.test.ts"],
-          // These need a MongoDB: see vitest.mongo.config.mts.
-          exclude: ["**/*.mongo.test.ts"],
-          setupFiles: ["common/prisma/mock.ts"],
-          // Prisma reads the root .env by itself. If a test ever got the real
-          // client, this keeps it away from the database named there.
-          env: { MONGO_URI: "mongodb://unit-tests.invalid/none" },
+          // These need a real Postgres: see vitest.postgres.config.mts.
+          exclude: ["**/*.postgres.test.ts"],
         },
       },
       {
@@ -36,6 +32,7 @@ export default defineConfig({
         },
       },
       { test: { name: "mailer", root: "apps/mailer" } },
+      { test: { name: "common", root: "packages/common" } },
       { test: { name: "env", root: "packages/env" } },
     ],
   },

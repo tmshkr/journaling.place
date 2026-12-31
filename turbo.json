@@ -6,7 +6,8 @@
     "tsconfig.json",
     "Dockerfile",
     "caddy/Caddyfile",
-    "pm2/*.ts"
+    "pm2/*.ts",
+    "prisma/schema.prisma"
   ],
   "tasks": {
     "build": {

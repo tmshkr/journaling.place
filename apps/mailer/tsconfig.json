@@ -2,16 +2,12 @@
   "compilerOptions": {
     "noImplicitAny": false,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "jsx": "react-jsx",
+    "target": "es2022",
     "module": "esnext",
     "moduleResolution": "bundler",
     "types": ["node"]
-  },
-  // `pnpm run send-potd` compiles everything to CommonJS, including packages/env,
-  // which is an ES module.
-  "ts-node": {
-    "compilerOptions": { "module": "commonjs", "moduleResolution": "node" },
-    "moduleTypes": { "../../packages/env/**": "cjs" }
   },
   "extends": "tsconfig/base.json",
   "include": ["**/*.ts", "**/*.tsx"],

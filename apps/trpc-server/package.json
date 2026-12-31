@@ -13,23 +13,19 @@
     "@orpc/client": "1.17.4",
     "@orpc/server": "1.17.4",
     "@repo/env": "workspace:*",
-    "@trpc/server": "^10.43.1",
     "better-auth": "^1.7.32",
     "common": "workspace:*",
     "eslint-config-custom": "workspace:*",
     "mailer": "workspace:*",
+    "pg": "^8.16.3",
     "tsconfig": "workspace:*",
     "ws": "^8.18.1"
-  },
-  "prisma": {
-    "schema": "../../prisma/schema.prisma"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "devDependencies": {
-    "@trpc/client": "^10.43.1",
-    "@types/ws": "^8.18.1",
-    "esbuild": "^0.28.2"
+    "@types/pg": "^8.16.0",
+    "@types/ws": "^8.18.1"
   }
 }

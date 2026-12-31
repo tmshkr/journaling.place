@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PushRow } from "common/sync/schemas.ts";
-import { createObjectId } from "../../utils/objectId";
+import { createId } from "common/ids";
 import { openEntry } from "../entryEditing";
 import * as keyring from "../keyring";
 import { forgetUnsaved } from "../unsaved";
@@ -46,7 +46,7 @@ vi.mock("src/store", () => ({ store: { dispatch: vi.fn() } }));
 type Tab = Awaited<ReturnType<typeof openTab>>;
 let tab: Tab;
 
-const prompt = { id: createObjectId(), text: "What made you laugh?" };
+const prompt = { id: createId(), text: "What made you laugh?" };
 const textOf = async (id: string) => read(await tab.find(id));
 const allEntries = async () =>
   (await tab.db.entries.find().exec()).map((doc) => doc.toMutableJSON());
@@ -102,7 +102,7 @@ describe("a version that was set aside", () => {
 
   it("is dated by its typing, and not by a later change of status", async () => {
     const typedAt = "2026-01-02T03:04:05.000Z";
-    const entryId = createObjectId();
+    const entryId = createId();
     await saveEntry({
       id: entryId,
       plaintext: "theirs",

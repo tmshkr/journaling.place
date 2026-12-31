@@ -1,23 +1,22 @@
 import { env } from "@repo/env";
 import { test, expect } from "@playwright/test";
-import { MongoClient } from "mongodb";
+import { Database } from "../utils/database";
 import { enterJournalPassword } from "../utils/enterJournalPassword";
 import { signIn } from "../utils/signIn";
 import { typeInEditor } from "../utils/typeInEditor";
-const { CF_SKIP_TOKEN, MONGO_URI } = env;
+const { CF_SKIP_TOKEN } = env;
 
 // Covers the steps up to the model download. The model itself is hundreds of
 // megabytes and needs a GPU, so the test fakes one and never downloads it.
 
-let mongoClient: MongoClient;
+let database: Database;
 
 test.beforeAll(async () => {
-  mongoClient = new MongoClient(MONGO_URI);
-  await mongoClient.connect();
+  database = new Database();
 });
 
 test.afterAll(async () => {
-  await mongoClient?.close();
+  await database?.close();
 });
 
 test("a follow-up question asks before downloading the model", async ({
@@ -53,7 +52,7 @@ test("a follow-up question asks before downloading the model", async ({
   });
 
   const page = await context.newPage();
-  await signIn(page, mongoClient);
+  await signIn(page, database);
   await enterJournalPassword(page);
   await page.waitForSelector('[data-test="network-succeeded"]');
 

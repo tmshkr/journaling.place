@@ -1,43 +1,48 @@
-import { beforeAll, describe, expect, it } from "vitest";
-import type { User } from "@prisma/client";
-import { prismaMock } from "common/prisma/mock.ts";
+import { createPgliteTest } from "common/prisma/pgliteTest.ts";
+import { describe, expect, it } from "vitest";
 import { createTestClient } from "../testClient.ts";
 import { TEST_JOURNAL_COUNT } from "./getTestJournals.ts";
 
-let testUser: User;
-let client: ReturnType<typeof createTestClient>;
+const { prisma, createUser, insertJournal } = createPgliteTest();
 
-beforeAll(async () => {
-  testUser = await prismaMock.user.create({
-    data: { email: "test@journaling.place" },
-  });
-  client = createTestClient({ userId: testUser.id, salt: null });
-});
+async function account() {
+  const { id } = await createUser();
+  const client = createTestClient({ userId: id, salt: null }, { prisma });
+  return { id, get: () => client.journal.getTestJournals() };
+}
+
+const day = (n: number) => new Date(Date.UTC(2026, 0, n));
 
 describe("getTestJournals", () => {
   it("returns the user's most recently updated, non-deleted journals", async () => {
-    prismaMock.journal.findMany.mockResolvedValue([]);
+    const [user, other] = [await account(), await account()];
+    const added: string[] = [];
+    for (const n of [3, 1, 6, 4, 2, 5]) {
+      const status = n % 2 ? "ACTIVE" : "TRASHED";
+      const entry = { updatedAt: day(n), status } as const;
+      added[n] = (await insertJournal(user.id, entry)).id;
+    }
+    await insertJournal(user.id, { updatedAt: day(7), status: "DELETED" });
+    await insertJournal(other.id, { updatedAt: day(8) });
 
-    await client.journal.getTestJournals();
+    const ids = (await user.get()).map(({ id }) => id);
 
-    expect(prismaMock.journal.findMany).toHaveBeenCalledWith({
-      where: {
-        authorId: testUser.id,
-        status: { in: ["ACTIVE", "TRASHED"] },
-      },
-      orderBy: { updatedAt: "desc" },
-      take: TEST_JOURNAL_COUNT,
-    });
+    expect(ids).toEqual([6, 5, 4, 3, 2].map((n) => added[n]));
+    expect(ids).toHaveLength(TEST_JOURNAL_COUNT);
   });
 
   it("sends bytes as JSON", async () => {
-    const journal = await prismaMock.journal.create({
-      data: { authorId: testUser.id, ciphertext: Buffer.from([1, 2]) },
+    const { id, get } = await account();
+    await insertJournal(id, {
+      ciphertext: new Uint8Array([1, 2]),
+      iv: new Uint8Array([3]),
     });
-    prismaMock.journal.findMany.mockResolvedValue([journal]);
 
-    await expect(client.journal.getTestJournals()).resolves.toMatchObject([
-      { ciphertext: { type: "Buffer", data: [1, 2] }, iv: null },
+    await expect(get()).resolves.toMatchObject([
+      {
+        ciphertext: { type: "Buffer", data: [1, 2] },
+        iv: { type: "Buffer", data: [3] },
+      },
     ]);
   });
 });

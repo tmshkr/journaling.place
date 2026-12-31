@@ -12,9 +12,8 @@ oRPC 1.x has it in two packages, `@orpc/openapi` and `@orpc/zod`:
   `authorizedProcedure` are shared.
 - A native app would keep its entries on the device and use the `sync` procedures: `pull`, `push`,
   `changes`, `changePassword`, and `getKeyCheck` and `addKeyCheck` for checking a password (below).
-  `changes` sends events, so over HTTP it needs a streamed response. From the others it only needs
-  `journal.getTestJournals`, `user.setSalt` and `user.updateNotifications`: the rest of `journal` and
-  `user` is for old web clients ([old-clients.md](old-clients.md)).
+  `changes` sends events, so over HTTP it needs a streamed response. It also needs
+  `journal.getTestJournals`, `user.setSalt` and `user.updateNotifications`.
 - `.route({ method, path })` gives a procedure its HTTP method and path. The WebSocket client ignores
   it.
 - `OpenAPIGenerator`, with `ZodToJsonSchemaConverter`, writes the OpenAPI document from the Zod

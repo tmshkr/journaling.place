@@ -4,13 +4,14 @@
   "private": true,
   "main": "index.tsx",
   "scripts": {
-    "build": "ncc build prompt-of-the-day.ts -o dist/prompt-of-the-day && mv dist/prompt-of-the-day/client/libquery_engine* dist/prompt-of-the-day",
+    "build": "node build.ts",
     "dev": "email dev --port 3002",
-    "prompt-of-the-day": "node dist/prompt-of-the-day/index.js",
-    "send-potd": "ts-node prompt-of-the-day.ts"
+    "prompt-of-the-day": "node dist/prompt-of-the-day/index.mjs",
+    "send-potd": "pnpm run build && node --env-file-if-exists=../../.env dist/prompt-of-the-day/index.mjs"
   },
   "dependencies": {
     "@repo/env": "workspace:*",
+    "common": "workspace:*",
     "react": "18.2.0",
     "react-dom": "18.2.0",
     "react-email": "6.11.23"
@@ -18,7 +19,6 @@
   "devDependencies": {
     "@react-email/ui": "6.11.23",
     "@types/react": "18.2.34",
-    "tsconfig": "workspace:*",
-    "ts-node": "^10.9.1"
+    "tsconfig": "workspace:*"
   }
 }

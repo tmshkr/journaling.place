@@ -40,14 +40,13 @@ const MAPPING = [
   // --- app ---
   { env: "BETTER_AUTH_URL", key: "jp:betterAuthUrl" },
   { env: "BETTER_AUTH_SECRET", key: "jp:betterAuthSecret", secret: true },
-  { env: "MONGO_URI", key: "jp:mongoUri", secret: true },
+  { env: "DATABASE_URL", key: "jp:databaseUrl", secret: true },
   { env: "EMAIL_FROM", key: "jp:emailFrom" },
   { env: "EMAIL_SECRET", key: "jp:emailSecret", secret: true },
   { env: "EMAIL_SERVER", key: "jp:emailServer", secret: true },
   { env: "TEST_USER_EMAIL", key: "jp:testUserEmail" },
   { env: "USE_WEBLLM", key: "jp:followUpQuestions" },
   { env: "PROMPT_OF_THE_DAY_EMAIL", key: "jp:promptOfTheDayEmail" },
-  { env: "PRISMA_QUERY_ENGINE_LIBRARY", key: "jp:prismaQueryEngineLibrary" },
 ];
 
 const { values } = parseArgs({
