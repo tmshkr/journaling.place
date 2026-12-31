@@ -70,8 +70,12 @@ export function connect(url: string, { onChange }: ConnectOptions = {}) {
 
   const goOffline = () => setUp(false);
   function goOnline() {
+    const isClosing = socket.readyState === socket.CLOSING;
     // The old one may be dead without the browser having noticed.
     socket.reconnect();
+    // It stops listening to one that is still closing, so nothing would hear
+    // that this closed, and calls that were under way would never end.
+    if (isClosing) socket.dispatchEvent(new Event("close"));
     failures = 0;
     delay = 0;
     endDelay();
