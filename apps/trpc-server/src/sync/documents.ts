@@ -5,7 +5,7 @@ import type { Journal, KeyCheck, Prompt, User } from "@prisma/client";
 import type { Binary, ObjectId } from "mongodb";
 
 /** What the driver has in place of a value that Prisma returns. */
-type Stored<Value> = Value extends Buffer
+type Stored<Value> = Value extends Uint8Array
   ? Binary
   : Value extends KeyCheck
     ? KeyCheckDocument

@@ -2,7 +2,8 @@ import { z } from "zod";
 
 /**
  * Bytes as they are sent in both directions: a Buffer turned into JSON.
- * JSON.stringify does the same to a Buffer, but without its type showing it.
+ * JSON.stringify does the same to a Buffer, but not to the Uint8Array that
+ * Prisma returns.
  */
 export const bytesSchema = z.object({
   type: z.literal("Buffer"),
@@ -17,9 +18,9 @@ export type BytesJson = z.infer<typeof bytesSchema>;
  */
 export function withBytesJson<
   Entry extends {
-    ciphertext: Buffer | null;
-    iv: Buffer | null;
-    stampedIv?: Buffer | null;
+    ciphertext: Uint8Array | null;
+    iv: Uint8Array | null;
+    stampedIv?: Uint8Array | null;
     stampedStatus?: string | null;
     writtenAt?: Date | null;
   }
@@ -32,6 +33,6 @@ export function withBytesJson<
   };
 }
 
-function toBytesJson(bytes: Buffer | null): BytesJson | null {
-  return bytes && bytes.toJSON();
+function toBytesJson(bytes: Uint8Array | null): BytesJson | null {
+  return bytes && Buffer.from(bytes).toJSON();
 }

@@ -10,7 +10,7 @@ const DAY = 24 * 60 * 60 * 1000;
 vi.stubEnv("BETTER_AUTH_SECRET", SECRET);
 vi.stubEnv("BETTER_AUTH_URL", "http://localhost:8080");
 // Imported here because it reads the variables above.
-const { getSession } = await import("./session.ts");
+const { getSession, hasCurrentSalt } = await import("./session.ts");
 
 let user: User;
 
@@ -77,5 +77,16 @@ describe("getSession", () => {
   it("returns null without a session cookie", async () => {
     await expect(getSession()).resolves.toBeNull();
     await expect(getSession("other=1")).resolves.toBeNull();
+  });
+});
+
+describe("hasCurrentSalt", () => {
+  it("compares salts by their bytes, not by their type", () => {
+    user.salt = new Uint8Array([1, 2]);
+    const isCurrent = (salt: Uint8Array | null) =>
+      hasCurrentSalt({ userId: user.id, salt }, user);
+    expect(isCurrent(Buffer.from([1, 2]))).toBe(true);
+    expect(isCurrent(Buffer.from([1, 3]))).toBe(false);
+    expect(isCurrent(null)).toBe(false);
   });
 });
